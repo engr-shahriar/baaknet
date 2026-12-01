@@ -16,3 +16,13 @@ document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('cl
   }
   t.addEventListener('change', fill); fill();
 })();
+// Host page: select all / filter for the apply checklist
+document.querySelectorAll('[data-check-all]').forEach(a => a.addEventListener('click', e => {
+  e.preventDefault();
+  const boxes = document.querySelectorAll(a.dataset.checkAll + ' input[type=checkbox]:not(:disabled)');
+  const all = [...boxes].every(b => b.checked); boxes.forEach(b => { if (b.closest('.apply-item').style.display !== 'none') b.checked = !all; });
+}));
+document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('input', () => {
+  const q = inp.value.toLowerCase();
+  document.querySelectorAll(inp.dataset.filter + ' .apply-item').forEach(el => { el.style.display = el.dataset.name.includes(q) ? '' : 'none'; });
+}));

@@ -19,7 +19,7 @@ from ...models import Host, HostEvent, HostProfile, Profile, ProfileEditor, Prof
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, flash, form_data, render, require
 from .rules import (PROTOCOLS, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
-                    preview_commands, profile_snapshot, rule_comment, validate_rule)
+                    preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule)
 
 router = APIRouter(prefix="/ruddho")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
@@ -131,6 +131,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(require("ruddho
         "host": host, "available": available, "events": events, "status": host.last_status,
         "enroll_cmd": enroll_command(token) if token else None,
         "preview": preview_commands(host),
+        "ssh_ok": ssh_allowed(host),
         "chain_name": chain_name,
     })
 
@@ -191,7 +192,13 @@ async def host_apply(hid: int, request: Request, user: User = Depends(require("r
     ids = [ids] if isinstance(ids, str) else ids
     n = _apply_profiles(db, request, user, host, [int(i) for i in ids if str(i).isdigit()])
     db.commit()
-    flash(request, f"{n} profile(s) queued for {host.name}. The agent applies them on its next poll.")
+    if not ids:
+        flash(request, "Tick at least one profile to apply.", "warning")
+    else:
+        flash(request, f"{n} profile(s) queued for {host.name}. The agent applies them on its next poll.")
+    if n and host.baseline_drop != "off" and not ssh_allowed(host):
+        flash(request, "Warning: no applied profile allows SSH (tcp/22). With the default DROP active, new SSH "
+              "sessions will be dropped.", "warning")
     return back(f"/ruddho/hosts/{hid}")
 
 
@@ -246,6 +253,27 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         return back(f"/ruddho/hosts/{hid}")
     bump_host(host, user)
     db.commit()
+    return back(f"/ruddho/hosts/{hid}")
+
+
+@router.post("/hosts/{hid}/baseline")
+async def host_baseline(hid: int, request: Request, user: User = Depends(require("ruddho.apply")),
+                        db: Session = Depends(get_db)):
+    data = await form_data(request)
+    host = _host(db, hid)
+    mode = data.get("baseline_drop", "auto")
+    host.baseline_drop = mode if mode in ("auto", "always", "off") else "auto"
+    host.base_established = data.get("base_established") == "on"
+    host.base_loopback = data.get("base_loopback") == "on"
+    host.base_icmp = data.get("base_icmp") == "on"
+    bump_host(host, user)
+    log(db, request, user, "host.baseline", host.name,
+        f"drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} icmp={host.base_icmp}")
+    db.commit()
+    flash(request, "Baseline saved. The agent applies it on its next poll.")
+    if host.baseline_drop != "off" and not ssh_allowed(host):
+        flash(request, "Warning: no applied profile allows SSH (tcp/22) in INPUT. Once the default DROP is "
+              "active, NEW SSH sessions to this host will be dropped (open sessions stay up).", "warning")
     return back(f"/ruddho/hosts/{hid}")
 
 
@@ -458,23 +486,6 @@ async def profile_push(pid: int, request: Request, user: User = Depends(require(
     log(db, request, user, "profile.push_all", p.name, f"v{p.version} to {n} host(s)")
     db.commit()
     flash(request, f"Pushed v{p.version} of '{p.name}' to {n} host(s).")
-    return back(f"/ruddho/profiles/{pid}")
-
-
-@router.post("/profiles/{pid}/apply")
-async def profile_apply(pid: int, request: Request, user: User = Depends(require("ruddho.apply")),
-                        db: Session = Depends(get_db)):
-    data = await form_data(request)
-    p = _profile(db, pid)
-    ids = data.get("host_ids[]", [])
-    ids = [ids] if isinstance(ids, str) else ids
-    n = 0
-    for hid in ids:
-        host = db.get(Host, int(hid)) if str(hid).isdigit() else None
-        if host:
-            n += _apply_profiles(db, request, user, host, [p.id])
-    db.commit()
-    flash(request, f"'{p.name}' queued on {n} host(s).")
     return back(f"/ruddho/profiles/{pid}")
 
 

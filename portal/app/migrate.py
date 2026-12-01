@@ -14,6 +14,12 @@ ADDED_COLUMNS = {
         "password_hash": "VARCHAR(255) NULL",
         "created_by": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
+    "br_hosts": {
+        "baseline_drop": "VARCHAR(8) NOT NULL DEFAULT 'auto'",
+        "base_established": "BOOLEAN NOT NULL DEFAULT 1",
+        "base_loopback": "BOOLEAN NOT NULL DEFAULT 1",
+        "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
+    },
 }
 
 

@@ -126,6 +126,11 @@ class Host(Base):
     os_info: Mapped[str] = mapped_column(String(255), default="")
     agent_version: Mapped[str] = mapped_column(String(32), default="")
     last_change_by: Mapped[str] = mapped_column(String(255), default="")
+    # Managed INPUT baseline (see agent BR_BASE_TOP_IN / BR_BASE_END_IN)
+    baseline_drop: Mapped[str] = mapped_column(String(8), default="auto")  # auto | always | off
+    base_established: Mapped[bool] = mapped_column(Boolean, default=True)
+    base_loopback: Mapped[bool] = mapped_column(Boolean, default=True)
+    base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     assignments: Mapped[list["HostProfile"]] = relationship(

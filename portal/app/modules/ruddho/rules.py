@@ -137,7 +137,23 @@ def build_desired(host) -> dict:
                 "profile": hp.profile.name,
                 "rules": [{k: r[k] for k in ("protocol", "src", "dst", "sport", "dport", "comment")} for r in rs],
             })
-    return {"chains": chains}
+    return {"chains": chains, "baseline": {
+        "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
+        "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp)}}
+
+
+def ssh_allowed(host) -> bool:
+    """True if some applied profile accepts tcp/22 in filter/INPUT (lockout guard)."""
+    for hp in host.assignments:
+        for r in json.loads(hp.snapshot_json or "[]"):
+            if r["table"] == "filter" and r["chain"] == "INPUT" and r["protocol"] in ("tcp", "all"):
+                if r["protocol"] == "all" or not r["dport"]:
+                    return True
+                for part in r["dport"].split(","):
+                    lo, _, hi = part.partition(":")
+                    if int(lo) <= 22 <= int(hi or lo):
+                        return True
+    return False
 
 
 def preview_commands(host) -> list[str]:
@@ -149,6 +165,23 @@ def preview_commands(host) -> list[str]:
         for r in c["rules"]:
             out.append(f"iptables -t {t} -A {n} " + " ".join(render_args(r)))
         out.append(f"iptables -t {t} -I {c['parent']} -j {n}")
+    top = []
+    if host.base_loopback:
+        top.append("-i lo -j ACCEPT")
+    if host.base_established:
+        top.append("-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")
+    if host.base_icmp:
+        top.append("-p icmp -j ACCEPT")
+    if top:
+        out.append("# baseline (top of INPUT)")
+        out.append("iptables -N BR_BASE_TOP_IN")
+        out += [f"iptables -A BR_BASE_TOP_IN {x}" for x in top]
+        out.append("iptables -I INPUT 1 -j BR_BASE_TOP_IN")
+    if host.baseline_drop in ("auto", "always"):
+        out.append("# default DROP (last rule of INPUT)" + (
+            " - only if no other DROP/REJECT is reachable from INPUT" if host.baseline_drop == "auto" else ""))
+        out.append("iptables -N BR_BASE_END_IN && iptables -A BR_BASE_END_IN -j DROP")
+        out.append("iptables -A INPUT -j BR_BASE_END_IN")
     return out
 
 

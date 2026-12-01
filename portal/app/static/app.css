@@ -16,3 +16,7 @@ body { background: #f4f6f8; }
 .login-logo { font-size: 3rem; color: var(--baak); }
 pre { white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 767px) { .sidebar { min-height: auto; border-right: 0; border-bottom: 1px solid #e3e6ea; } }
+.apply-list { max-height: 260px; overflow-y: auto; background: #fff; }
+.apply-item { cursor: pointer; margin: 0; }
+.apply-item:hover { background: #f3f7f9; }
+.apply-item:last-child { border-bottom: 0 !important; }

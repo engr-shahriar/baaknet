@@ -33,7 +33,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -154,6 +154,34 @@ def parse(text):
     return tables
 
 
+DROP_RE = re.compile(r"\s-j\s+(DROP|REJECT)(\s|$)")
+JUMP_RE = re.compile(r"\s-[jg]\s+(\S+)")
+
+
+def input_drop_chain(filt, skip_prefix=None):
+    """Name of the chain where traffic entering INPUT can hit a DROP/REJECT rule, or None.
+
+    Follows jumps from INPUT into user chains (e.g. Issabel's ISSABEL_INPUT, ufw-*,
+    fail2ban), so a firewall whose catch-all DROP lives in a sub-chain counts as protected.
+    """
+    by_chain = {}
+    for chain, line in filt["rules"]:
+        by_chain.setdefault(chain, []).append(line)
+    seen, stack = set(), ["INPUT"]
+    while stack:
+        chain = stack.pop()
+        if chain in seen or (skip_prefix and chain.startswith(skip_prefix)):
+            continue
+        seen.add(chain)
+        for line in by_chain.get(chain, []):
+            if DROP_RE.search(line):
+                return chain
+            m = JUMP_RE.search(line)
+            if m and m.group(1) in filt["policies"] and m.group(1) not in seen:
+                stack.append(m.group(1))
+    return None
+
+
 def managed_lines(text):
     out, cur = [], None
     for line in normalize(text).splitlines():
@@ -176,14 +204,16 @@ def inspect(settings):
     filt = tables.get("filter", {"policies": {}, "rules": []})
     input_policy = filt["policies"].get("INPUT", "ACCEPT")
     input_rules = [l for c, l in filt["rules"] if c == "INPUT"]
-    has_drop = input_policy == "DROP" or any(re.search(r"\s-j\s+DROP(\s|$)", l) for l in input_rules)
+    drop_chain = input_drop_chain(filt)
+    has_drop = input_policy == "DROP" or drop_chain is not None
     total = sum(len(t["rules"]) for t in tables.values())
     non_accept_policy = any(p in ("DROP", "REJECT") for t in tables.values() for p in t["policies"].values())
     version, backend = iptables_version()
     norm = normalize(raw, ignore)
     return {
         "raw": raw, "norm": norm, "ruleset_hash": sha(norm), "managed_hash": sha(managed_lines(raw)),
-        "has_input_drop": has_drop, "input_policy": input_policy, "input_rules": len(input_rules),
+        "has_input_drop": has_drop, "drop_chain": "policy" if input_policy == "DROP" else drop_chain,
+        "input_policy": input_policy, "input_rules": len(input_rules),
         "total_rules": total, "flushed": total == 0 and not non_accept_policy,
         "iptables_version": version, "backend": backend,
     }
@@ -234,7 +264,36 @@ def validate_desired(desired):
             args += ["-j", "ACCEPT"]
             rules.append(args)
         chains.append({"table": table, "parent": parent, "name": name, "rules": rules})
+    chains.extend(baseline_chains((desired or {}).get("baseline") or {}))
     return chains
+
+
+BASE_TOP, BASE_END = "BR_BASE_TOP_IN", "BR_BASE_END_IN"
+
+
+def baseline_chains(b):
+    """Managed filter/INPUT baseline:
+    BR_BASE_TOP_IN (first in INPUT): accept loopback / RELATED,ESTABLISHED / ICMP
+    BR_BASE_END_IN (last in INPUT):  default DROP - mode 'always', or 'auto' = only when
+                                     no other DROP/REJECT is reachable from INPUT
+    """
+    out = []
+    top = []
+    tag = ["-m", "comment", "--comment", "Baak Ruddho baseline"]
+    if b.get("loopback"):
+        top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
+    if b.get("established"):
+        top.append(["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"])
+    if b.get("icmp"):
+        top.append(["-p", "icmp"] + tag + ["-j", "ACCEPT"])
+    if top:
+        out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": top, "position": "top"})
+    mode = b.get("drop_mode", "off")
+    if mode in ("auto", "always"):
+        out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",
+                    "conditional": mode == "auto",
+                    "rules": [["-m", "comment", "--comment", "Baak Ruddho default DROP", "-j", "DROP"]]})
+    return out
 
 
 def restore_quote(arg):
@@ -253,6 +312,10 @@ def remove_jumps(table, name):
 
 def apply_chains(chains):
     """Create/flush+fill managed chains atomically per table, ensure jumps, delete stale chains."""
+    filt = parse(iptables_save()).get("filter", {"policies": {}, "rules": []})
+    if filt["policies"].get("INPUT") == "DROP" or input_drop_chain(filt, skip_prefix="BR_BASE") is not None:
+        # another firewall (or the policy) already drops: 'auto' default DROP is not needed
+        chains = [c for c in chains if not c.get("conditional")]
     by_table = {}
     for c in chains:
         by_table.setdefault(c["table"], []).append(c)
@@ -268,10 +331,22 @@ def apply_chains(chains):
         payload.append("COMMIT")
     if payload:
         run(["iptables-restore", "--noflush"], data="\n".join(payload) + "\n")
-    # jumps: first profile ends up first in the parent chain
-    for c in reversed(chains):
+    # jumps: first profile ends up first in the parent chain; baseline top goes above all,
+    # baseline default DROP is kept as the very last rule of INPUT
+    normal = [c for c in chains if c.get("position") not in ("top", "end")]
+    for c in reversed(normal):
         if ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
             ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
+    for c in chains:
+        if c.get("position") == "top" and ipt("filter", "-C", "INPUT", "-j", c["name"], check=False).returncode != 0:
+            ipt("filter", "-I", "INPUT", "1", "-j", c["name"])
+    for c in chains:
+        if c.get("position") == "end":
+            rules = [l for l in ipt("filter", "-S", "INPUT").stdout.splitlines() if l.startswith("-A ")]
+            if not rules or rules[-1].strip() != "-A INPUT -j %s" % c["name"]:
+                while ipt("filter", "-C", "INPUT", "-j", c["name"], check=False).returncode == 0:
+                    ipt("filter", "-D", "INPUT", "-j", c["name"])
+                ipt("filter", "-A", "INPUT", "-j", c["name"])
     wanted = {(c["table"], c["name"]) for c in chains}
     for table, name in sorted(list_managed_chains(iptables_save()) - wanted):
         remove_jumps(table, name)
@@ -416,7 +491,7 @@ class Agent:
             if not self.state.get("no_drop_since"):
                 self.state["no_drop_since"] = now
                 self.event("no_drop", "warning",
-                           "INPUT chain has no DROP rule or policy; auto-restore in %d min"
+                           "No DROP/REJECT reachable from INPUT (chain, sub-chains or policy); auto-restore in %d min"
                            % (self.settings["drop_grace_seconds"] // 60) if self.settings.get("auto_restore")
                            else "INPUT chain has no DROP rule or policy (auto-restore disabled)")
             elif (self.settings.get("auto_restore")
@@ -432,6 +507,18 @@ class Agent:
 
     def auto_restore(self):
         if not os.path.isfile(LAST_GOOD):
+            base = ((self.state.get("desired") or {}).get("baseline") or {})
+            if base.get("drop_mode") in ("auto", "always"):
+                try:
+                    apply_chains(validate_desired(self.state["desired"]))
+                    st = self.baseline()
+                    self.state["no_drop_since"] = None if st["has_input_drop"] else time.time()
+                    self.event("baseline_drop_added", "critical",
+                               "No DROP in INPUT for %d min and no snapshot: appended the default DROP (%s)"
+                               % (self.settings["drop_grace_seconds"] // 60, BASE_END))
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    self.event("auto_restore_failed", "critical", "Appending default DROP failed", str(exc))
             if not self.state.get("no_good_reported"):
                 self.state["no_good_reported"] = True
                 self.event("restore_unavailable", "critical",
@@ -454,7 +541,8 @@ class Agent:
 
     def status_payload(self, st):
         return {
-            "has_input_drop": st["has_input_drop"], "input_policy": st["input_policy"],
+            "has_input_drop": st["has_input_drop"], "drop_chain": st.get("drop_chain"),
+            "input_policy": st["input_policy"],
             "input_rules": st["input_rules"], "total_rules": st["total_rules"],
             "managed_ok": not self.state.get("managed_drift"),
             "no_drop_since": (datetime.datetime.fromtimestamp(self.state["no_drop_since"], datetime.timezone.utc).strftime(

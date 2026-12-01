@@ -143,6 +143,29 @@ The agent needs **outbound** access from the target to the portal port. Nothing 
 
 ## How applying works
 
+On a **host's page**, tick one or more profiles and click **Apply selected profiles**. A profile's page lists every host it is applied on, with that host's status and version.
+
+### Baseline: default DROP and RELATED,ESTABLISHED (per host)
+
+Each host has a **Baseline** card that manages the outer frame of `filter/INPUT`:
+
+```
+INPUT:  BR_BASE_TOP_IN   -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · (optional) icmp ACCEPT
+        BR_<PROFILE>_IN  ... your whitelist profiles, in order ...
+        (other firewalls' chains, e.g. ISSABEL_INPUT, stay where they are)
+        BR_BASE_END_IN   DROP          <- always kept as the LAST rule of INPUT
+```
+
+| Default DROP | Behaviour |
+|---|---|
+| **Auto** (default) | Appends the DROP only if no DROP/REJECT is reachable from INPUT yet. A host with a bare ACCEPT policy gets it; an Issabel / ufw / fail2ban host, whose own chain already drops, does not |
+| Always | Always keeps `BR_BASE_END_IN` as the last INPUT rule, even after another firewall's chain |
+| Off | Never adds a DROP. The watchdog still alerts and restores if INPUT loses its DROP |
+
+If another tool appends rules after the DROP, the next apply moves the DROP back to the end. Under *Auto*, if someone removes every DROP and no snapshot exists yet, the watchdog appends the default DROP after the grace period.
+
+> **Lockout guard:** before enabling the default DROP, make sure a profile allows SSH (tcp/22) from your admin IPs. The host page shows a red warning when none does. Open sessions survive thanks to RELATED,ESTABLISHED, but NEW SSH sessions from IPs not on a whitelist are dropped.
+
 - A profile's rules are grouped by table and chain. Each group becomes one chain, `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, holding `-j ACCEPT` rules in the order shown. A jump is inserted at the top of the parent chain.
 - When you apply a profile, the portal freezes a copy of its rules for that host. If you edit the profile later, hosts show **"v5 available"**, and nothing changes on a server until someone clicks **Push**. This is deliberate, so an edit can't reach production by accident.
 - The agent pulls the desired state every 15 s and re-validates it: IPs, ports, protocol and chain names. A tampered portal cannot inject arbitrary iptables arguments. The agent builds each table with one `iptables-restore --noflush`, then adds jumps and removes chains of profiles no longer applied. If anything fails, it rolls back to the snapshot it took first and reports `apply_failed`.
@@ -155,7 +178,7 @@ The agent needs **outbound** access from the target to the portal port. Nothing 
 | `managed_tampered` | critical | a `BR_*` chain or its jump was changed or removed outside the portal |
 | `flushed` | critical | iptables emptied with all policies ACCEPT (flush, or `ufw disable` / `iptables -F`) |
 | `ruleset_changed` | warning | any other iptables change outside the portal, with a diff (chains matching the ignore regex, Docker by default, are skipped) |
-| `no_drop` | warning | `filter/INPUT` has neither a DROP policy nor a `-j DROP` rule |
+| `no_drop` | warning | no DROP/REJECT is reachable from `filter/INPUT`: not as the policy, not in INPUT, and not in any chain INPUT jumps to (e.g. Issabel's `ISSABEL_INPUT`, ufw, fail2ban) |
 | `auto_restored` | critical | no DROP for the grace period (10 min). The last good **filter** table is restored and the managed chains re-applied. nat, which Docker uses, is not touched |
 | `offline` | critical | the agent has not reported for 3 min (stopped, disabled or unreachable) |
 | `apply_ok` / `apply_failed` | info / critical | result of each apply |
