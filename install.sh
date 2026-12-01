@@ -176,9 +176,26 @@ echo "  RAM: ${MEM_MB} MB   Free disk: ${DISK_GB} GB"
 [ "$DISK_GB" -ge 3 ] || warn "Less than 3 GB free disk"
 
 # ----------------------------------------------------------------- packages
+# apt may be busy (unattended-upgrades, Mint's mint-refresh-cache / update manager):
+# wait up to 10 minutes for the lock instead of failing.
+APT_OPTS=(-o DPkg::Lock::Timeout=600)
+apt_get() {
+  local i
+  for i in $(seq 1 60); do
+    if DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" "$@"; then return 0; fi
+    if pgrep -x 'apt|apt-get|dpkg|unattended-upgr|mint-refresh-ca|mintupdate-cli|packagekitd' >/dev/null 2>&1; then
+      warn "apt is busy (another package process is running) - waiting 10s ($i/60)"
+      sleep 10
+    else
+      return 1
+    fi
+  done
+  return 1
+}
+
 pkg_install() {
   if [ "$FAMILY" = "debian" ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+    apt_get install -y "$@"
   else
     dnf install -y "$@"
   fi
@@ -186,7 +203,7 @@ pkg_install() {
 
 step "Installing base tools (curl, openssl, ca-certificates)"
 if [ "$FAMILY" = "debian" ]; then
-  DEBIAN_FRONTEND=noninteractive apt-get update -y
+  apt_get update -y
   pkg_install ca-certificates curl gnupg openssl iproute2
 else
   command -v dnf >/dev/null || die "dnf not found"
@@ -196,14 +213,14 @@ ok "base tools present"
 
 install_docker_debian() {
   for p in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
-    if dpkg -s "$p" >/dev/null 2>&1; then warn "removing conflicting package $p"; apt-get remove -y "$p"; fi
+    if dpkg -s "$p" >/dev/null 2>&1; then warn "removing conflicting package $p"; apt_get remove -y "$p"; fi
   done
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL "https://download.docker.com/linux/$DOCKER_DIST/gpg" -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$DOCKER_DIST $DOCKER_CODENAME stable" \
     > /etc/apt/sources.list.d/docker.list
-  apt-get update -y
+  apt_get update -y
   pkg_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
