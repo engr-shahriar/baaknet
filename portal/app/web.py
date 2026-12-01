@@ -17,8 +17,21 @@ from .rbac import user_permissions
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["ts"] = fmt_ts
 
-# Navigation registry: modules append (label, url, required_permission)
+# Navigation registry: modules append {"section", "label", "url", "perm" | "perm_any": [...], "icon"}
 NAV: list[dict] = []
+# Modules can add pseudo-permissions for menus (e.g. "ruddho.scoped" when a user has scoped grants)
+NAV_PERM_HOOKS: list = []
+
+
+def nav_perms(user) -> set[str]:
+    perms = set(user_permissions(user))
+    if user is not None:
+        for hook in NAV_PERM_HOOKS:
+            try:
+                perms |= hook(user)
+            except Exception:  # noqa: BLE001 - a broken hook must not break every page
+                pass
+    return perms
 
 
 class LoginRequired(Exception):
@@ -85,12 +98,14 @@ def client_ip(request: Request) -> str:
 def render(request: Request, name: str, ctx: dict | None = None, status_code: int = 200):
     user = getattr(request.state, "user", None)
     perms = user_permissions(user)
+    navp = nav_perms(user)
     ctx = dict(ctx or {})
     ctx.update(
         request=request,
         user=user,
         perms=perms,
-        nav=[n for n in NAV if not n.get("perm") or n["perm"] in perms],
+        nav=[n for n in NAV if (not n.get("perm") and not n.get("perm_any")) or n.get("perm") in navp
+             or any(p in navp for p in n.get("perm_any", []))],
         csrf=csrf_token(request),
         flashes=request.session.pop("flash", []),
         app_name=config.app_name,

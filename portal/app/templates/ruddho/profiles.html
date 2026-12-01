@@ -16,7 +16,7 @@
 <div class="card"><table class="table mb-0 align-middle">
 <thead><tr><th>Profile</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
-<tr><td><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a><div class="small text-secondary">{{ p.description }}</div></td>
+<tr class="{{ '' if p.enabled else 'opacity-50' }}"><td><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
 <td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
 <td>{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}bg-body-secondary text-body border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
 <td>v{{ p.version }}</td><td class="small">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>

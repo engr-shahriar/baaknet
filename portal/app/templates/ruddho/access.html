@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4"><i class="bi bi-diagram-2"></i> Host groups &amp; scoped access</h1>
+<p class="text-secondary small mb-4">Roles give rights on <b>all</b> hosts and profiles. Use the grants below to let a role, a person or a whole domain
+<b>view</b>, <b>apply</b> (apply / remove / enable / disable / push) or <b>edit</b> only <b>some</b> profiles on <b>some</b> hosts,
+for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.</p>
+
+<div class="row g-3">
+<div class="col-xl-5">
+<div class="card mb-3"><div class="card-header">Host groups</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
+{% for g in groups %}
+<tr><td><b>{{ g.name }}</b><div class="small text-secondary">{{ g.description }}</div>
+  <div>{% for h in g.hosts %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> {% else %}<span class="small text-secondary">no hosts</span>{% endfor %}</div></td>
+<td class="text-end text-nowrap"><a class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" href="#g{{ g.id }}"><i class="bi bi-pencil"></i></a>
+  {{ post_button('/ruddho/access/groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete this group and the access grants that use it?', 'trash') }}</td></tr>
+<tr class="collapse" id="g{{ g.id }}"><td colspan="2">
+  <form method="post" action="/ruddho/access/groups">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
+    <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
+    <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
+    <select name="host_ids[]" class="form-select form-select-sm mb-1" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+    <button class="btn btn-baak btn-sm">Save group</button></form></td></tr>
+{% else %}<tr><td class="text-secondary p-3">No groups yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/ruddho/access/groups" class="border-top p-3">{{ csrf_field() }}
+  <div class="fw-semibold small mb-2">New group</div>
+  <input name="name" class="form-control mb-2" placeholder="Softswitches" required maxlength="64">
+  <input name="description" class="form-control mb-2" placeholder="description (optional)" maxlength="255">
+  <label class="form-label small">Hosts (Ctrl/Cmd-click for several)</label>
+  <select name="host_ids[]" class="form-select mb-2" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+  <button class="btn btn-baak">Create group</button>
+</form></div>
+</div>
+
+<div class="col-xl-7">
+<div class="card mb-3"><div class="card-header">Access grants</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Profiles</th><th></th></tr></thead><tbody>
+{% for g, d in grants %}
+<tr><td><span class="badge bg-body-secondary text-body border">{{ g.subject_kind }}</span> {{ g.subject_value }}</td>
+<td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
+<td class="small">{{ d.hosts }}</td><td class="small">{{ d.profiles }}</td>
+<td class="text-end">{{ post_button('/ruddho/access/grants/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Remove this access grant?', 'trash') }}</td></tr>
+{% else %}<tr><td colspan="5" class="text-secondary p-3">No scoped grants. Access comes from roles only.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2" id="grantForm">{{ csrf_field() }}
+  <div class="fw-semibold small">New grant</div>
+  <div class="col-md-4"><label class="form-label small">Who</label>
+    <select name="subject_kind" class="form-select" data-toggle-target="subject"><option value="role">Role</option><option value="email">Email</option><option value="domain">Domain</option></select></div>
+  <div class="col-md-8"><label class="form-label small">&nbsp;</label>
+    <input name="subject_value" class="form-control" list="roleList" placeholder="role name, user@company.com or company.com" required>
+    <datalist id="roleList">{% for r in roles %}<option value="{{ r.name }}">{% endfor %}</datalist></div>
+  <div class="col-md-4"><label class="form-label small">Hosts</label>
+    <select name="host_scope" class="form-select"><option value="all">All hosts</option><option value="group">A host group</option><option value="host">One host</option></select></div>
+  <div class="col-md-4"><label class="form-label small">Host group</label>
+    <select name="group_id" class="form-select"><option value="">-</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Host</label>
+    <select name="host_id" class="form-select"><option value="">-</option>{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Profiles</label>
+    <select name="profile_scope" class="form-select"><option value="all">All profiles</option><option value="profile">One profile</option></select></div>
+  <div class="col-md-4"><label class="form-label small">Profile</label>
+    <select name="profile_id" class="form-select"><option value="">-</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Level</label>
+    <select name="level" class="form-select"><option value="view">View</option><option value="apply" selected>Apply (apply / remove / enable / disable / push)</option><option value="edit">Edit rules + apply</option></select></div>
+  <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh"><label class="form-check-label small" for="mh">Also manage these hosts (name/IP, baseline, re-enroll). Adding and deleting hosts still needs the role permission <code>ruddho.hosts.manage</code>.</label></div></div>
+  <div class="col-12"><button class="btn btn-baak">Add grant</button></div>
+</form></div>
+<div class="small text-secondary">A user gets the union of their role and every grant that matches their email, their email domain or their role.
+Profiles become visible to a user when they have any grant on them; creating profiles still needs <code>ruddho.profiles.create</code>.</div>
+</div>
+</div>
+{% endblock %}

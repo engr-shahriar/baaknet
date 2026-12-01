@@ -14,6 +14,13 @@ ADDED_COLUMNS = {
         "password_hash": "VARCHAR(255) NULL",
         "created_by": "VARCHAR(255) NOT NULL DEFAULT ''",
         "theme": "VARCHAR(16) NOT NULL DEFAULT 'system'",
+        "dashboard_json": "TEXT NULL",
+    },
+    "br_profiles": {
+        "enabled": "BOOLEAN NOT NULL DEFAULT 1",
+    },
+    "br_host_profiles": {
+        "enabled": "BOOLEAN NOT NULL DEFAULT 1",
     },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",

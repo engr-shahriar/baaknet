@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from sqlalchemy import (Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint)
+from sqlalchemy import (Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Table, Text, UniqueConstraint)
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -49,6 +49,7 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # local password login
     created_by: Mapped[str] = mapped_column(String(255), default="")
     theme: Mapped[str] = mapped_column(String(16), default="system")  # system | light | dark | midnight
+    dashboard_json: Mapped[str] = mapped_column(Text, default="")  # widget layout, see dashboard.py
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="joined")
@@ -106,6 +107,44 @@ class EmailOutbox(Base):
 
 
 # ------------------------------------------------------------- module: Baak Ruddho
+host_group_members = Table(
+    "br_host_group_members", Base.metadata,
+    Column("group_id", ForeignKey("br_host_groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("host_id", ForeignKey("br_hosts.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class HostGroup(Base):
+    __tablename__ = "br_host_groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    hosts: Mapped[list["Host"]] = relationship(secondary=host_group_members, back_populates="groups",
+                                               order_by="Host.name")
+
+
+class AccessGrant(Base):
+    """Scoped Baak Ruddho access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
+
+    level: view  = see the hosts/profiles in scope
+           apply = view + apply / remove / enable / disable / reorder / push the profiles in scope on the hosts in scope
+           edit  = apply + edit the rules of the profiles in scope
+    manage_host: also edit host settings, baseline, re-apply, enrollment for hosts in scope.
+    """
+    __tablename__ = "br_access_grants"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String(16))       # role | email | domain
+    subject_value: Mapped[str] = mapped_column(String(255))
+    host_scope: Mapped[str] = mapped_column(String(8), default="all")     # all | group | host
+    host_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    profile_scope: Mapped[str] = mapped_column(String(8), default="all")  # all | profile
+    profile_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    level: Mapped[str] = mapped_column(String(8), default="view")         # view | apply | edit
+    manage_host: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Host(Base):
     __tablename__ = "br_hosts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -138,6 +177,8 @@ class Host(Base):
     assignments: Mapped[list["HostProfile"]] = relationship(
         back_populates="host", cascade="all, delete-orphan", order_by="HostProfile.position"
     )
+    groups: Mapped[list[HostGroup]] = relationship(secondary=host_group_members, back_populates="hosts",
+                                                   order_by="HostGroup.name")
 
     @property
     def last_status(self) -> dict:
@@ -154,6 +195,7 @@ class Profile(Base):
     slug: Mapped[str] = mapped_column(String(32), unique=True)
     description: Mapped[str] = mapped_column(String(255), default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # disabled = removed from every host, kept here
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(255), default="")
@@ -203,11 +245,16 @@ class HostProfile(Base):
     profile_id: Mapped[int] = mapped_column(ForeignKey("br_profiles.id", ondelete="CASCADE"), index=True)
     profile: Mapped[Profile] = relationship(back_populates="assignments", lazy="joined")
     position: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # disabled on this host, assignment kept
     applied_version: Mapped[int] = mapped_column(Integer, default=0)
     snapshot_json: Mapped[str] = mapped_column(LongText, default="[]")
     applied_by: Mapped[str] = mapped_column(String(255), default="")
     applied_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("host_id", "profile_id"),)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.enabled) and self.profile is not None and bool(self.profile.enabled)
 
     @property
     def out_of_date(self) -> bool:

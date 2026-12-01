@@ -17,7 +17,7 @@ from .migrate import migrate
 from .modules.ruddho import agent_api as ruddho_agent_api
 from .modules.ruddho import routes as ruddho_routes
 from .rbac import seed_roles
-from .web import NAV, LoginRequired, PermissionDenied, render
+from .web import NAV, NAV_PERM_HOOKS, LoginRequired, PermissionDenied, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("baaknet")
@@ -32,10 +32,22 @@ app.include_router(core_routes.router)
 # ---- Module 1: Baak Ruddho
 app.include_router(ruddho_routes.router)
 app.include_router(ruddho_agent_api.router)
+
+
+def _ruddho_scoped(user) -> set[str]:
+    from .models import AccessGrant
+    from .modules.ruddho.access import grant_matches_user
+    with SessionLocal() as db:
+        from sqlalchemy import select as _select
+        return {"ruddho.scoped"} if any(grant_matches_user(g, user) for g in db.scalars(_select(AccessGrant))) else set()
+
+
+NAV_PERM_HOOKS.append(_ruddho_scoped)
 NAV.extend([
-    {"section": "Baak Ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm": "ruddho.hosts.view", "icon": "hdd-network"},
-    {"section": "Baak Ruddho", "label": "Whitelist profiles", "url": "/ruddho/profiles", "perm": "ruddho.profiles.view", "icon": "shield-check"},
-    {"section": "Baak Ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm": "ruddho.hosts.view", "icon": "bell"},
+    {"section": "Baak Ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
+    {"section": "Baak Ruddho", "label": "Whitelist profiles", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
+    {"section": "Baak Ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
+    {"section": "Baak Ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     {"section": "Administration", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
     {"section": "Administration", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
     {"section": "Administration", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},

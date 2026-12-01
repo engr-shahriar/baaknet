@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -300,6 +300,11 @@ def resolve_portal():
     except OSError:
         ips = []
     ips = [ip for ip in ips if not ipaddress.ip_address(ip).is_loopback]
+    if ips:
+        PORTAL["cached_ips"] = ips
+    else:
+        # DNS down or blocked (e.g. OUTPUT DROP without udp/53): keep the last known portal IPs open
+        ips = list(PORTAL.get("cached_ips") or [])
     return ips, PORTAL["port"]
 
 
@@ -313,7 +318,7 @@ def baseline_chains(b):
     top = []
     tag = ["-m", "comment", "--comment", "Baak Ruddho baseline"]
     portal_ips, portal_port = [], None
-    if b.get("allow_portal"):
+    if True:  # always: the agent must be able to reach the portal (older portals sent allow_portal=false)
         portal_ips, portal_port = resolve_portal()
         for ip in portal_ips:
             top.append(["-s", ip, "-m", "comment", "--comment", "Baak SAL portal %s" % PORTAL["host"],
@@ -640,6 +645,8 @@ class Agent:
         self.last_enabled_check = 0.0
         self.audit_info = ""
         self.ctx = None
+        if self.state.get("portal_ips"):
+            PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
             if conf.get("insecure"):
                 self.ctx = ssl._create_unverified_context()  # noqa: S323 - explicit opt-in
@@ -726,7 +733,7 @@ class Agent:
 
     def _check(self):
         desired = self.state.get("desired")
-        if desired and (desired.get("baseline") or {}).get("allow_portal"):
+        if desired is not None:
             ips = resolve_portal()[0]
             if ips and ips != self.state.get("portal_ips"):
                 if self.state.get("portal_ips") is not None:

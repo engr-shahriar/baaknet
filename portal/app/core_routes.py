@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .config import config
 from .core import (SETTING_DEFAULTS, alert_recipients, audit, get_setting, normalize_domain, queue_email,
-                   set_setting, smtp_send)
+                   set_setting, smtp_send, smtp_target)
 from .db import get_db
 from .models import AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, Role, User
 from .passwords import hash_password, password_problem
@@ -28,14 +28,62 @@ def back(url: str) -> RedirectResponse:
 
 @router.get("/")
 def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    counts = dict(db.execute(select(Host.status, func.count()).group_by(Host.status)).all())
-    events = db.scalars(select(HostEvent).order_by(HostEvent.id.desc()).limit(15)).all()
+    from .dashboard import WIDGET_TYPES, build
+    from .models import HostGroup
+    widgets, has_module = build(user, db)
     return render(request, "dashboard.html", {
-        "counts": counts,
-        "host_total": sum(counts.values()),
-        "profile_total": db.scalar(select(func.count()).select_from(Profile)) or 0,
-        "events": events,
+        "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES,
+        "editing": request.query_params.get("edit") == "1",
+        "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
+        "all_hosts": db.scalars(select(Host).order_by(Host.name)).all(),
     })
+
+
+@router.post("/dashboard/widgets")
+async def dashboard_add(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .dashboard import WIDGET_TYPES, load_layout, save_layout
+    data = await form_data(request)
+    t = data.get("type", "")
+    if t in WIDGET_TYPES:
+        scope = data.get("scope", "all")
+        if not (scope == "all" or scope.startswith(("group:", "host:"))):
+            scope = "all"
+        layout = load_layout(user)
+        layout.append({"type": t, "title": (data.get("title", "").strip() or WIDGET_TYPES[t][0])[:60],
+                       "scope": scope, "severity": data.get("severity", "") if data.get("severity") in ("warning", "critical") else "",
+                       "limit": int(data["limit"]) if str(data.get("limit", "")).isdigit() else 15,
+                       "width": "full" if data.get("width") == "full" else "half"})
+        save_layout(user, layout)
+        db.commit()
+    return back("/?edit=1")
+
+
+@router.post("/dashboard/widgets/{idx:int}/{action}")
+async def dashboard_widget(idx: int, action: str, request: Request, user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    from .dashboard import load_layout, save_layout
+    await form_data(request)
+    layout = load_layout(user)
+    if 0 <= idx < len(layout):
+        if action == "remove":
+            layout.pop(idx)
+        elif action in ("up", "down"):
+            j = idx - 1 if action == "up" else idx + 1
+            if 0 <= j < len(layout):
+                layout[idx], layout[j] = layout[j], layout[idx]
+        elif action == "width":
+            layout[idx]["width"] = "half" if layout[idx].get("width") == "full" else "full"
+        save_layout(user, layout)
+        db.commit()
+    return back("/?edit=1")
+
+
+@router.post("/dashboard/reset")
+async def dashboard_reset(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    await form_data(request)
+    user.dashboard_json = ""
+    db.commit()
+    return back("/")
 
 
 # ------------------------------------------------------------- login allowlist
@@ -310,6 +358,7 @@ SETTINGS_FORM = [
         ("notify_admins", "Also email every user whose role has 'alerts.receive'", "bool"),
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
+        ("auto_push_minutes", "Auto-push edited profiles to their hosts after (minutes, 0 = only manual Push)", "number"),
         ("email_timezone", "Time zone used in emails (e.g. Asia/Dhaka, UTC)", "text"),
         ("email_subject_template", "Email subject", "template"),
         ("email_body_template", "Email body", "textarea"),
@@ -325,8 +374,12 @@ SETTINGS_FORM = [
     ("Login", [("default_role", "Default role for new users (when allowlist entry has none)", "role")]),
     ("SMTP", [
         ("smtp_host", "SMTP host", "text"), ("smtp_port", "SMTP port", "number"),
-        ("smtp_tls", "Encryption (starttls / ssl / none)", "text"), ("smtp_user", "SMTP username", "text"),
-        ("smtp_password", "SMTP password (leave blank to keep)", "password"), ("smtp_from", "From address", "text"),
+        ("smtp_tls", "Connection security", "choice:none=None|starttls=STARTTLS|ssl=SSL/TLS"),
+        ("smtp_helo", "SMTP HELO name (e.g. your mail domain; empty = automatic)", "text"),
+        ("smtp_user", "SMTP username (empty = no authentication)", "text"),
+        ("smtp_password", "SMTP password (leave blank to keep)", "password"),
+        ("smtp_from", "From (e.g. IPT Alert <iptalert@example.com>)", "text"),
+        ("email_format", "Message format", "choice:html=HTML|text=Plain text"),
     ]),
 ]
 
@@ -359,6 +412,10 @@ async def settings_save(request: Request, user: User = Depends(require("settings
                 v = data.get(key, "").strip()
                 if v.isdigit():
                     set_setting(db, key, v)
+            elif kind.startswith("choice:"):
+                allowed = [c.split("=", 1)[0] for c in kind[7:].split("|")]
+                if data.get(key) in allowed:
+                    set_setting(db, key, data[key])
             elif kind == "textarea":
                 v = data.get(key, "").replace("\r\n", "\n").strip("\n")
                 set_setting(db, key, (v + "\n") if v else "")
@@ -386,10 +443,24 @@ async def settings_test_email(request: Request, user: User = Depends(require("se
         flash(request, "No recipients: add notification emails or give a role 'alerts.receive'.", "warning")
         return back("/admin/settings")
     try:
-        smtp_send(db, to, "[Baak SAL] Test email", f"Test email sent by {user.email} from {config.public_url}.")
-        flash(request, f"Test email sent to {', '.join(to)}.")
+        smtp_send(db, to, f"[{config.app_name}] Test email",
+                  f"Test email sent by {user.email} from {config.public_url}.\nSMTP: {smtp_target(db)}")
+        flash(request, f"Test email sent to {', '.join(to)} via {smtp_target(db)}.")
     except Exception as exc:  # noqa: BLE001
-        flash(request, f"Sending failed: {exc}", "danger")
+        flash(request, f"Sending failed via {smtp_target(db)}: {exc}", "danger")
+    return back("/admin/settings")
+
+
+@router.post("/admin/settings/retry-failed")
+async def settings_retry_failed(request: Request, user: User = Depends(require("settings.manage")),
+                                db: Session = Depends(get_db)):
+    await form_data(request)
+    rows = db.scalars(select(EmailOutbox).where(EmailOutbox.status == "failed")).all()
+    for r in rows:
+        r.status, r.attempts, r.last_error = "pending", 0, ""
+    audit(db, user.email, "settings.retry_failed_emails", str(len(rows)), ip=client_ip(request))
+    db.commit()
+    flash(request, f"{len(rows)} failed email(s) queued again; the worker retries within 20 s.")
     return back("/admin/settings")
 
 

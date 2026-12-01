@@ -50,7 +50,7 @@ body::before { /* dotted grid */
 .logo-tag { text-align: center; font-family: "Noto Serif", Georgia, serif; font-size: 14px; color: #e7e7e7; }
 .logo-tag span { color: var(--cyan); }
 .brand-foot .quote { text-align: center; font-weight: 700; font-size: 17px; margin: 0 0 16px; }
-.brand-foot .chips { text-align: center; font-family: var(--mono); font-size: 11.5px; color: #b8c0d6; margin: 0 0 22px; }
+.brand-foot .chips { text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 1.8; color: #b8c0d6; margin: 0 0 22px; }
 .brand-foot .chips a { color: var(--cyan); }
 .meta { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 

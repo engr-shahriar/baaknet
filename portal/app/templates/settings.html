@@ -12,6 +12,9 @@
   {% elif kind == 'textarea' %}
     <label class="form-label small">{{ label }} <span class="text-body-secondary">(empty = default)</span></label>
     <textarea class="form-control font-monospace small" name="{{ key }}" rows="14">{{ values[key] }}</textarea>
+  {% elif kind.startswith('choice:') %}
+    <label class="form-label small">{{ label }}</label>
+    <select name="{{ key }}" class="form-select">{% for c in kind[7:].split('|') %}{% set v, t = c.split('=', 1) %}<option value="{{ v }}" {% if (values[key] or '')|lower == v %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
   {% elif kind == 'role' %}
     <label class="form-label small">{{ label }}</label>
     <select name="{{ key }}" class="form-select">{% for r in roles %}<option {% if values[key] == r.name %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
@@ -32,7 +35,8 @@
 <button class="btn btn-baak">Save settings</button>
 </form>
 <div class="card mt-4"><div class="card-header d-flex justify-content-between align-items-center"><span>Email delivery</span>
-{{ post_button('/admin/settings/test-email', 'Send test email', 'btn-outline-primary btn-sm', None, 'envelope') }}</div>
+<span>{{ post_button('/admin/settings/retry-failed', 'Retry failed', 'btn-outline-secondary btn-sm', None, 'arrow-repeat') }}
+{{ post_button('/admin/settings/test-email', 'Send test email', 'btn-outline-primary btn-sm', None, 'envelope') }}</span></div>
 <div class="card-body small">Current alert recipients: {% for r in recipients %}<code>{{ r }}</code> {% else %}<span class="text-danger">none</span>{% endfor %}</div>
 <table class="table table-sm mb-0"><thead><tr><th>Queued</th><th>Subject</th><th>Status</th><th>Error</th></tr></thead><tbody>
 {% for m in outbox %}<tr><td class="small text-nowrap">{{ m.created_at|ts }}</td><td class="small">{{ m.subject }}</td><td>{{ m.status }} ({{ m.attempts }})</td><td class="small text-danger">{{ m.last_error[:120] }}</td></tr>{% endfor %}

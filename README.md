@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.4.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.5.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -39,6 +39,10 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Sub-chain per profile**: a profile becomes `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, and the built-in chain jumps to it. One host can carry many profiles.
 - **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
 - **Per-profile editor ACL**: roles, emails or domains an admin allows to edit that profile.
+- **Scoped access (host groups + grants)**: let a role, a person or a domain view / apply / edit only some profiles on some hosts or host groups, without host-management rights (§10.6).
+- **Disable instead of delete**: switch a profile off on one host, or on every host, and switch it back on later.
+- **Auto-push**: edited profiles reach their hosts automatically after a quiet period (default 5 minutes), or immediately with *Push*.
+- **Personal dashboard**: each user chooses widgets (summary counters, hosts, host groups, firewall events, profiles), their scope and layout.
 - **Per-host baseline**: accept rules for the portal IP, loopback, RELATED,ESTABLISHED and (optionally) ICMP at the top of INPUT, plus a default DROP kept as the last INPUT rule.
 - **Agent watchdog**: checks iptables every 3 seconds and reports flushes, disables, outside changes and a stopped or disabled agent within seconds, naming **who did it** (auditd login user, sudo log, logged-in users). If INPUT has no catch-all DROP for 10 minutes, it restores the last good rules.
 - **Email alerts** use an admin-defined subject and body template (Settings), with times in your time zone.
@@ -50,7 +54,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.4.0** | 2026-12-02 | **Baseline lands right after an agent upgrade**: the agent asks for the full desired state at every start and applies it when its content changed even if the revision did not, so hosts enrolled before 1.2 now get `BR_BASE_TOP_IN` (portal IP, lo, RELATED,ESTABLISHED) and the default DROP automatically. **Alerts within seconds**: the agent checks iptables every 3 s and sends flush / change / tamper / no-DROP events at once. **Who did it**: every alert carries the login user and command, from auditd (installed by the agent installer), sudo logs, or the logged-in users. **Agent stopped / disabled**: `systemctl stop` or `kill` makes the agent report `agent_stopped` (with who) before it exits; `systemctl disable` gives `agent_disabled`; a reboot is reported as a warning. **Email templates**: Settings → subject and body with placeholders, and a time zone. **বাক favicon**. **Themes** per user: System, Light, Dark, Midnight (navbar → Theme). Unit file: `TimeoutStopSec=20` |
+| **1.5.0** | 2026-12-02 | **Scoped RBAC**: host groups and access grants (role / email / domain → view, apply or edit → all hosts, a host group or one host → all profiles or one profile, optional *manage host*), new page *Host groups & access* and permission `ruddho.access.manage`. **Disable a profile** on one host or everywhere without removing it. **Auto-push** of edited profiles after *N* quiet minutes (default 5, Settings). **Per-user dashboard** with widgets (summary, hosts, host groups, events, profiles; scope, filter, width, order). **Email**: connection security drop-down, SMTP HELO name, HTML or plain text, "Retry failed" button, the test shows host:port. The agent **always** allows the portal (option removed) and keeps the last known portal IP when DNS fails. Install / reconfigure logs go to the real user's home even after `sudo su -`. Login page chips: Centralized FW, Agent watchdog, IPAM, Cron, Script, Subscriber Management |
+| 1.4.0 | 2026-12-02 | **Baseline lands right after an agent upgrade**: the agent asks for the full desired state at every start and applies it when its content changed even if the revision did not, so hosts enrolled before 1.2 now get `BR_BASE_TOP_IN` (portal IP, lo, RELATED,ESTABLISHED) and the default DROP automatically. **Alerts within seconds**: the agent checks iptables every 3 s and sends flush / change / tamper / no-DROP events at once. **Who did it**: every alert carries the login user and command, from auditd (installed by the agent installer), sudo logs, or the logged-in users. **Agent stopped / disabled**: `systemctl stop` or `kill` makes the agent report `agent_stopped` (with who) before it exits; `systemctl disable` gives `agent_disabled`; a reboot is reported as a warning. **Email templates**: Settings → subject and body with placeholders, and a time zone. **বাক favicon**. **Themes** per user: System, Light, Dark, Midnight (navbar → Theme). Unit file: `TimeoutStopSec=20` |
 | 1.3.1 | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
 | 1.3.0 | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
 | 1.2.1 | 2026-12-01 | *Auto* default DROP looks only at INPUT itself; drops inside other chains (e.g. an unhooked `ISSABEL_INPUT`) and narrow drops (`-s x -j DROP`) don't count. **Portal unlock rule**: the agent resolves the portal domain and allows it first in INPUT, opens OUTPUT to it, and re-resolves when the IP changes. No more false "no DROP" alert at agent start |
@@ -92,7 +97,7 @@ sudo ./install.sh
 
 What `install.sh` does, in order:
 
-1. Starts a log at `/home/<your user>/baaknet-installation-<YYYYmmdd-HHMMSS>.log` (or `/root/...` when run as root). Secrets are never written to it.
+1. Starts a log at `/home/<your user>/baaknet-installation-<YYYYmmdd-HHMMSS>.log`. "Your user" is the sudo user, or the user you originally logged in as when you switched with `sudo su -` / `su -` (taken from `/proc/self/loginuid`); `/root` only when you really logged in as root. Secrets are never written to it.
 2. Detects the OS family, architecture, RAM and free disk. Linux Mint maps to its Ubuntu base.
 3. Installs `curl`, `openssl` and `ca-certificates`, waiting up to 10 minutes if apt is busy. If Docker or the Compose plugin is missing, it installs the latest Docker Engine from Docker's official repository.
 4. Asks for: the **port**, the DNS name or IP, the superadmin email(s), an optional domain allowed for Google login, the TLS mode, optional Google OAuth credentials, and optional SMTP settings.
@@ -122,7 +127,8 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
-- `.env`, certificates and the database volume are kept. New database columns are added automatically at start.
+- `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **1.5.0**: existing *Admin* roles do not get the new permission `ruddho.access.manage` automatically (superadmins always have it). Add it under *Roles* if admins should manage host groups and grants.
 - The agent program is served by the portal, so after a portal upgrade, upgrade the agents too (see [§9](#9-client-hosts-agent-upgrade)).
 
 Rollback: check out the previous tag or commit in `~/baaknet` and run `sudo ./install.sh` again. Added columns stay in the database and older versions ignore them.
@@ -292,7 +298,27 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 
 **Email format** (Settings → Notifications): *Email subject* and *Email body* are templates. Placeholders: `{app}` `{severity}` `{host}` `{ip}` `{hostname}` `{event}` `{summary}` `{actor}` (who did it) `{time}` (in *Time zone used in emails*, default Asia/Dhaka) `{link}` `{events}` (every event with its details). Empty field = default. Default subject: `[{app}] {severity}: {host} - {summary}`.
 
-### 10.5 Security model
+### 10.5 Disabling, removing and auto-push
+- **Disable on a host** (host page → *Disable*): the profile's chains are removed from that host, the assignment, its order and snapshot are kept. *Enable* restores it.
+- **Disable everywhere** (profile page → *Disable everywhere*): removed from every host that has it; rules and assignments are kept.
+- **Remove**: deletes the assignment from the host. **Delete profile**: deletes it and removes it from all hosts.
+- **Auto-push**: Settings → *Auto-push edited profiles after (minutes)*. The worker pushes a profile whose rules changed and that nobody edited for that many minutes to every host using it (`applied_by` shows `(auto-push)`). `0` = only the manual *Push* buttons.
+
+### 10.6 Access model (RBAC + scoped grants)
+1. **Role permissions** (Roles page) work on **everything**: `ruddho.hosts.view`, `ruddho.hosts.manage`, `ruddho.profiles.view/create/edit/edit_all/delete`, `ruddho.apply`, `ruddho.access.manage`.
+2. **Profile editors** (profile page) let roles / emails / domains edit one profile.
+3. **Access grants** (*Host groups & access*) add rights on a subset. A grant = **who** (role, email or domain) + **hosts** (all, a host group, one host) + **profiles** (all or one) + **level**:
+
+| Level | Allows on the hosts × profiles in scope |
+|---|---|
+| view | see those hosts (status, events, ruleset) and profiles |
+| apply | view + apply, remove, enable / disable, reorder, push |
+| edit | apply + edit the profile's rules |
+| + manage host | also host name/IP, baseline, re-apply all, re-enroll (not add / delete hosts) |
+
+A user's rights are the union of their role and all matching grants. Example for "operators who must not edit hosts but may manage the *Customer SIP* profile on softswitches": a role with **no** Baak Ruddho permissions, plus a grant *role Field Ops → group Softswitches → profile Customer SIP → edit*. Users with only grants see the Baak Ruddho menu, only their hosts, profiles and events, and a dashboard limited to them.
+
+### 10.7 Security model
 - Agent key: random, stored hashed (SHA-256) in the database. The enrollment token is one-time and expires after 24 hours.
 - TLS: nginx terminates TLS, and agents pin the portal certificate.
 - Sessions: a signed cookie that is HttpOnly, SameSite=Lax, Secure under https, and lasts 8 hours. Every form carries a CSRF token.
@@ -327,7 +353,8 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 | `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
 | `core.py` | Settings store and defaults (`SETTING_DEFAULTS`), `audit()`, alert recipients, email outbox and SMTP sending |
-| `core_routes.py` | Dashboard, login allowlist, users (local accounts, passwords, superadmin), roles, settings, test email, account, audit log |
+| `dashboard.py` | Per-user dashboard: widget types, default layout, data per widget (respects scoped access). Layout JSON in `users.dashboard_json` |
+| `core_routes.py` | Dashboard (+ customize routes), login allowlist, users (local accounts, passwords, superadmin), roles, settings, test email, account, audit log |
 | `worker.py` | Background loop: offline detection and email sending |
 | `cli.py` | `create-superadmin`, `set-password`, `list-users` |
 
@@ -336,7 +363,8 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 | File | Responsibility |
 |---|---|
 | `rules.py` | Validates rule input (`validate_rule`), names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
-| `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, delete). `can_edit_profile()` holds the profile ACL logic |
+| `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
+| `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
 | `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync`, agent settings, event → email batching |
 
 ### 11.4 Agent (`agent/`)
@@ -410,7 +438,9 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Google: *redirect_uri_mismatch* | The redirect URI in Google Cloud must equal `BAAKNET_PUBLIC_URL/auth/google/callback` exactly, including the port |
 | "x is not allowed to sign in" | Add the email or domain under Login allowlist, or create a local user |
 | Locked out after failed logins | Wait 10 minutes, or reset with `sudo ./baaknet-admin.sh set-password --email ...` |
-| No emails | Settings → *Send test email*. Look at the outbox error, then check SMTP host/port/TLS and that recipients exist |
+| No emails | Settings → *Send test email*; the message shows the host:port and security used. Then *Retry failed* to resend queued alerts |
+| Emails fail with `[Errno 111] Connection refused` | Nothing listens on that host:port, usually the default port **587**. For a relay like Zabbix's (`mx.example.com`, port 25, no security, no auth): SMTP host `mx.example.com`, port `25`, Connection security **None**, HELO `example.com`, username empty, From `IPT Alert <iptalert@example.com>`, format HTML. Check reachability from the container: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;print(smtplib.SMTP('mx.example.com',25,timeout=10).noop())"` |
+| A user sees no hosts | They need a role with `ruddho.hosts.view`, or an access grant (*Host groups & access*) that matches their email, domain or role |
 | Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
 | Agent: `CERTIFICATE_VERIFY_FAILED` | The portal certificate changed (`reconfigure.sh`). Re-enroll the agent |
 | Host has profile chains but no `BR_BASE_TOP_IN` / `BR_BASE_END_IN` (no RELATED,ESTABLISHED, no default DROP) | The agent or the portal is older than 1.2.0. Upgrade the portal (§5), then the agent (§9), and check `python3 /opt/baakruddho/baakruddho-agent.py version`. Then check the Baseline card on the host page |

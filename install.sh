@@ -19,7 +19,16 @@ set -Eeuo pipefail
 
 # ----------------------------------------------------------------- logging
 TS="$(date +%Y%m%d-%H%M%S)"
-REAL_USER="${SUDO_USER:-$(logname 2>/dev/null || id -un)}"
+# The person who ran this: sudo user, or the original login user after "sudo su -" / "su -"
+# (/proc/self/loginuid survives su), else logname, else whoever we are.
+REAL_USER="${SUDO_USER:-}"
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = root ]; then
+  _luid="$(cat /proc/self/loginuid 2>/dev/null || true)"
+  if [ -n "$_luid" ] && [ "$_luid" != 4294967295 ] && [ "$_luid" != 0 ]; then
+    REAL_USER="$(getent passwd "$_luid" | cut -d: -f1 || true)"
+  fi
+fi
+[ -n "$REAL_USER" ] || REAL_USER="$(logname 2>/dev/null || id -un)"
 REAL_HOME="$(getent passwd "$REAL_USER" | cut -d: -f6 || true)"
 [ -d "${REAL_HOME:-}" ] || REAL_HOME="/root"
 LOG_FILE="$REAL_HOME/baaknet-installation-$TS.log"

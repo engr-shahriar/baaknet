@@ -13,11 +13,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import audit, email_matches_domain
+from ...core import audit, email_matches_domain, get_int
 from ...db import get_db
-from ...models import Host, HostEvent, HostProfile, Profile, ProfileEditor, ProfileRule, Role, User, utcnow
+from ...models import (AccessGrant, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
+                       Role, User, utcnow)
 from ...rbac import user_permissions
-from ...web import PermissionDenied, client_ip, flash, form_data, render, require
+from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render, require
+from .access import Access, describe
 from .rules import (PROTOCOLS, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
                     preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule)
 
@@ -78,9 +80,11 @@ def enroll_command(token: str) -> str:
 
 # ===================================================================== hosts
 @router.get("/hosts")
-def hosts(request: Request, user: User = Depends(require("ruddho.hosts.view")), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Host).order_by(Host.name)).all()
-    return render(request, "ruddho/hosts.html", {"hosts": rows})
+def hosts(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    acc = Access(user, db)
+    if not acc.can_see_module():
+        raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
+    return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc})
 
 
 @router.post("/hosts")
@@ -111,19 +115,27 @@ async def host_create(request: Request, user: User = Depends(require("ruddho.hos
     return back(f"/ruddho/hosts/{host.id}")
 
 
-def _host(db, hid) -> Host:
+def _host(db, hid, acc: Access | None = None, need: str = "view") -> Host:
+    """Load a host and check the caller's access: need = view | manage | apply_any."""
     host = db.get(Host, hid)
     if host is None:
         raise PermissionDenied("Host not found.")
+    if acc is not None:
+        ok = {"view": acc.can_view_host, "manage": acc.can_manage_host, "apply_any": acc.can_apply_any}[need](host)
+        if not ok:
+            raise PermissionDenied("You do not have access to this host." if need == "view"
+                                   else "You are not allowed to change this host.")
     return host
 
 
 @router.get("/hosts/{hid}")
-def host_detail(hid: int, request: Request, user: User = Depends(require("ruddho.hosts.view")),
+def host_detail(hid: int, request: Request, user: User = Depends(current_user),
                 db: Session = Depends(get_db)):
-    host = _host(db, hid)
+    acc = Access(user, db)
+    host = _host(db, hid, acc)
     assigned = {a.profile_id for a in host.assignments}
-    available = [p for p in db.scalars(select(Profile).order_by(Profile.name)) if p.id not in assigned]
+    available = [p for p in db.scalars(select(Profile).order_by(Profile.name))
+                 if p.id not in assigned and acc.can_apply(host, p)]
     events = db.scalars(select(HostEvent).where(HostEvent.host_id == hid)
                         .order_by(HostEvent.id.desc()).limit(50)).all()
     token = request.session.pop(f"enroll_{hid}", None)
@@ -132,21 +144,24 @@ def host_detail(hid: int, request: Request, user: User = Depends(require("ruddho
         "enroll_cmd": enroll_command(token) if token else None,
         "preview": preview_commands(host),
         "ssh_ok": ssh_allowed(host),
-        "chain_name": chain_name,
+        "chain_name": chain_name, "acc": acc,
+        "can_manage": acc.can_manage_host(host),
+        "can_apply": {a.id: acc.can_apply(host, a.profile) for a in host.assignments},
+        "can_apply_any": acc.can_apply_any(host),
     })
 
 
 @router.get("/hosts/{hid}/ruleset", response_class=PlainTextResponse)
-def host_ruleset(hid: int, user: User = Depends(require("ruddho.hosts.view")), db: Session = Depends(get_db)):
-    host = _host(db, hid)
+def host_ruleset(hid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    host = _host(db, hid, Access(user, db))
     return host.last_ruleset or "# The agent has not reported a ruleset yet."
 
 
 @router.post("/hosts/{hid}/edit")
-async def host_edit(hid: int, request: Request, user: User = Depends(require("ruddho.hosts.manage")),
+async def host_edit(hid: int, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
     data = await form_data(request)
-    host = _host(db, hid)
+    host = _host(db, hid, Access(user, db), "manage")
     name = data.get("name", "").strip()
     if NAME_RE.match(name) and not db.scalar(select(Host).where(Host.name == name, Host.id != hid)):
         host.name = name
@@ -159,10 +174,10 @@ async def host_edit(hid: int, request: Request, user: User = Depends(require("ru
 
 
 @router.post("/hosts/{hid}/enroll-token")
-async def host_token(hid: int, request: Request, user: User = Depends(require("ruddho.hosts.manage")),
+async def host_token(hid: int, request: Request, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
     await form_data(request)
-    host = _host(db, hid)
+    host = _host(db, hid, Access(user, db), "manage")
     token = new_enroll_token(host)
     log(db, request, user, "host.enroll_token", host.name, "new token; previous agent key revoked on enroll")
     db.commit()
@@ -184,13 +199,14 @@ async def host_delete(hid: int, request: Request, user: User = Depends(require("
 
 
 @router.post("/hosts/{hid}/apply")
-async def host_apply(hid: int, request: Request, user: User = Depends(require("ruddho.apply")),
+async def host_apply(hid: int, request: Request, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
     data = await form_data(request)
-    host = _host(db, hid)
+    acc = Access(user, db)
+    host = _host(db, hid, acc, "apply_any")
     ids = data.get("profile_ids[]", [])
     ids = [ids] if isinstance(ids, str) else ids
-    n = _apply_profiles(db, request, user, host, [int(i) for i in ids if str(i).isdigit()])
+    n = _apply_profiles(db, request, user, host, [int(i) for i in ids if str(i).isdigit()], acc)
     db.commit()
     if not ids:
         flash(request, "Tick at least one profile to apply.", "warning")
@@ -202,12 +218,15 @@ async def host_apply(hid: int, request: Request, user: User = Depends(require("r
     return back(f"/ruddho/hosts/{hid}")
 
 
-def _apply_profiles(db, request, user, host: Host, profile_ids: list[int]) -> int:
+def _apply_profiles(db, request, user, host: Host, profile_ids: list[int], acc: Access) -> int:
     pos = max([a.position for a in host.assignments] or [0])
     count = 0
     for pid in profile_ids:
         profile = db.get(Profile, pid)
         if profile is None or any(a.profile_id == pid for a in host.assignments):
+            continue
+        if not acc.can_apply(host, profile):
+            flash(request, f"You may not apply '{profile.name}' on {host.name}; skipped.", "warning")
             continue
         if not profile.rules:
             flash(request, f"Profile '{profile.name}' has no rules; skipped.", "warning")
@@ -225,12 +244,15 @@ def _apply_profiles(db, request, user, host: Host, profile_ids: list[int]) -> in
 
 @router.post("/hosts/{hid}/assignments/{aid}/{action}")
 async def assignment_action(hid: int, aid: int, action: str, request: Request,
-                            user: User = Depends(require("ruddho.apply")), db: Session = Depends(get_db)):
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
     await form_data(request)
-    host = _host(db, hid)
+    acc = Access(user, db)
+    host = _host(db, hid, acc)
     a = next((x for x in host.assignments if x.id == aid), None)
     if a is None:
         return back(f"/ruddho/hosts/{hid}")
+    if not acc.can_apply(host, a.profile):
+        raise PermissionDenied(f"You are not allowed to change '{a.profile.name}' on {host.name}.")
     ordered = sorted(host.assignments, key=lambda x: (x.position, x.id))
     if action == "remove":
         host.assignments.remove(a)
@@ -244,6 +266,12 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         for k, x in enumerate(ordered, 1):
             x.position = k
         log(db, request, user, "profile.reorder", host.name, action)
+    elif action in ("disable", "enable"):
+        a.enabled = action == "enable"
+        log(db, request, user, f"profile.{action}_on_host", f"{a.profile.name} -> {host.name}")
+        flash(request, f"'{a.profile.name}' {'enabled' if a.enabled else 'disabled'} on {host.name}. "
+              + ("Its chains are re-created" if a.enabled else "Its chains are removed (the assignment is kept)")
+              + " on the next poll.")
     elif action == "push":
         a.snapshot_json = json.dumps(profile_snapshot(a.profile))
         a.applied_version, a.applied_by, a.applied_at = a.profile.version, user.email, utcnow()
@@ -257,16 +285,16 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
 
 
 @router.post("/hosts/{hid}/baseline")
-async def host_baseline(hid: int, request: Request, user: User = Depends(require("ruddho.apply")),
+async def host_baseline(hid: int, request: Request, user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
     data = await form_data(request)
-    host = _host(db, hid)
+    host = _host(db, hid, Access(user, db), "manage")
     mode = data.get("baseline_drop", "auto")
     host.baseline_drop = mode if mode in ("auto", "always", "off") else "auto"
     host.base_established = data.get("base_established") == "on"
     host.base_loopback = data.get("base_loopback") == "on"
     host.base_icmp = data.get("base_icmp") == "on"
-    host.base_portal = data.get("base_portal") == "on"
+    host.base_portal = True  # always on: the agent must keep reaching the portal
     bump_host(host, user)
     log(db, request, user, "host.baseline", host.name,
         f"drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} icmp={host.base_icmp}")
@@ -279,10 +307,10 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(require
 
 
 @router.post("/hosts/{hid}/resync")
-async def host_resync(hid: int, request: Request, user: User = Depends(require("ruddho.apply")),
+async def host_resync(hid: int, request: Request, user: User = Depends(current_user),
                       db: Session = Depends(get_db)):
     await form_data(request)
-    host = _host(db, hid)
+    host = _host(db, hid, Access(user, db), "apply_any")
     bump_host(host, user)
     log(db, request, user, "host.resync", host.name)
     db.commit()
@@ -292,8 +320,13 @@ async def host_resync(hid: int, request: Request, user: User = Depends(require("
 
 @router.get("/events")
 def events_page(request: Request, severity: str = "", page: int = 1,
-                user: User = Depends(require("ruddho.hosts.view")), db: Session = Depends(get_db)):
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    acc = Access(user, db)
+    if not acc.can_see_module():
+        raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
     stmt = select(HostEvent)
+    if "ruddho.hosts.view" not in acc.perms:
+        stmt = stmt.where(HostEvent.host_id.in_([h.id for h in acc.visible_hosts()] or [0]))
     if severity:
         stmt = stmt.where(HostEvent.severity == severity)
     rows = db.scalars(stmt.order_by(HostEvent.id.desc()).offset((page - 1) * 100).limit(101)).all()
@@ -302,9 +335,9 @@ def events_page(request: Request, severity: str = "", page: int = 1,
 
 
 @router.get("/events/{eid}", response_class=PlainTextResponse)
-def event_detail(eid: int, user: User = Depends(require("ruddho.hosts.view")), db: Session = Depends(get_db)):
+def event_detail(eid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     e = db.get(HostEvent, eid)
-    if e is None:
+    if e is None or not Access(user, db).can_view_host(e.host):
         return "not found"
     who = f"Who: {e.actor}\n" if e.actor else ""
     return f"{e.ts} [{e.severity}] {e.host.name}: {e.type}\n{e.message}\n{who}\n{e.details}"
@@ -312,10 +345,11 @@ def event_detail(eid: int, user: User = Depends(require("ruddho.hosts.view")), d
 
 # ================================================================== profiles
 @router.get("/profiles")
-def profiles(request: Request, user: User = Depends(require("ruddho.profiles.view")),
-             db: Session = Depends(get_db)):
-    rows = db.scalars(select(Profile).order_by(Profile.name)).all()
-    return render(request, "ruddho/profiles.html", {"profiles": rows})
+def profiles(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    acc = Access(user, db)
+    if not acc.can_see_module():
+        raise PermissionDenied("Missing permission: ruddho.profiles.view (or a scoped access grant)")
+    return render(request, "ruddho/profiles.html", {"profiles": acc.visible_profiles()})
 
 
 @router.post("/profiles")
@@ -344,26 +378,29 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
     return back(f"/ruddho/profiles/{p.id}")
 
 
-def _profile(db, pid) -> Profile:
+def _profile(db, pid, acc: Access | None = None) -> Profile:
     p = db.get(Profile, pid)
-    if p is None:
+    if p is None or (acc is not None and not acc.can_view_profile(p)):
         raise PermissionDenied("Profile not found.")
     return p
 
 
-def _editable(user, profile):
-    if not can_edit_profile(user, profile):
+def _editable(acc: Access, profile):
+    if not acc.can_edit_profile(profile):
         raise PermissionDenied("You are not allowed to edit this profile. Ask an admin to add you to its editors.")
 
 
 @router.get("/profiles/{pid}")
 def profile_detail(pid: int, request: Request, edit: int | None = None,
-                   user: User = Depends(require("ruddho.profiles.view")), db: Session = Depends(get_db)):
-    p = _profile(db, pid)
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
     assigned_host_ids = {a.host_id for a in p.assignments}
     perms = user_permissions(user)
     return render(request, "ruddho/profile_detail.html", {
-        "p": p, "can_edit": can_edit_profile(user, p), "edit_rule": next((r for r in p.rules if r.id == edit), None),
+        "p": p, "can_edit": acc.can_edit_profile(p),
+        "assignments": [a for a in p.assignments if acc.can_view_host(a.host)],
+        "can_push_to": {a.id for a in p.assignments if acc.can_apply(a.host, p)}, "edit_rule": next((r for r in p.rules if r.id == edit), None),
         "can_acl": "ruddho.profiles.edit_all" in perms,
         "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(),
         "comment": rule_comment, "chain_name": chain_name,
@@ -373,11 +410,12 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
 
 
 @router.post("/profiles/{pid}/edit")
-async def profile_edit(pid: int, request: Request, user: User = Depends(require("ruddho.profiles.view")),
+async def profile_edit(pid: int, request: Request, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
     data = await form_data(request)
-    p = _profile(db, pid)
-    _editable(user, p)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    _editable(acc, p)
     p.description = data.get("description", "").strip()[:255]
     bump_profile(p, user)
     log(db, request, user, "profile.edit", p.name)
@@ -387,11 +425,12 @@ async def profile_edit(pid: int, request: Request, user: User = Depends(require(
 
 
 @router.post("/profiles/{pid}/rules")
-async def rule_save(pid: int, request: Request, user: User = Depends(require("ruddho.profiles.view")),
+async def rule_save(pid: int, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
     data = await form_data(request)
-    p = _profile(db, pid)
-    _editable(user, p)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    _editable(acc, p)
     try:
         values = validate_rule(data)
     except RuleError as exc:
@@ -413,17 +452,20 @@ async def rule_save(pid: int, request: Request, user: User = Depends(require("ru
     outdated = sum(1 for a in p.assignments)
     msg = "Rule saved."
     if outdated:
-        msg += f" Profile is applied on {outdated} host(s): use 'Push to all hosts' to deploy the change."
+        auto = get_int(db, "auto_push_minutes", 0)
+        msg += (f" Applied on {outdated} host(s): pushed automatically after {auto} quiet minute(s), or push now."
+                if auto > 0 else f" Applied on {outdated} host(s): use 'Push to all hosts' to deploy the change.")
     flash(request, msg)
     return back(f"/ruddho/profiles/{pid}")
 
 
 @router.post("/profiles/{pid}/rules/{rid}/{action}")
 async def rule_action(pid: int, rid: int, action: str, request: Request,
-                      user: User = Depends(require("ruddho.profiles.view")), db: Session = Depends(get_db)):
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     await form_data(request)
-    p = _profile(db, pid)
-    _editable(user, p)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    _editable(acc, p)
     rule = next((r for r in p.rules if r.id == rid), None)
     if rule is None:
         return back(f"/ruddho/profiles/{pid}")
@@ -474,20 +516,41 @@ async def editor_delete(pid: int, eid: int, request: Request,
 
 
 @router.post("/profiles/{pid}/push")
-async def profile_push(pid: int, request: Request, user: User = Depends(require("ruddho.apply")),
+async def profile_push(pid: int, request: Request, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
     await form_data(request)
-    p = _profile(db, pid)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
     snap = json.dumps(profile_snapshot(p))
     n = 0
     for a in p.assignments:
-        if a.applied_version != p.version:
+        if a.applied_version != p.version and acc.can_apply(a.host, p):
             a.snapshot_json, a.applied_version, a.applied_by, a.applied_at = snap, p.version, user.email, utcnow()
             bump_host(a.host, user)
             n += 1
     log(db, request, user, "profile.push_all", p.name, f"v{p.version} to {n} host(s)")
     db.commit()
     flash(request, f"Pushed v{p.version} of '{p.name}' to {n} host(s).")
+    return back(f"/ruddho/profiles/{pid}")
+
+
+@router.post("/profiles/{pid}/toggle")
+async def profile_toggle(pid: int, request: Request, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    """Disable a profile everywhere (chains removed from every host, nothing deleted) or enable it again."""
+    await form_data(request)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    _editable(acc, p)
+    p.enabled = not p.enabled
+    for a in p.assignments:
+        bump_host(a.host, user)
+    log(db, request, user, "profile.enable" if p.enabled else "profile.disable", p.name,
+        f"{len(p.assignments)} host(s)")
+    db.commit()
+    flash(request, f"Profile '{p.name}' {'enabled' if p.enabled else 'disabled'} on {len(p.assignments)} host(s). "
+          + ("Chains are re-created" if p.enabled else "Its chains are removed (rules and assignments are kept)")
+          + " on the next agent poll.")
     return back(f"/ruddho/profiles/{pid}")
 
 
@@ -503,6 +566,124 @@ async def profile_delete(pid: int, request: Request, user: User = Depends(requir
     db.commit()
     flash(request, "Profile deleted and removed from all hosts.")
     return back("/ruddho/profiles")
+
+
+# ============================================================ groups & scoped access
+@router.get("/access")
+def access_page(request: Request, user: User = Depends(require("ruddho.access.manage")),
+                db: Session = Depends(get_db)):
+    grants = db.scalars(select(AccessGrant).order_by(AccessGrant.subject_kind, AccessGrant.subject_value)).all()
+    return render(request, "ruddho/access.html", {
+        "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
+        "hosts": db.scalars(select(Host).order_by(Host.name)).all(),
+        "profiles": db.scalars(select(Profile).order_by(Profile.name)).all(),
+        "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "grants": [(g, describe(g, db)) for g in grants],
+    })
+
+
+def _ids(data, key) -> set[int]:
+    v = data.get(key, [])
+    v = [v] if isinstance(v, str) else v
+    return {int(x) for x in v if str(x).isdigit()}
+
+
+@router.post("/access/groups")
+async def group_save(request: Request, user: User = Depends(require("ruddho.access.manage")),
+                     db: Session = Depends(get_db)):
+    data = await form_data(request)
+    gid = int(data["group_id"]) if str(data.get("group_id", "")).isdigit() else None
+    name = data.get("name", "").strip()
+    if not NAME_RE.match(name):
+        flash(request, "Group name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back("/ruddho/access")
+    clash = db.scalar(select(HostGroup).where(HostGroup.name == name, HostGroup.id != (gid or 0)))
+    if clash:
+        flash(request, "A group with that name already exists.", "danger")
+        return back("/ruddho/access")
+    g = db.get(HostGroup, gid) if gid else None
+    if g is None:
+        g = HostGroup(name=name)
+        db.add(g)
+    g.name, g.description = name, data.get("description", "").strip()[:255]
+    wanted = _ids(data, "host_ids[]")
+    g.hosts = [h for h in db.scalars(select(Host).order_by(Host.name)) if h.id in wanted]
+    log(db, request, user, "group.save", name, f"{len(g.hosts)} host(s)")
+    db.commit()
+    flash(request, f"Host group '{name}' saved with {len(g.hosts)} host(s).")
+    return back("/ruddho/access")
+
+
+@router.post("/access/groups/{gid}/delete")
+async def group_delete(gid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
+                       db: Session = Depends(get_db)):
+    await form_data(request)
+    g = db.get(HostGroup, gid)
+    if g:
+        n = 0
+        for gr in db.scalars(select(AccessGrant).where(AccessGrant.host_scope == "group", AccessGrant.host_ref == gid)):
+            db.delete(gr)
+            n += 1
+        log(db, request, user, "group.delete", g.name, f"{n} grant(s) removed")
+        db.delete(g)
+        db.commit()
+        flash(request, f"Group deleted ({n} access grant(s) on it removed).")
+    return back("/ruddho/access")
+
+
+@router.post("/access/grants")
+async def grant_add(request: Request, user: User = Depends(require("ruddho.access.manage")),
+                    db: Session = Depends(get_db)):
+    data = await form_data(request)
+    kind, value = data.get("subject_kind", ""), data.get("subject_value", "").strip()
+    if kind not in ("role", "email", "domain") or not value:
+        flash(request, "Choose who the grant is for (role, email or domain) and a value.", "danger")
+        return back("/ruddho/access")
+    if kind != "role":
+        value = value.lower().lstrip("@")
+    host_scope, profile_scope = data.get("host_scope", "all"), data.get("profile_scope", "all")
+    host_ref = profile_ref = None
+    if host_scope == "group":
+        host_ref = int(data.get("group_id", 0) or 0) or None
+    elif host_scope == "host":
+        host_ref = int(data.get("host_id", 0) or 0) or None
+    else:
+        host_scope = "all"
+    if host_scope != "all" and host_ref is None:
+        flash(request, "Pick the host group or host for this grant.", "danger")
+        return back("/ruddho/access")
+    if profile_scope == "profile":
+        profile_ref = int(data.get("profile_id", 0) or 0) or None
+        if profile_ref is None:
+            flash(request, "Pick the profile for this grant.", "danger")
+            return back("/ruddho/access")
+    else:
+        profile_scope = "all"
+    level = data.get("level", "view")
+    level = level if level in ("view", "apply", "edit") else "view"
+    g = AccessGrant(subject_kind=kind, subject_value=value, host_scope=host_scope, host_ref=host_ref,
+                    profile_scope=profile_scope, profile_ref=profile_ref, level=level,
+                    manage_host=data.get("manage_host") == "on", created_by=user.email)
+    db.add(g)
+    d = describe(g, db)
+    log(db, request, user, "grant.add", f"{kind}:{value}", f"{level} on {d['hosts']} x {d['profiles']}"
+        + (" +manage host" if g.manage_host else ""))
+    db.commit()
+    flash(request, f"Access granted to {kind} {value}: {level} on {d['hosts']} / {d['profiles']}.")
+    return back("/ruddho/access")
+
+
+@router.post("/access/grants/{gid}/delete")
+async def grant_delete(gid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
+                       db: Session = Depends(get_db)):
+    await form_data(request)
+    g = db.get(AccessGrant, gid)
+    if g:
+        log(db, request, user, "grant.delete", f"{g.subject_kind}:{g.subject_value}", g.level)
+        db.delete(g)
+        db.commit()
+        flash(request, "Access grant removed.")
+    return back("/ruddho/access")
 
 
 __all__ = ["router", "build_desired", "func"]

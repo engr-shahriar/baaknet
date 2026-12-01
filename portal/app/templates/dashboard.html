@@ -1,31 +1,85 @@
 {% extends "base.html" %}
+{% from "ruddho/_macros.html" import host_badge, sync_badge %}
 {% block content %}
-<h1 class="h4 mb-4">Dashboard</h1>
-<div class="row g-3 mb-4">
-  {% for label, value, cls, icon in [
-      ("Hosts", host_total, "primary", "hdd-network"),
-      ("Online", counts.get('online', 0), "success", "check-circle"),
-      ("Offline", counts.get('offline', 0), "danger", "x-octagon"),
-      ("Awaiting agent", counts.get('pending', 0), "secondary", "hourglass-split"),
-      ("Whitelist profiles", profile_total, "info", "shield-check")] %}
-  <div class="col-6 col-lg">
-    <div class="card stat border-{{ cls }}"><div class="card-body">
-      <div class="text-secondary small"><i class="bi bi-{{ icon }}"></i> {{ label }}</div>
-      <div class="fs-3 fw-semibold">{{ value }}</div>
-    </div></div>
-  </div>
-  {% endfor %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0">Dashboard</h1>
+  {% if has_module %}<div class="d-flex gap-2">
+    {% if editing %}<a class="btn btn-baak btn-sm" href="/"><i class="bi bi-check-lg"></i> Done</a>
+    {{ post_button('/dashboard/reset', 'Reset to default', 'btn-outline-secondary btn-sm', 'Reset your dashboard to the default widgets?', 'arrow-counterclockwise') }}
+    {% else %}<a class="btn btn-outline-secondary btn-sm" href="/?edit=1"><i class="bi bi-grid-1x2"></i> Customize</a>{% endif %}
+  </div>{% endif %}
 </div>
-{% if 'ruddho.hosts.view' in perms %}
-<div class="card"><div class="card-header d-flex justify-content-between"><span>Latest firewall events</span><a href="/ruddho/events" class="small">All events</a></div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-  <thead><tr><th>Time</th><th>Host</th><th>Severity</th><th>Event</th><th>Message</th></tr></thead>
-  <tbody>
-  {% for e in events %}
-  <tr><td class="text-nowrap small">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}</td></tr>
-  {% else %}<tr><td colspan="5" class="text-secondary text-center py-3">No events yet.</td></tr>{% endfor %}
-  </tbody></table></div></div>
+{% if not has_module %}
+<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>
 {% else %}
-<p class="text-secondary">Your role has no module permissions yet. Ask an admin to assign you a role.</p>
+{% if editing %}
+<div class="card mb-3 border-primary"><div class="card-header">Add a widget</div><div class="card-body">
+<form method="post" action="/dashboard/widgets" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-2"><label class="form-label small">Widget</label><select name="type" class="form-select">{% for k, (label, icon, help) in types.items() %}<option value="{{ k }}" title="{{ help }}">{{ label }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small">Title</label><input name="title" class="form-control" placeholder="(default)" maxlength="60"></div>
+  <div class="col-md-3"><label class="form-label small">Hosts</label><select name="scope" class="form-select">
+    <option value="all">All my hosts</option>
+    {% if groups %}<optgroup label="Host group">{% for g in groups %}<option value="group:{{ g.id }}">{{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
+    {% if all_hosts %}<optgroup label="One host">{% for h in all_hosts %}<option value="host:{{ h.id }}">{{ h.name }}</option>{% endfor %}</optgroup>{% endif %}
+  </select></div>
+  <div class="col-md-2"><label class="form-label small">Filter</label><select name="severity" class="form-select">
+    <option value="">Everything</option><option value="warning">Problems / warnings+</option><option value="critical">Critical only</option></select></div>
+  <div class="col-md-1"><label class="form-label small">Rows</label><input name="limit" type="number" min="1" max="100" value="15" class="form-control"></div>
+  <div class="col-md-1"><label class="form-label small">Width</label><select name="width" class="form-select"><option value="half">½</option><option value="full">Full</option></select></div>
+  <div class="col-12"><button class="btn btn-baak btn-sm"><i class="bi bi-plus-lg"></i> Add widget</button>
+    <span class="small text-secondary ms-2">Summary = counters · Hosts = list (filter "Problems" shows only hosts needing attention) · Host groups = status per group · Firewall events · Profiles.</span></div>
+</form></div></div>
+{% endif %}
+<div class="row g-3">
+{% for item in widgets %}{% set w = item.w %}{% set d = item.data %}
+<div class="{{ 'col-12' if w.width == 'full' else 'col-xl-6' }}">
+<div class="card h-100"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-{{ types[w.type][1] }}"></i> {{ w.title }} {% if w.scope and w.scope != 'all' %}<span class="small text-secondary">· {{ item.scope_label }}</span>{% endif %}</span>
+  {% if editing %}<span class="text-nowrap">
+    {{ post_button('/dashboard/widgets/%d/up' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
+    {{ post_button('/dashboard/widgets/%d/down' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
+    {{ post_button('/dashboard/widgets/%d/width' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrows-angle-expand' if w.width != 'full' else 'arrows-angle-contract') }}
+    {{ post_button('/dashboard/widgets/%d/remove' % item.i, '', 'btn-outline-danger btn-sm', None, 'x-lg') }}</span>{% endif %}
+</div>
+{% if w.type == 'summary' %}
+  <div class="card-body"><div class="row g-2">{% for label, value, cls, icon, url in d.boxes %}
+    <div class="col-6 col-md-3"><a href="{{ url }}" class="text-decoration-none"><div class="card stat border-{{ cls }} h-100"><div class="card-body py-2">
+      <div class="text-secondary small"><i class="bi bi-{{ icon }}"></i> {{ label }}</div><div class="fs-4 fw-semibold text-body">{{ value }}</div></div></div></a></div>
+  {% endfor %}</div></div>
+{% elif w.type == 'hosts' %}
+  <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
+  {% for h in d.hosts %}{% set st = h.last_status %}<tr>
+    <td><a class="fw-semibold" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> <span class="small text-secondary"><code>{{ h.ip }}</code></span></td>
+    <td>{{ host_badge(h) }}</td><td>{{ sync_badge(h) }}</td>
+    <td class="small">{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success" title="INPUT has DROP"></i>{% else %}<span class="text-danger"><i class="bi bi-exclamation-triangle-fill"></i> no DROP</span>{% endif %}{% endif %}</td>
+    <td class="small text-secondary">{{ h.assignments|selectattr('active')|list|length }} profile(s)</td></tr>
+  {% else %}<tr><td class="text-secondary p-3">{{ 'Nothing needs attention.' if w.severity else 'No hosts.' }}</td></tr>{% endfor %}
+  {% if d.more %}<tr><td colspan="5" class="small text-secondary">+{{ d.more }} more · <a href="/ruddho/hosts">all hosts</a></td></tr>{% endif %}
+  </tbody></table></div>
+{% elif w.type == 'groups' %}
+  <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+  <thead><tr><th>Group</th><th>Hosts</th><th>Online</th><th>Offline</th><th>Need attention</th></tr></thead><tbody>
+  {% for r in d.groups %}<tr><td class="fw-semibold">{{ r.g.name }}</td><td>{{ r.total }}</td><td class="text-success">{{ r.online }}</td>
+    <td class="{{ 'text-danger fw-semibold' if r.offline else '' }}">{{ r.offline }}</td><td class="{{ 'text-warning fw-semibold' if r.attention else '' }}">{{ r.attention }}</td></tr>
+  {% else %}<tr><td colspan="5" class="text-secondary p-3">No host groups{% if 'ruddho.access.manage' in perms %} yet: <a href="/ruddho/access">create one</a>{% endif %}.</td></tr>{% endfor %}
+  </tbody></table></div>
+{% elif w.type == 'events' %}
+  <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
+  {% for e in d.events %}<tr><td class="text-nowrap small">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td>
+    <td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}</td></tr>
+  {% else %}<tr><td class="text-secondary p-3">No events.</td></tr>{% endfor %}
+  </tbody></table></div>
+{% elif w.type == 'profiles' %}
+  <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+  <thead><tr><th>Profile</th><th>Rules</th><th>Hosts</th><th>Pending push</th></tr></thead><tbody>
+  {% for r in d.profiles %}<tr class="{{ '' if r.p.enabled else 'opacity-50' }}"><td><a class="fw-semibold" href="/ruddho/profiles/{{ r.p.id }}">{{ r.p.name }}</a>{% if not r.p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}</td>
+    <td>{{ r.p.rules|length }}</td><td>{{ r.hosts }}</td><td>{% if r.pending %}<span class="badge text-bg-warning">{{ r.pending }}</span>{% else %}-{% endif %}</td></tr>
+  {% else %}<tr><td class="text-secondary p-3">No profiles.</td></tr>{% endfor %}
+  {% if d.more %}<tr><td colspan="4" class="small text-secondary">+{{ d.more }} more</td></tr>{% endif %}
+  </tbody></table></div>
+{% endif %}
+</div></div>
+{% else %}<div class="col-12"><p class="text-secondary">Your dashboard is empty. <a href="/?edit=1">Add widgets</a>.</p></div>{% endfor %}
+</div>
 {% endif %}
 {% endblock %}

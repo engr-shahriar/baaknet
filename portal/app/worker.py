@@ -11,7 +11,9 @@ from .core import get_int, process_outbox, queue_alert
 from .config import config
 from .db import SessionLocal
 from .migrate import migrate
-from .models import Host, HostEvent, utcnow
+import json
+
+from .models import Host, HostEvent, HostProfile, Profile, utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s worker: %(message)s")
 log = logging.getLogger("baaknet.worker")
@@ -30,6 +32,27 @@ def check_offline(db) -> None:
     db.commit()
 
 
+def auto_push(db) -> None:
+    """Push edited profiles to every host using them once nobody touched them for N minutes."""
+    minutes = get_int(db, "auto_push_minutes", 0)
+    if minutes <= 0:
+        return
+    from .modules.ruddho.rules import profile_snapshot
+    quiet = utcnow() - dt.timedelta(minutes=minutes)
+    for p in db.scalars(select(Profile).where(Profile.updated_at <= quiet)):
+        stale = [a for a in p.assignments if a.applied_version != p.version]
+        if not stale or not p.rules:
+            continue
+        snap = json.dumps(profile_snapshot(p))
+        for a in stale:
+            a.snapshot_json, a.applied_version = snap, p.version
+            a.applied_by, a.applied_at = f"{p.updated_by} (auto-push)", utcnow()
+            a.host.desired_revision += 1
+            a.host.last_change_by = f"{p.updated_by} (auto-push of {p.name} v{p.version})"
+        log.info("auto-pushed %s v%d to %d host(s)", p.name, p.version, len(stale))
+    db.commit()
+
+
 def main() -> None:
     migrate()
     log.info("worker started")
@@ -37,6 +60,7 @@ def main() -> None:
         try:
             with SessionLocal() as db:
                 check_offline(db)
+                auto_push(db)
                 n = process_outbox(db)
                 if n:
                     log.info("sent %d email(s)", n)

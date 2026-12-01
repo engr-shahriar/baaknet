@@ -127,6 +127,8 @@ def build_desired(host) -> dict:
     """Desired managed chains for a host, in apply order (first profile = first jump)."""
     chains: list[dict] = []
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
+        if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
+            continue
         rules = json.loads(hp.snapshot_json or "[]")
         groups: dict[tuple[str, str], list[dict]] = {}
         for r in rules:
@@ -140,12 +142,14 @@ def build_desired(host) -> dict:
     return {"chains": chains, "baseline": {
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
         "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp),
-        "allow_portal": bool(host.base_portal)}}
+        "allow_portal": True}}  # the agent must always be able to reach the portal
 
 
 def ssh_allowed(host) -> bool:
     """True if some applied profile accepts tcp/22 in filter/INPUT (lockout guard)."""
     for hp in host.assignments:
+        if not hp.active:
+            continue
         for r in json.loads(hp.snapshot_json or "[]"):
             if r["table"] == "filter" and r["chain"] == "INPUT" and r["protocol"] in ("tcp", "all"):
                 if r["protocol"] == "all" or not r["dport"]:

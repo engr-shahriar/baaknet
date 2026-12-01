@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
-{% set out_of_date = p.assignments|selectattr('out_of_date')|list %}
+{% set out_of_date = assignments|selectattr('out_of_date')|selectattr('id', 'in', can_push_to)|list %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <div><a href="/ruddho/profiles" class="small">&larr; Profiles</a>
-  <h1 class="h4 mb-0">{{ p.name }} <span class="badge bg-body-secondary text-body border">v{{ p.version }}</span></h1>
+  <h1 class="h4 mb-0">{{ p.name }} <span class="badge bg-body-secondary text-body border">v{{ p.version }}</span>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled on all hosts</span>{% endif %}</h1>
   <div class="small text-secondary">Sub-chain(s): {% for c in p.rules|map(attribute='chain')|unique %}<code>{{ chain_name(p.slug, c) }}</code> {% else %}<code>BR_{{ p.slug }}_*</code>{% endfor %} · created by {{ p.created_by }}</div></div>
   <div class="d-flex gap-2">
-    {% if 'ruddho.apply' in perms and out_of_date %}{{ post_button('/ruddho/profiles/%d/push' % p.id, 'Push v%d to %d host(s)' % (p.version, out_of_date|length), 'btn-warning btn-sm', 'Deploy the current rules to every host using this profile?', 'cloud-upload') }}{% endif %}
+    {% if can_edit %}{{ post_button('/ruddho/profiles/%d/toggle' % p.id, 'Enable everywhere' if not p.enabled else 'Disable everywhere', 'btn-outline-success btn-sm' if not p.enabled else 'btn-outline-secondary btn-sm', None if not p.enabled else 'Disable this profile? Its chains are removed from every host; rules and assignments are kept so you can enable it again.', 'play-circle' if not p.enabled else 'pause-circle') }}{% endif %}
+    {% if out_of_date %}{{ post_button('/ruddho/profiles/%d/push' % p.id, 'Push v%d to %d host(s)' % (p.version, out_of_date|length), 'btn-warning btn-sm', 'Deploy the current rules to every host using this profile?', 'cloud-upload') }}{% endif %}
     {% if 'ruddho.profiles.delete' in perms %}{{ post_button('/ruddho/profiles/%d/delete' % p.id, 'Delete', 'btn-outline-danger btn-sm', 'Delete this profile and remove its chains from ALL hosts?') }}{% endif %}
   </div>
 </div>
@@ -52,13 +53,13 @@
 </div>
 
 <div class="row g-3">
-  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Applied on hosts ({{ p.assignments|length }})</div>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Applied on hosts ({{ assignments|length }})</div>
   <table class="table table-sm mb-0 align-middle"><tbody>
-    {% for a in p.assignments|sort(attribute='host.name') %}<tr>
+    {% for a in assignments|sort(attribute='host.name') %}<tr class="{{ '' if a.active else 'opacity-50' }}">
       <td><a href="/ruddho/hosts/{{ a.host_id }}" class="fw-semibold">{{ a.host.name }}</a> <span class="small text-secondary"><code>{{ a.host.ip }}</code></span></td>
       <td><span class="badge text-bg-{{ {'online':'success','offline':'danger'}.get(a.host.status,'secondary') }}">{{ a.host.status }}</span></td>
       <td class="small">v{{ a.applied_version }} by {{ a.applied_by.split('@')[0] }}</td>
-      <td>{% if a.out_of_date %}<span class="badge text-bg-warning">v{{ p.version }} not pushed</span>{% else %}<span class="badge bg-body-secondary text-body border">current</span>{% endif %}</td>
+      <td>{% if not a.enabled %}<span class="badge text-bg-secondary">disabled here</span> {% endif %}{% if a.out_of_date %}<span class="badge text-bg-warning">v{{ p.version }} not pushed</span>{% else %}<span class="badge bg-body-secondary text-body border">current</span>{% endif %}</td>
     </tr>{% else %}<tr><td class="text-secondary small p-3">Not applied anywhere yet. Apply it from a <a href="/ruddho/hosts">host page</a>.</td></tr>{% endfor %}
   </tbody></table>
   <div class="card-body small text-secondary py-2">Profiles are applied from each host's page (tick several profiles, then Apply).</div>

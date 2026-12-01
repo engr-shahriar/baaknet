@@ -46,6 +46,9 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_password": config.smtp_password,
     "smtp_from": config.smtp_from,
     "smtp_tls": config.smtp_tls,
+    "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
+    "email_format": "html",              # html | text
+    "auto_push_minutes": "5",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 
 
@@ -116,26 +119,50 @@ def queue_email(db: Session, subject: str, body: str, to: list[str] | None = Non
     db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body))
 
 
+def smtp_target(db: Session) -> str:
+    mode = (get_setting(db, "smtp_tls") or "starttls").strip().lower()
+    return f"{get_setting(db, 'smtp_host')}:{get_int(db, 'smtp_port', 587)} ({mode})"
+
+
+def html_body(subject: str, body: str) -> str:
+    import html as _h
+    return ("<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8\">"
+            "<div style=\"max-width:860px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
+            "<div style=\"padding:12px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;"
+            "font:600 15px Arial,sans-serif\"><span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SAL "
+            f"&middot; {_h.escape(subject)}</div>"
+            "<pre style=\"margin:0;padding:16px;font:13px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;"
+            f"color:#1f2430\">{_h.escape(body)}</pre></div></body></html>")
+
+
 def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:
-    host = get_setting(db, "smtp_host")
+    host = get_setting(db, "smtp_host").strip()
     if not host:
-        raise RuntimeError("SMTP is not configured")
+        raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
     port = get_int(db, "smtp_port", 587)
-    mode = get_setting(db, "smtp_tls") or "starttls"
-    user, pwd = get_setting(db, "smtp_user"), get_setting(db, "smtp_password")
+    mode = (get_setting(db, "smtp_tls") or "starttls").strip().lower()
+    user, pwd = get_setting(db, "smtp_user").strip(), get_setting(db, "smtp_password")
+    helo = get_setting(db, "smtp_helo").strip() or None
     msg = EmailMessage()
     msg["From"] = get_setting(db, "smtp_from") or "baaknet@localhost"
     msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     msg.set_content(body)
+    if get_setting(db, "email_format").strip().lower() != "text":
+        msg.add_alternative(html_body(subject, body), subtype="html")
     ctx = ssl.create_default_context()
-    if mode == "ssl":
-        s = smtplib.SMTP_SSL(host, port, timeout=20, context=ctx)
-    else:
-        s = smtplib.SMTP(host, port, timeout=20)
+    try:
+        if mode == "ssl":
+            s = smtplib.SMTP_SSL(host, port, local_hostname=helo, timeout=20, context=ctx)
+        else:
+            s = smtplib.SMTP(host, port, local_hostname=helo, timeout=20)
+    except OSError as exc:
+        raise RuntimeError(f"cannot connect to {host}:{port} ({mode}): {exc}") from exc
     with s:
+        s.ehlo()
         if mode == "starttls":
             s.starttls(context=ctx)
+            s.ehlo()
         if user:
             s.login(user, pwd)
         s.send_message(msg)
