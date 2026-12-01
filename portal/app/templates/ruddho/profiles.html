@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0"><i class="bi bi-shield-check"></i> Whitelist profiles</h1>
+  {% if 'ruddho.profiles.create' in perms %}<button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addProfile"><i class="bi bi-plus-lg"></i> New profile</button>{% endif %}
+</div>
+{% if 'ruddho.profiles.create' in perms %}
+<div class="collapse {% if not profiles %}show{% endif %} mb-3" id="addProfile"><div class="card card-body">
+<form method="post" action="/ruddho/profiles" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-4"><label class="form-label small">Profile name</label><input name="name" class="form-control" placeholder="Web Servers" required maxlength="64">
+    <div class="form-text">Becomes the iptables sub-chain, e.g. <code>BR_WEB_SERVERS_IN</code>.</div></div>
+  <div class="col-md-6"><label class="form-label small">Description</label><input name="description" class="form-control" maxlength="255"></div>
+  <div class="col-md-2"><button class="btn btn-baak w-100">Create</button></div>
+</form></div></div>
+{% endif %}
+<div class="card"><table class="table mb-0 align-middle">
+<thead><tr><th>Profile</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
+{% for p in profiles %}
+<tr><td><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a><div class="small text-secondary">{{ p.description }}</div></td>
+<td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
+<td>{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}text-bg-light border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
+<td>v{{ p.version }}</td><td class="small">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>
+{% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No profiles yet.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

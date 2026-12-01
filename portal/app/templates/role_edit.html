@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4">{{ 'Edit role' if role else 'New role' }}</h1>
+<form method="post" action="/admin/roles/save" class="card"><div class="card-body">
+  {{ csrf_field() }}<input type="hidden" name="id" value="{{ role.id if role else '' }}">
+  <div class="row g-3 mb-3">
+    <div class="col-md-4"><label class="form-label">Name</label><input name="name" class="form-control" value="{{ role.name if role else '' }}" required maxlength="64"></div>
+    <div class="col-md-8"><label class="form-label">Description</label><input name="description" class="form-control" value="{{ role.description if role else '' }}" maxlength="255"></div>
+  </div>
+  {% set have = role.permissions if role else [] %}
+  {% for group, items in groups.items() %}
+  <h2 class="h6 mt-3">{{ group }}</h2>
+  <div class="row">{% for key, desc in items %}
+    <div class="col-md-6"><div class="form-check">
+      <input class="form-check-input" type="checkbox" name="perms[]" value="{{ key }}" id="p-{{ key }}" {% if key in have %}checked{% endif %}>
+      <label class="form-check-label" for="p-{{ key }}"><code>{{ key }}</code> <span class="small text-secondary">{{ desc }}</span></label>
+    </div></div>{% endfor %}</div>
+  {% endfor %}
+  <div class="mt-4"><button class="btn btn-baak">Save role</button> <a href="/admin/roles" class="btn btn-link">Cancel</a></div>
+</div></form>
+{% endblock %}

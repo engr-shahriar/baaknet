@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4">Users</h1>
+<p class="text-secondary">Users are created on their first successful Google sign-in. Assign a role or deactivate an account here.</p>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<thead><tr><th>User</th><th>Last login</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
+{% for u in users %}
+<tr>
+  <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
+  <td class="small">{{ u.last_login|ts }}</td>
+  <td><select form="u{{ u.id }}" name="role_id" class="form-select form-select-sm" {% if u.is_superadmin %}disabled{% endif %}><option value="">(no role)</option>
+    {% for r in roles %}<option value="{{ r.id }}" {% if u.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></td>
+  <td><input form="u{{ u.id }}" type="checkbox" class="form-check-input" name="is_active" {% if u.is_active %}checked{% endif %}></td>
+  <td class="text-end"><form id="u{{ u.id }}" method="post" action="/admin/users/{{ u.id }}">{{ csrf_field() }}<button class="btn btn-sm btn-outline-primary">Save</button></form></td>
+</tr>
+{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% macro host_badge(h) %}
+<span class="badge text-bg-{{ {'online':'success','offline':'danger','pending':'secondary'}.get(h.status,'secondary') }}">{{ 'awaiting agent' if h.status == 'pending' else h.status }}</span>
+{% endmacro %}
+{% macro sync_badge(h) %}
+{% if h.status == 'pending' %}<span class="text-secondary small">-</span>
+{% elif h.applied_revision == h.desired_revision %}<span class="badge text-bg-success-subtle text-success-emphasis border">in sync r{{ h.applied_revision }}</span>
+{% else %}<span class="badge text-bg-warning">pending r{{ h.desired_revision }} (has r{{ h.applied_revision }})</span>{% endif %}
+{% endmacro %}

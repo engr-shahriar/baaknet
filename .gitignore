@@ -1,0 +1,8 @@
+.env
+certs/*
+!certs/.gitkeep
+*.db
+__pycache__/
+*.pyc
+.venv/
+*.log

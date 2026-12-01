@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+{% set out_of_date = p.assignments|selectattr('out_of_date')|list %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <div><a href="/ruddho/profiles" class="small">&larr; Profiles</a>
+  <h1 class="h4 mb-0">{{ p.name }} <span class="badge text-bg-light border">v{{ p.version }}</span></h1>
+  <div class="small text-secondary">Sub-chain(s): {% for c in p.rules|map(attribute='chain')|unique %}<code>{{ chain_name(p.slug, c) }}</code> {% else %}<code>BR_{{ p.slug }}_*</code>{% endfor %} · created by {{ p.created_by }}</div></div>
+  <div class="d-flex gap-2">
+    {% if 'ruddho.apply' in perms and out_of_date %}{{ post_button('/ruddho/profiles/%d/push' % p.id, 'Push v%d to %d host(s)' % (p.version, out_of_date|length), 'btn-warning btn-sm', 'Deploy the current rules to every host using this profile?', 'cloud-upload') }}{% endif %}
+    {% if 'ruddho.profiles.delete' in perms %}{{ post_button('/ruddho/profiles/%d/delete' % p.id, 'Delete', 'btn-outline-danger btn-sm', 'Delete this profile and remove its chains from ALL hosts?') }}{% endif %}
+  </div>
+</div>
+{% if not can_edit %}<div class="alert alert-secondary small"><i class="bi bi-lock"></i> Read only: you are not an editor of this profile.</div>{% endif %}
+
+<div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes <code>-j ACCEPT</code> in the profile's sub-chain, in this order)</span></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
+{% for r in p.rules %}
+<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code></td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
+<td class="small"><code>/* {{ comment(r) }} */</code></td>
+<td class="text-end text-nowrap">{% if can_edit %}
+  <a class="btn btn-outline-secondary btn-sm" href="?edit={{ r.id }}#ruleForm"><i class="bi bi-pencil"></i></a>
+  {{ post_button('/ruddho/profiles/%d/rules/%d/up' % (p.id, r.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
+  {{ post_button('/ruddho/profiles/%d/rules/%d/down' % (p.id, r.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
+  {{ post_button('/ruddho/profiles/%d/rules/%d/delete' % (p.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this rule?', 'trash') }}
+{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="text-secondary text-center py-3">No rules yet.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if can_edit %}{% set r = edit_rule %}
+<form method="post" action="/ruddho/profiles/{{ p.id }}/rules" class="border-top p-3" id="ruleForm">{{ csrf_field() }}
+  <input type="hidden" name="rule_id" value="{{ r.id if r else '' }}">
+  <div class="fw-semibold mb-2">{{ 'Edit rule #%d' % (p.rules.index(r) + 1) if r else 'Add rule' }}</div>
+  <div class="row g-2">
+    <div class="col-6 col-md-2"><label class="form-label small">Table</label>
+      <select name="table_name" class="form-select" id="tableSel">{% for t in tables %}<option {% if (r.table_name if r else 'filter') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Chain</label>
+      <select name="chain" class="form-select" id="chainSel" data-current="{{ r.chain if r else 'INPUT' }}"></select></div>
+    <div class="col-6 col-md-3"><label class="form-label small">Source IP / CIDR *</label><input name="src" class="form-control" required placeholder="203.0.113.10 or 10.0.0.0/24" value="{{ r.src if r else '' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Source port</label><input name="sport" class="form-control" placeholder="any" value="{{ r.sport if r else '' }}"></div>
+    <div class="col-6 col-md-3"><label class="form-label small">Destination IP / CIDR</label><input name="dst" class="form-control" placeholder="any" value="{{ r.dst if r else '' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Protocol *</label>
+      <select name="protocol" class="form-select">{% for pr in protocols %}<option {% if (r.protocol if r else 'tcp') == pr %}selected{% endif %}>{{ pr }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Destination port *</label><input name="dport" class="form-control" placeholder="22 / 80,443 / 8000:8100" value="{{ r.dport if r else '' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Date</label><input type="date" name="rule_date" class="form-control" value="{{ r.rule_date.isoformat() if r else today }}"></div>
+    <div class="col-12 col-md-4"><label class="form-label small">Reference</label><input name="reference" class="form-control" maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
+    <div class="col-12 col-md-2 d-flex align-items-end gap-1"><button class="btn btn-baak w-100">{{ 'Save' if r else 'Add' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}</div>
+  </div>
+  <div class="form-text">* required. Destination port is required for tcp/udp. The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
+</form>
+<script>window.TABLE_CHAINS = {{ tables|tojson }};</script>
+{% endif %}
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Applied on hosts</div><div class="card-body">
+    {% for a in p.assignments %}<div><a href="/ruddho/hosts/{{ a.host_id }}">{{ a.host.name }}</a> <span class="small text-secondary">v{{ a.applied_version }}</span> {% if a.out_of_date %}<span class="badge text-bg-warning">outdated</span>{% endif %}</div>
+    {% else %}<div class="text-secondary small">Not applied anywhere.</div>{% endfor %}
+    {% if 'ruddho.apply' in perms and hosts and p.rules %}
+    <form method="post" action="/ruddho/profiles/{{ p.id }}/apply" class="mt-3">{{ csrf_field() }}
+      <label class="form-label small">Apply to hosts</label>
+      <div class="d-flex gap-2"><select name="host_ids[]" multiple class="form-select" size="{{ [hosts|length, 5]|min }}">
+        {% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+      <button class="btn btn-baak align-self-start">Apply</button></div></form>
+    {% endif %}
+  </div></div></div>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Profile editors</div><div class="card-body">
+    <p class="small text-secondary">Besides admins (<code>ruddho.profiles.edit_all</code>) and the creator, these roles, users or domains may edit this profile.</p>
+    {% for e in p.editors %}<div class="d-flex justify-content-between align-items-center border-bottom py-1"><span><span class="badge text-bg-light border">{{ e.kind }}</span> {{ e.value }}</span>
+      {% if can_acl %}{{ post_button('/ruddho/profiles/%d/editors/%d/delete' % (p.id, e.id), '', 'btn-outline-danger btn-sm', None, 'x') }}{% endif %}</div>
+    {% else %}<div class="small text-secondary">No extra editors.</div>{% endfor %}
+    {% if can_acl %}
+    <form method="post" action="/ruddho/profiles/{{ p.id }}/editors" class="row g-2 mt-2">{{ csrf_field() }}
+      <div class="col-4"><select name="kind" class="form-select form-select-sm" id="aclKind"><option value="role">Role</option><option value="email">Email</option><option value="domain">Domain</option></select></div>
+      <div class="col-5"><input name="value" class="form-control form-control-sm" list="roleList" placeholder="role / email / domain"><datalist id="roleList">{% for r in roles %}<option value="{{ r.name }}">{% endfor %}</datalist></div>
+      <div class="col-3"><button class="btn btn-sm btn-outline-primary w-100">Add</button></div>
+    </form>{% endif %}
+    {% if can_edit %}
+    <form method="post" action="/ruddho/profiles/{{ p.id }}/edit" class="mt-4">{{ csrf_field() }}
+      <label class="form-label small">Description</label>
+      <div class="d-flex gap-2"><input name="description" class="form-control form-control-sm" value="{{ p.description }}"><button class="btn btn-sm btn-outline-primary">Save</button></div>
+    </form>{% endif %}
+  </div></div></div>
+</div>
+{% endblock %}

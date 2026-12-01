@@ -1,0 +1,216 @@
+"""Database models. Core (users/RBAC/settings/audit/email) + module 1 (Baak Ruddho)."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+from sqlalchemy import (Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint)
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+LongText = Text().with_variant(mysql.MEDIUMTEXT(), "mysql").with_variant(mysql.MEDIUMTEXT(), "mariadb")
+
+
+def utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+# --------------------------------------------------------------------------- core
+class Role(Base):
+    __tablename__ = "roles"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    permissions_json: Mapped[str] = mapped_column(Text, default="[]")
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    @property
+    def permissions(self) -> set[str]:
+        try:
+            return set(json.loads(self.permissions_json or "[]"))
+        except ValueError:
+            return set()
+
+    @permissions.setter
+    def permissions(self, perms) -> None:
+        self.permissions_json = json.dumps(sorted(set(perms)))
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(255), default="")
+    picture: Mapped[str] = mapped_column(String(512), default="")
+    is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+    role: Mapped[Role | None] = relationship(lazy="joined")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    last_login: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def username(self) -> str:
+        """Email without domain, used in iptables comments."""
+        return self.email.split("@", 1)[0]
+
+
+class AccessRule(Base):
+    """Login allowlist: an exact email or a whole domain (example.com / *.example.com)."""
+    __tablename__ = "access_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # email | domain
+    value: Mapped[str] = mapped_column(String(255))
+    default_role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+    default_role: Mapped[Role | None] = relationship(lazy="joined")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (UniqueConstraint("kind", "value"),)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    actor: Mapped[str] = mapped_column(String(255))
+    module: Mapped[str] = mapped_column(String(32), default="core")
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(255), default="")
+    details: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+
+class EmailOutbox(Base):
+    __tablename__ = "email_outbox"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    to_addrs: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(LongText)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# ------------------------------------------------------------- module: Baak Ruddho
+class Host(Base):
+    __tablename__ = "br_hosts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    ip: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str] = mapped_column(String(255), default="")
+    agent_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    agent_key_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    enroll_token_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    enroll_expires: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    enrolled_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|online|offline
+    last_seen: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    desired_revision: Mapped[int] = mapped_column(Integer, default=1)
+    applied_revision: Mapped[int] = mapped_column(Integer, default=0)
+    last_status_json: Mapped[str] = mapped_column(Text, default="{}")
+    last_ruleset: Mapped[str] = mapped_column(LongText, default="")
+    hostname: Mapped[str] = mapped_column(String(255), default="")
+    os_info: Mapped[str] = mapped_column(String(255), default="")
+    agent_version: Mapped[str] = mapped_column(String(32), default="")
+    last_change_by: Mapped[str] = mapped_column(String(255), default="")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    assignments: Mapped[list["HostProfile"]] = relationship(
+        back_populates="host", cascade="all, delete-orphan", order_by="HostProfile.position"
+    )
+
+    @property
+    def last_status(self) -> dict:
+        try:
+            return json.loads(self.last_status_json or "{}")
+        except ValueError:
+            return {}
+
+
+class Profile(Base):
+    __tablename__ = "br_profiles"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    slug: Mapped[str] = mapped_column(String(32), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(255), default="")
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    rules: Mapped[list["ProfileRule"]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan", order_by="ProfileRule.position"
+    )
+    editors: Mapped[list["ProfileEditor"]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+    assignments: Mapped[list["HostProfile"]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+
+
+class ProfileRule(Base):
+    __tablename__ = "br_profile_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("br_profiles.id", ondelete="CASCADE"), index=True)
+    profile: Mapped[Profile] = relationship(back_populates="rules")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    table_name: Mapped[str] = mapped_column(String(16), default="filter")
+    chain: Mapped[str] = mapped_column(String(16), default="INPUT")
+    src: Mapped[str] = mapped_column(String(64))
+    sport: Mapped[str] = mapped_column(String(128), default="")
+    dst: Mapped[str] = mapped_column(String(64), default="")
+    protocol: Mapped[str] = mapped_column(String(8), default="tcp")
+    dport: Mapped[str] = mapped_column(String(128), default="")
+    rule_date: Mapped[dt.date] = mapped_column(Date)
+    reference: Mapped[str] = mapped_column(String(160), default="")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProfileEditor(Base):
+    """Extra principals allowed to edit a profile: a role, an email or a domain."""
+    __tablename__ = "br_profile_editors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("br_profiles.id", ondelete="CASCADE"), index=True)
+    profile: Mapped[Profile] = relationship(back_populates="editors")
+    kind: Mapped[str] = mapped_column(String(16))  # role | email | domain
+    value: Mapped[str] = mapped_column(String(255))
+
+
+class HostProfile(Base):
+    """A profile applied to a host. `snapshot` freezes the rules as they were when applied/pushed."""
+    __tablename__ = "br_host_profiles"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("br_hosts.id", ondelete="CASCADE"), index=True)
+    host: Mapped[Host] = relationship(back_populates="assignments")
+    profile_id: Mapped[int] = mapped_column(ForeignKey("br_profiles.id", ondelete="CASCADE"), index=True)
+    profile: Mapped[Profile] = relationship(back_populates="assignments", lazy="joined")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    applied_version: Mapped[int] = mapped_column(Integer, default=0)
+    snapshot_json: Mapped[str] = mapped_column(LongText, default="[]")
+    applied_by: Mapped[str] = mapped_column(String(255), default="")
+    applied_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (UniqueConstraint("host_id", "profile_id"),)
+
+    @property
+    def out_of_date(self) -> bool:
+        return self.profile is not None and self.applied_version != self.profile.version
+
+
+class HostEvent(Base):
+    __tablename__ = "br_host_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("br_hosts.id", ondelete="CASCADE"), index=True)
+    host: Mapped[Host] = relationship(lazy="joined")
+    ts: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    type: Mapped[str] = mapped_column(String(48))
+    severity: Mapped[str] = mapped_column(String(16), default="info")  # info|warning|critical
+    message: Mapped[str] = mapped_column(String(512), default="")
+    details: Mapped[str] = mapped_column(LongText, default="")

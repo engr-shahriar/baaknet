@@ -1,0 +1,18 @@
+:root { --baak: #0f4c5c; --baak-2: #156b80; }
+body { background: #f4f6f8; }
+.bg-baak { background: linear-gradient(90deg, var(--baak), var(--baak-2)); }
+.btn-baak { background: var(--baak); color: #fff; border-color: var(--baak); }
+.btn-baak:hover, .btn-baak:focus { background: var(--baak-2); color: #fff; }
+.sidebar { background: #fff; border-right: 1px solid #e3e6ea; min-height: calc(100vh - 56px); position: relative; }
+.sidebar .nav-link { color: #344; padding: .45rem .75rem; border-radius: .4rem; display: block; font-size: .93rem; }
+.sidebar .nav-link:hover { background: #eef3f5; }
+.sidebar .nav-link.active { background: var(--baak); color: #fff; }
+.sidebar .nav-link i { width: 1.4rem; display: inline-block; }
+.sidebar-heading { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: #7a8a90; margin: 1rem .75rem .3rem; }
+.sidebar-foot { font-size: .75rem; color: #9aa; margin: 2rem .75rem 0; }
+.card { border-color: #e3e6ea; }
+.card-header { background: #fafbfc; font-weight: 600; font-size: .93rem; }
+.stat { border-left-width: 4px !important; }
+.login-logo { font-size: 3rem; color: var(--baak); }
+pre { white-space: pre-wrap; word-break: break-all; }
+@media (max-width: 767px) { .sidebar { min-height: auto; border-right: 0; border-bottom: 1px solid #e3e6ea; } }

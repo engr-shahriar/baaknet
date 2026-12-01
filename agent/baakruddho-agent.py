@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""Baak Ruddho agent - runs as root on each target host (Python 3.6+ standard library only).
+
+* Pulls its desired whitelist profiles from the Baak Net portal and applies them as
+  sub-chains (BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>) jumped to from the built-in chains.
+* Watches iptables continuously and reports to the portal when anyone flushes, disables
+  or modifies rules (the portal emails the admins).
+* If the filter INPUT chain has had no DROP (rule or policy) for longer than the grace
+  period (default 10 min), restores the last known good filter table and re-applies the
+  managed chains, then reports it.
+
+Usage:
+  baakruddho-agent.py enroll --url https://portal:8443 --token TOKEN [--ca FILE | --insecure]
+  baakruddho-agent.py run          # service loop (systemd)
+  baakruddho-agent.py status       # print local inspection as JSON
+"""
+import argparse
+import datetime
+import difflib
+import hashlib
+import ipaddress
+import json
+import logging
+import os
+import platform
+import re
+import shlex
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+VERSION = "1.0.0"
+CONF_FILE = "/etc/baakruddho/agent.conf"
+STATE_DIR = "/var/lib/baakruddho"
+STATE_FILE = os.path.join(STATE_DIR, "state.json")
+LAST_GOOD = os.path.join(STATE_DIR, "last_good.rules")
+LAST_SEEN = os.path.join(STATE_DIR, "last_seen.rules")
+PREFIX = "BR_"
+TABLE_CHAINS = {
+    "filter": ["INPUT", "FORWARD", "OUTPUT"],
+    "nat": ["PREROUTING", "INPUT", "OUTPUT", "POSTROUTING"],
+    "mangle": ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"],
+    "raw": ["PREROUTING", "OUTPUT"],
+}
+CHAIN_NAME_RE = re.compile(r"^BR_[A-Z0-9_]{1,25}$")
+PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?){0,14}$")
+COMMENT_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
+DEFAULT_SETTINGS = {"poll_seconds": 15, "drop_grace_seconds": 600, "auto_restore": True,
+                    "enforce_managed": False, "ignore_chain_regex": r"^(DOCKER|DOCKER-.*|KUBE-.*|CNI-.*|f2b-.*)$"}
+
+log = logging.getLogger("baakruddho")
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ------------------------------------------------------------------ helpers
+def run(cmd, data=None, check=True):
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       universal_newlines=True, timeout=60)
+    if check and p.returncode != 0:
+        raise RuntimeError("%s failed: %s" % (" ".join(cmd), p.stderr.strip() or p.stdout.strip()))
+    return p
+
+
+def ipt(table, *args, check=True):
+    return run(["iptables", "-w", "5", "-t", table] + list(args), check=check)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def write_file(path, text, mode=0o600):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def os_info():
+    info = {}
+    try:
+        with open("/etc/os-release") as fh:
+            for line in fh:
+                if "=" in line:
+                    k, v = line.rstrip().split("=", 1)
+                    info[k] = v.strip('"')
+    except OSError:
+        pass
+    return info.get("PRETTY_NAME") or platform.platform()
+
+
+# --------------------------------------------------------------- inspection
+def iptables_save():
+    return run(["iptables-save"]).stdout
+
+
+def iptables_version():
+    out = run(["iptables", "--version"], check=False).stdout.strip()  # iptables v1.8.10 (nf_tables)
+    m = re.search(r"v([\d.]+)\s*(?:\((\w+)\))?", out)
+    return (m.group(1), m.group(2) or "legacy") if m else ("?", "?")
+
+
+def normalize(text, ignore_re=None):
+    """Drop comments/counters (and ignored chains) so hashes only change on real rule changes."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = re.sub(r"\[\d+:\d+\]", "[0:0]", line)
+        if ignore_re is not None:
+            chain = None
+            if line.startswith(":"):
+                chain = line[1:].split()[0]
+            elif line.startswith("-A "):
+                chain = line.split()[1]
+            if chain and ignore_re.match(chain):
+                continue
+            m = re.search(r"\s-[jg]\s+(\S+)", line)
+            if m and ignore_re.match(m.group(1)):
+                continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def parse(text):
+    """-> {table: {"policies": {chain: policy}, "rules": [(chain, line)]}}"""
+    tables, cur = {}, None
+    for line in text.splitlines():
+        if line.startswith("*"):
+            cur = line[1:].strip()
+            tables[cur] = {"policies": {}, "rules": []}
+        elif cur and line.startswith(":"):
+            parts = line[1:].split()
+            tables[cur]["policies"][parts[0]] = parts[1] if len(parts) > 1 else "-"
+        elif cur and line.startswith("-A "):
+            tables[cur]["rules"].append((line.split()[1], line))
+    return tables
+
+
+def managed_lines(text):
+    out, cur = [], None
+    for line in normalize(text).splitlines():
+        if line.startswith("*"):
+            cur = line
+            continue
+        chain = line[1:].split()[0] if line.startswith(":") else (line.split()[1] if line.startswith("-A ") else "")
+        if chain.startswith(PREFIX) or re.search(r"\s-[jg]\s+" + PREFIX, line):
+            out.append("%s %s" % (cur, line))
+    return "\n".join(out)
+
+
+def inspect(settings):
+    raw = iptables_save()
+    try:
+        ignore = re.compile(settings.get("ignore_chain_regex") or r"^$")
+    except re.error:
+        ignore = None
+    tables = parse(raw)
+    filt = tables.get("filter", {"policies": {}, "rules": []})
+    input_policy = filt["policies"].get("INPUT", "ACCEPT")
+    input_rules = [l for c, l in filt["rules"] if c == "INPUT"]
+    has_drop = input_policy == "DROP" or any(re.search(r"\s-j\s+DROP(\s|$)", l) for l in input_rules)
+    total = sum(len(t["rules"]) for t in tables.values())
+    non_accept_policy = any(p in ("DROP", "REJECT") for t in tables.values() for p in t["policies"].values())
+    version, backend = iptables_version()
+    norm = normalize(raw, ignore)
+    return {
+        "raw": raw, "norm": norm, "ruleset_hash": sha(norm), "managed_hash": sha(managed_lines(raw)),
+        "has_input_drop": has_drop, "input_policy": input_policy, "input_rules": len(input_rules),
+        "total_rules": total, "flushed": total == 0 and not non_accept_policy,
+        "iptables_version": version, "backend": backend,
+    }
+
+
+def list_managed_chains(raw):
+    found, cur = set(), None
+    for line in raw.splitlines():
+        if line.startswith("*"):
+            cur = line[1:].strip()
+        elif cur and line.startswith(":" + PREFIX):
+            found.add((cur, line[1:].split()[0]))
+    return found
+
+
+# ------------------------------------------------------------------- apply
+def validate_desired(desired):
+    """Re-validate everything from the portal; never pass free text to iptables."""
+    chains = []
+    for c in (desired or {}).get("chains", []):
+        table, parent, name = c.get("table"), c.get("parent"), c.get("name", "")
+        if table not in TABLE_CHAINS or parent not in TABLE_CHAINS[table] or not CHAIN_NAME_RE.match(name):
+            raise ValueError("invalid chain spec: %r" % ({k: c.get(k) for k in ("table", "parent", "name")},))
+        rules = []
+        for r in c.get("rules", []):
+            args = []
+            for key, flag in (("src", "-s"), ("dst", "-d")):
+                if r.get(key):
+                    net = ipaddress.ip_network(r[key], strict=False)
+                    if net.version != 4:
+                        raise ValueError("IPv6 not supported: %s" % r[key])
+                    args += [flag, str(net)]
+            proto = r.get("protocol", "all")
+            if proto not in ("tcp", "udp", "icmp", "all"):
+                raise ValueError("bad protocol %r" % proto)
+            if proto != "all":
+                args += ["-p", proto]
+            for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
+                v = r.get(key) or ""
+                if not v:
+                    continue
+                if proto not in ("tcp", "udp") or not PORT_RE.match(v):
+                    raise ValueError("bad port %r" % v)
+                args += (["-m", "multiport", multi, v] if "," in v else [single, v])
+            comment = COMMENT_BAD.sub(" ", str(r.get("comment", "")))[:250].strip()
+            if comment:
+                args += ["-m", "comment", "--comment", comment]
+            args += ["-j", "ACCEPT"]
+            rules.append(args)
+        chains.append({"table": table, "parent": parent, "name": name, "rules": rules})
+    return chains
+
+
+def restore_quote(arg):
+    return '"%s"' % arg if re.search(r"[\s#]", arg) else arg
+
+
+def remove_jumps(table, name):
+    for parent in TABLE_CHAINS[table]:
+        out = ipt(table, "-S", parent, check=False).stdout
+        for line in out.splitlines():
+            if re.search(r"\s-[jg]\s+%s(\s|$)" % re.escape(name), line):
+                args = shlex.split(line)
+                args[0] = "-D"
+                ipt(table, *args, check=False)
+
+
+def apply_chains(chains):
+    """Create/flush+fill managed chains atomically per table, ensure jumps, delete stale chains."""
+    by_table = {}
+    for c in chains:
+        by_table.setdefault(c["table"], []).append(c)
+    payload = []
+    for table, cs in by_table.items():
+        payload.append("*%s" % table)
+        for c in cs:
+            payload.append(":%s - [0:0]" % c["name"])
+        for c in cs:
+            payload.append("-F %s" % c["name"])
+            for args in c["rules"]:
+                payload.append("-A %s %s" % (c["name"], " ".join(restore_quote(a) for a in args)))
+        payload.append("COMMIT")
+    if payload:
+        run(["iptables-restore", "--noflush"], data="\n".join(payload) + "\n")
+    # jumps: first profile ends up first in the parent chain
+    for c in reversed(chains):
+        if ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
+            ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
+    wanted = {(c["table"], c["name"]) for c in chains}
+    for table, name in sorted(list_managed_chains(iptables_save()) - wanted):
+        remove_jumps(table, name)
+        ipt(table, "-F", name, check=False)
+        ipt(table, "-X", name, check=False)
+        log.info("removed stale chain %s/%s", table, name)
+
+
+def restore_filter_table(rules_text):
+    """Replace only the filter table (Docker's nat rules etc. stay untouched)."""
+    section, keep = [], False
+    for line in rules_text.splitlines():
+        if line.startswith("*"):
+            keep = line.strip() == "*filter"
+        if keep:
+            section.append(line)
+            if line.strip() == "COMMIT":
+                break
+    if not section:
+        raise RuntimeError("snapshot has no filter table")
+    run(["iptables-restore"], data="\n".join(section) + "\n")
+
+
+# -------------------------------------------------------------------- agent
+class Agent:
+    def __init__(self, conf):
+        self.conf = conf
+        self.state = read_json(STATE_FILE, {})
+        self.state.setdefault("revision", 0)
+        self.state.setdefault("events", [])
+        self.settings = dict(DEFAULT_SETTINGS, **self.state.get("settings", {}))
+        self.ruleset_dirty = True
+        self.ctx = None
+        if conf["url"].startswith("https"):
+            if conf.get("insecure"):
+                self.ctx = ssl._create_unverified_context()  # noqa: S323 - explicit opt-in
+            elif conf.get("ca_file") and os.path.isfile(conf["ca_file"]):
+                self.ctx = ssl.create_default_context(cafile=conf["ca_file"])
+            else:
+                self.ctx = ssl.create_default_context()
+
+    # ---- state
+    def save(self):
+        self.state["events"] = self.state["events"][-500:]
+        self.state["settings"] = self.settings
+        write_file(STATE_FILE, json.dumps(self.state, indent=1))
+
+    def event(self, etype, severity, message, details=""):
+        log.log(logging.WARNING if severity != "info" else logging.INFO, "%s: %s", etype, message)
+        self.state["events"].append({"ts": now_iso(), "type": etype, "severity": severity,
+                                     "message": message, "details": details[:100000]})
+
+    def baseline(self, st=None):
+        """Record the current ruleset as 'expected' (after our own changes)."""
+        st = st or inspect(self.settings)
+        self.state["ruleset_hash"] = st["ruleset_hash"]
+        self.state["applied_hash"] = st["managed_hash"]
+        self.state["managed_drift"] = False
+        write_file(LAST_SEEN, st["norm"])
+        self.ruleset_dirty = True
+        return st
+
+    def save_last_good(self, st):
+        if self.state.get("last_good_hash") != st["ruleset_hash"]:
+            write_file(LAST_GOOD, st["raw"])
+            self.state["last_good_hash"] = st["ruleset_hash"]
+            self.state["last_good_at"] = now_iso()
+
+    # ---- http
+    def post(self, path, payload):
+        req = urllib.request.Request(
+            self.conf["url"].rstrip("/") + path, data=json.dumps(payload).encode(), method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": "baakruddho-agent/" + VERSION,
+                     "X-Agent-Id": self.conf.get("agent_id", ""),
+                     "Authorization": "Bearer " + self.conf.get("agent_key", "")})
+        with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
+            return json.loads(resp.read().decode())
+
+    # ---- apply
+    def apply(self, desired, revision, reason="portal"):
+        chains = validate_desired(desired)
+        snapshot = iptables_save()
+        try:
+            apply_chains(chains)
+        except Exception as exc:
+            run(["iptables-restore"], data=snapshot, check=False)
+            self.event("apply_failed", "critical", "Applying revision %s failed and was rolled back" % revision,
+                       str(exc))
+            raise
+        self.state["desired"] = desired
+        self.state["revision"] = revision
+        self.state.pop("failed_revision", None)
+        st = self.baseline()
+        if st["has_input_drop"]:
+            self.save_last_good(st)
+        names = ", ".join(sorted({c["name"] for c in chains})) or "none"
+        if reason == "portal":
+            self.event("apply_ok", "info", "Revision %s applied (%d chain(s))" % (revision, len(chains)),
+                       "Managed chains: %s" % names)
+        log.info("applied revision %s (%s)", revision, reason)
+
+    # ---- monitoring
+    def check(self):
+        st = inspect(self.settings)
+        now = time.time()
+        # 1) Managed chains changed by someone else?
+        if self.state.get("applied_hash") and st["managed_hash"] != self.state["applied_hash"]:
+            if not self.state.get("managed_drift"):
+                self.state["managed_drift"] = True
+                self.event("managed_tampered", "critical",
+                           "Baak Ruddho chains were modified or removed outside the portal",
+                           "Current managed rules:\n" + (managed_lines(st["raw"]) or "(none)"))
+            if self.settings.get("enforce_managed") and self.state.get("desired") is not None:
+                self.apply(self.state["desired"], self.state["revision"], reason="enforce")
+                self.event("managed_enforced", "warning", "Managed chains re-applied automatically")
+                st = inspect(self.settings)
+        elif self.state.get("managed_drift"):
+            self.state["managed_drift"] = False
+            self.event("managed_restored", "info", "Managed chains match the portal again")
+
+        # 2) Any change of the ruleset (flush / modify / disable)
+        if self.state.get("ruleset_hash") and st["ruleset_hash"] != self.state["ruleset_hash"]:
+            try:
+                with open(LAST_SEEN) as fh:
+                    before = fh.read()
+            except OSError:
+                before = ""
+            diff = "\n".join(difflib.unified_diff(before.splitlines(), st["norm"].splitlines(),
+                                                  "before", "after", lineterm="", n=0))
+            if st["flushed"]:
+                self.event("flushed", "critical", "iptables was flushed / disabled (no rules, all policies ACCEPT)",
+                           diff[:20000])
+            else:
+                self.event("ruleset_changed", "warning", "iptables rules were changed outside the portal",
+                           diff[:20000])
+            self.state["ruleset_hash"] = st["ruleset_hash"]
+            write_file(LAST_SEEN, st["norm"])
+            self.ruleset_dirty = True
+
+        # 3) DROP watchdog on filter/INPUT
+        if not st["has_input_drop"]:
+            if not self.state.get("no_drop_since"):
+                self.state["no_drop_since"] = now
+                self.event("no_drop", "warning",
+                           "INPUT chain has no DROP rule or policy; auto-restore in %d min"
+                           % (self.settings["drop_grace_seconds"] // 60) if self.settings.get("auto_restore")
+                           else "INPUT chain has no DROP rule or policy (auto-restore disabled)")
+            elif (self.settings.get("auto_restore")
+                  and now - self.state["no_drop_since"] >= self.settings["drop_grace_seconds"]):
+                self.auto_restore()
+        else:
+            if self.state.get("no_drop_since"):
+                self.event("drop_back", "info", "INPUT chain has a DROP rule/policy again")
+                self.state["no_drop_since"] = None
+            if not self.state.get("managed_drift"):
+                self.save_last_good(st)
+        return st
+
+    def auto_restore(self):
+        if not os.path.isfile(LAST_GOOD):
+            if not self.state.get("no_good_reported"):
+                self.state["no_good_reported"] = True
+                self.event("restore_unavailable", "critical",
+                           "INPUT has no DROP beyond the grace period but no last good snapshot exists")
+            return
+        with open(LAST_GOOD) as fh:
+            snapshot = fh.read()
+        try:
+            restore_filter_table(snapshot)
+            if self.state.get("desired") is not None:
+                apply_chains(validate_desired(self.state["desired"]))
+            st = self.baseline()
+            self.state["no_drop_since"] = None if st["has_input_drop"] else time.time()
+            self.event("auto_restored", "critical",
+                       "INPUT had no DROP for %d min: restored last good filter table from %s"
+                       % (self.settings["drop_grace_seconds"] // 60, self.state.get("last_good_at", "?")))
+        except Exception as exc:  # noqa: BLE001
+            self.state["no_drop_since"] = time.time()  # retry after another grace period
+            self.event("auto_restore_failed", "critical", "Auto-restore failed", str(exc))
+
+    def status_payload(self, st):
+        return {
+            "has_input_drop": st["has_input_drop"], "input_policy": st["input_policy"],
+            "input_rules": st["input_rules"], "total_rules": st["total_rules"],
+            "managed_ok": not self.state.get("managed_drift"),
+            "no_drop_since": (datetime.datetime.fromtimestamp(self.state["no_drop_since"], datetime.timezone.utc).strftime(
+                "%Y-%m-%d %H:%M:%S UTC") if self.state.get("no_drop_since") else None),
+            "last_good_at": self.state.get("last_good_at"),
+            "iptables_version": st["iptables_version"], "backend": st["backend"],
+        }
+
+    def sync(self, st):
+        events = list(self.state["events"])
+        payload = {"agent_version": VERSION, "hostname": socket.getfqdn(), "os": os_info(),
+                   "revision": self.state["revision"], "status": self.status_payload(st), "events": events}
+        if self.ruleset_dirty:
+            payload["ruleset"] = st["raw"]
+        resp = self.post("/api/agent/sync", payload)
+        self.state["events"] = self.state["events"][len(events):]
+        self.ruleset_dirty = False
+        if isinstance(resp.get("settings"), dict):
+            self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
+        rev = int(resp.get("revision", self.state["revision"]))
+        if rev != self.state["revision"] and "desired" in resp:
+            failed = self.state.get("failed_revision")
+            if failed and failed[0] == rev and time.time() - failed[1] < 300:
+                return False
+            try:
+                self.apply(resp["desired"], rev)
+            except Exception:  # noqa: BLE001
+                log.exception("apply failed")
+                self.state["failed_revision"] = [rev, time.time()]
+            return True  # report result right away
+        return False
+
+    def startup(self):
+        self.event("agent_started", "info", "Agent %s started on %s" % (VERSION, socket.getfqdn()))
+        if self.state.get("desired") is not None:
+            # e.g. after reboot the chains are gone: rebuild them before monitoring
+            try:
+                apply_chains(validate_desired(self.state["desired"]))
+            except Exception as exc:  # noqa: BLE001
+                self.event("apply_failed", "critical", "Re-applying cached rules at startup failed", str(exc))
+        st = inspect(self.settings)
+        if not self.state.get("ruleset_hash"):
+            self.baseline(st)
+        else:
+            self.state["applied_hash"] = st["managed_hash"] if self.state.get("desired") is not None \
+                else self.state.get("applied_hash")
+        self.save()
+
+    def loop(self):
+        self.startup()
+        backoff = 0
+        while True:
+            try:
+                st = self.check()
+                again = self.sync(st)
+                backoff = 0
+                self.save()
+                if again:
+                    st = self.check()
+                    self.sync(st)
+                    self.save()
+            except (urllib.error.URLError, socket.timeout, ConnectionError, OSError) as exc:
+                backoff = min(backoff + 1, 6)
+                log.warning("portal unreachable (%s); monitoring continues locally", exc)
+                self.save()
+            except Exception:  # noqa: BLE001
+                log.exception("cycle failed")
+                self.save()
+            time.sleep(max(5, int(self.settings.get("poll_seconds", 15))) * (1 + backoff // 3))
+
+
+# --------------------------------------------------------------------- CLI
+def cmd_enroll(args):
+    os.makedirs(os.path.dirname(CONF_FILE), exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    conf = {"url": args.url.rstrip("/"), "ca_file": args.ca or "", "insecure": bool(args.insecure)}
+    agent = Agent(conf)
+    resp = agent.post("/api/agent/enroll", {"token": args.token, "hostname": socket.getfqdn(),
+                                            "os": os_info(), "agent_version": VERSION})
+    conf.update(agent_id=resp["agent_id"], agent_key=resp["agent_key"])
+    write_file(CONF_FILE, json.dumps(conf, indent=1))
+    # fresh state for a fresh enrollment
+    for f in (STATE_FILE,):
+        if os.path.exists(f):
+            os.remove(f)
+    print("Enrolled as host '%s' (agent id %s)" % (resp.get("host_name"), resp["agent_id"]))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Baak Ruddho iptables agent")
+    sub = ap.add_subparsers(dest="cmd")
+    e = sub.add_parser("enroll")
+    e.add_argument("--url", required=True)
+    e.add_argument("--token", required=True)
+    e.add_argument("--ca", default="")
+    e.add_argument("--insecure", action="store_true", help="do not verify the portal TLS certificate")
+    sub.add_parser("run")
+    sub.add_parser("status")
+    sub.add_parser("version")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.cmd == "version":
+        print(VERSION)
+        return
+    if os.geteuid() != 0:
+        sys.exit("must run as root")
+    if args.cmd == "enroll":
+        cmd_enroll(args)
+    elif args.cmd == "status":
+        st = inspect(DEFAULT_SETTINGS)
+        st.pop("raw")
+        st.pop("norm")
+        st["state"] = {k: v for k, v in read_json(STATE_FILE, {}).items() if k not in ("events", "desired")}
+        print(json.dumps(st, indent=2, default=str))
+    elif args.cmd == "run":
+        conf = read_json(CONF_FILE, None)
+        if not conf or not conf.get("agent_id"):
+            sys.exit("not enrolled: run 'baakruddho-agent.py enroll' first")
+        os.makedirs(STATE_DIR, exist_ok=True)
+        Agent(conf).loop()
+    else:
+        ap.print_help()
+
+
+if __name__ == "__main__":
+    main()

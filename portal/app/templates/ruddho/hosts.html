@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "ruddho/_macros.html" import host_badge, sync_badge %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0"><i class="bi bi-hdd-network"></i> Target hosts</h1>
+  {% if 'ruddho.hosts.manage' in perms %}<button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addHost"><i class="bi bi-plus-lg"></i> Add host</button>{% endif %}
+</div>
+{% if 'ruddho.hosts.manage' in perms %}
+<div class="collapse {% if not hosts %}show{% endif %} mb-3" id="addHost"><div class="card card-body">
+<form method="post" action="/ruddho/hosts" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control" placeholder="web-01" required maxlength="64"></div>
+  <div class="col-md-3"><label class="form-label small">IP address</label><input name="ip" class="form-control" placeholder="10.0.0.11" required></div>
+  <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control" maxlength="255"></div>
+  <div class="col-md-2"><button class="btn btn-baak w-100">Add</button></div>
+</form></div></div>
+{% endif %}
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<thead><tr><th>Name</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th>Profiles</th><th>Last seen</th></tr></thead><tbody>
+{% for h in hosts %}{% set st = h.last_status %}
+<tr>
+  <td><a class="fw-semibold" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
+  <td><code>{{ h.ip }}</code></td>
+  <td>{{ host_badge(h) }}</td>
+  <td>{{ sync_badge(h) }}</td>
+  <td>{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
+  <td>{% for a in h.assignments %}<span class="badge text-bg-light border">{{ a.profile.name }}</span> {% endfor %}</td>
+  <td class="small">{{ h.last_seen|ts }}</td>
+</tr>
+{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

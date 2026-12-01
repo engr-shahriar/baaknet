@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "ruddho/_macros.html" import host_badge, sync_badge %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <div><a href="/ruddho/hosts" class="small">&larr; Hosts</a>
+  <h1 class="h4 mb-0">{{ host.name }} <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small> {{ host_badge(host) }}</h1></div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
+    {% if 'ruddho.apply' in perms and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all Baak Ruddho chains on this host?', 'arrow-repeat') }}{% endif %}
+  </div>
+</div>
+
+{% if enroll_cmd %}
+<div class="alert alert-info">
+  <div class="fw-semibold mb-1"><i class="bi bi-terminal"></i> Enrollment command (shown once, valid 24h). Run it on <b>{{ host.name }}</b> as root:</div>
+  <div class="input-group"><input class="form-control font-monospace small" readonly value="{{ enroll_cmd }}" id="enrollCmd">
+  <button class="btn btn-outline-dark" type="button" data-copy="#enrollCmd"><i class="bi bi-clipboard"></i> Copy</button></div>
+  <div class="small mt-1">The agent needs outbound access to this portal only. No inbound port is opened on the host.</div>
+</div>
+{% elif not host.agent_id and 'ruddho.hosts.manage' in perms %}
+<div class="alert alert-secondary d-flex justify-content-between align-items-center">No agent enrolled yet.
+{{ post_button('/ruddho/hosts/%d/enroll-token' % host.id, 'Generate enrollment command', 'btn-baak btn-sm') }}</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-5"><div class="card h-100"><div class="card-header">Agent status</div><div class="card-body small">
+    <dl class="row mb-0">
+      <dt class="col-5">Rules state</dt><dd class="col-7">{{ sync_badge(host) }}</dd>
+      <dt class="col-5">Last seen</dt><dd class="col-7">{{ host.last_seen|ts }}</dd>
+      <dt class="col-5">Hostname / OS</dt><dd class="col-7">{{ host.hostname or '-' }}<br>{{ host.os_info or '' }}</dd>
+      <dt class="col-5">Agent</dt><dd class="col-7">{{ host.agent_version or '-' }} {% if status.backend %}· iptables {{ status.iptables_version }} ({{ status.backend }}){% endif %}</dd>
+      {% if status %}
+      <dt class="col-5">INPUT policy</dt><dd class="col-7"><code>{{ status.input_policy }}</code></dd>
+      <dt class="col-5">INPUT has DROP</dt><dd class="col-7">{% if status.has_input_drop %}<span class="text-success">yes</span>{% else %}<span class="text-danger fw-semibold">NO{% if status.no_drop_since %} since {{ status.no_drop_since }}{% endif %}</span>{% endif %}</dd>
+      <dt class="col-5">Managed chains</dt><dd class="col-7">{% if status.managed_ok %}<span class="text-success">intact</span>{% else %}<span class="text-danger fw-semibold">modified outside portal</span>{% endif %}</dd>
+      <dt class="col-5">Total rules</dt><dd class="col-7">{{ status.total_rules }}</dd>
+      <dt class="col-5">Last good snapshot</dt><dd class="col-7">{{ status.last_good_at or 'none yet' }}</dd>
+      {% endif %}
+      <dt class="col-5">Last change by</dt><dd class="col-7">{{ host.last_change_by or '-' }}</dd>
+    </dl>
+  </div></div></div>
+  <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex justify-content-between"><span>Applied whitelist profiles</span><span class="small text-secondary">first = evaluated first</span></div>
+  <div class="card-body p-0">
+    <table class="table table-sm mb-0 align-middle"><tbody>
+    {% for a in host.assignments %}
+      <tr><td><a href="/ruddho/profiles/{{ a.profile_id }}" class="fw-semibold">{{ a.profile.name }}</a>
+        <div class="small text-secondary">v{{ a.applied_version }} by {{ a.applied_by }} · {{ a.applied_at|ts }}</div>
+        {% if a.out_of_date %}<span class="badge text-bg-warning">profile changed: v{{ a.profile.version }} available</span>{% endif %}</td>
+        <td class="text-end text-nowrap">{% if 'ruddho.apply' in perms %}
+          {% if a.out_of_date %}{{ post_button('/ruddho/hosts/%d/assignments/%d/push' % (host.id, a.id), 'Push v' ~ a.profile.version, 'btn-warning btn-sm') }}{% endif %}
+          {{ post_button('/ruddho/hosts/%d/assignments/%d/up' % (host.id, a.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
+          {{ post_button('/ruddho/hosts/%d/assignments/%d/down' % (host.id, a.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
+          {{ post_button('/ruddho/hosts/%d/assignments/%d/remove' % (host.id, a.id), 'Remove', 'btn-outline-danger btn-sm', 'Remove this profile and delete its chains on the host?') }}
+        {% endif %}</td></tr>
+    {% else %}<tr><td class="text-secondary p-3">No profiles applied.</td></tr>{% endfor %}
+    </tbody></table>
+    {% if 'ruddho.apply' in perms and available %}
+    <form method="post" action="/ruddho/hosts/{{ host.id }}/apply" class="p-3 border-top">{{ csrf_field() }}
+      <label class="form-label small">Apply profiles (multiple allowed)</label>
+      <div class="d-flex gap-2"><select name="profile_ids[]" class="form-select" multiple size="{{ [available|length, 5]|min }}">
+        {% for p in available %}<option value="{{ p.id }}">{{ p.name }} ({{ p.rules|length }} rules)</option>{% endfor %}</select>
+      <button class="btn btn-baak align-self-start text-nowrap"><i class="bi bi-shield-plus"></i> Apply</button></div>
+    </form>{% endif %}
+  </div></div></div>
+</div>
+
+<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent iptables commands (desired state r{{ host.desired_revision }})</div>
+<div class="collapse" id="preview"><pre class="m-0 p-3 small bg-body-tertiary">{% for line in preview %}{{ line }}
+{% else %}# nothing applied{% endfor %}</pre></div></div>
+
+<div class="card mb-3"><div class="card-header">Recent events</div><div class="table-responsive"><table class="table table-sm mb-0">
+<tbody>{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.details %} <a href="/ruddho/events/{{ e.id }}" target="_blank">details</a>{% endif %}</td></tr>
+{% else %}<tr><td class="text-secondary p-3">No events yet.</td></tr>{% endfor %}</tbody></table></div></div>
+
+{% if 'ruddho.hosts.manage' in perms %}
+<div class="card"><div class="card-header">Manage host</div><div class="card-body">
+<form method="post" action="/ruddho/hosts/{{ host.id }}/edit" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control" value="{{ host.name }}"></div>
+  <div class="col-md-3"><label class="form-label small">IP</label><input name="ip" class="form-control" value="{{ host.ip }}"></div>
+  <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control" value="{{ host.description }}"></div>
+  <div class="col-md-2"><button class="btn btn-outline-primary w-100">Save</button></div>
+</form>
+<div class="mt-3 d-flex gap-2">
+  {{ post_button('/ruddho/hosts/%d/enroll-token' % host.id, 'Re-enroll agent (new command)', 'btn-outline-secondary btn-sm', 'Generate a new enrollment command? The current agent keeps working until a new one enrolls.') }}
+  {{ post_button('/ruddho/hosts/%d/delete' % host.id, 'Delete host', 'btn-outline-danger btn-sm', 'Delete this host from the portal?') }}
+</div></div></div>
+{% endif %}
+{% endblock %}

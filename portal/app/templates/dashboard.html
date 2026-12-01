@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4 mb-4">Dashboard</h1>
+<div class="row g-3 mb-4">
+  {% for label, value, cls, icon in [
+      ("Hosts", host_total, "primary", "hdd-network"),
+      ("Online", counts.get('online', 0), "success", "check-circle"),
+      ("Offline", counts.get('offline', 0), "danger", "x-octagon"),
+      ("Awaiting agent", counts.get('pending', 0), "secondary", "hourglass-split"),
+      ("Whitelist profiles", profile_total, "info", "shield-check")] %}
+  <div class="col-6 col-lg">
+    <div class="card stat border-{{ cls }}"><div class="card-body">
+      <div class="text-secondary small"><i class="bi bi-{{ icon }}"></i> {{ label }}</div>
+      <div class="fs-3 fw-semibold">{{ value }}</div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+{% if 'ruddho.hosts.view' in perms %}
+<div class="card"><div class="card-header d-flex justify-content-between"><span>Latest firewall events</span><a href="/ruddho/events" class="small">All events</a></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+  <thead><tr><th>Time</th><th>Host</th><th>Severity</th><th>Event</th><th>Message</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+  <tr><td class="text-nowrap small">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}</td></tr>
+  {% else %}<tr><td colspan="5" class="text-secondary text-center py-3">No events yet.</td></tr>{% endfor %}
+  </tbody></table></div></div>
+{% else %}
+<p class="text-secondary">Your role has no module permissions yet. Ask an admin to assign you a role.</p>
+{% endif %}
+{% endblock %}

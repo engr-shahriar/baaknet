@@ -1,0 +1,176 @@
+"""Agent-facing API. Agents PULL their desired state (no inbound port needed on targets).
+
+  GET  /agent/install.sh?token=...   one-line installer, pins the portal certificate
+  GET  /agent/files/{name}           agent program + systemd unit + uninstaller
+  POST /api/agent/enroll             exchange one-time enrollment token for an agent key
+  POST /api/agent/sync               heartbeat: status + events up, desired state down
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...config import config
+from ...core import get_bool, get_int, get_setting, queue_email
+from ...db import get_db
+from ...models import Host, HostEvent, utcnow
+from .rules import build_desired
+
+router = APIRouter()
+AGENT_FILES = {"baakruddho-agent.py", "baakruddho-agent.service", "uninstall.sh"}
+SEVERITIES = {"info", "warning", "critical"}
+
+
+def sha(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _ca_pem() -> str:
+    try:
+        if os.path.isfile(config.agent_ca_file) and config.public_url.startswith("https"):
+            with open(config.agent_ca_file, encoding="ascii") as fh:
+                return fh.read().strip()
+    except OSError:
+        pass
+    return ""
+
+
+@router.get("/agent/install.sh", response_class=PlainTextResponse)
+def install_script(token: str = "", db: Session = Depends(get_db)):
+    host = db.scalar(select(Host).where(Host.enroll_token_hash == sha(token))) if token else None
+    if host is None or host.enroll_expires is None or host.enroll_expires < utcnow():
+        return PlainTextResponse("echo 'Baak Ruddho: invalid or expired enrollment token' >&2; exit 1\n", 403)
+    with open(os.path.join(config.agent_dir, "install-agent.sh"), encoding="utf-8") as fh:
+        script = fh.read()
+    return (script.replace("__PORTAL_URL__", config.public_url)
+            .replace("__TOKEN__", token)
+            .replace("__CA_PEM__", _ca_pem()))
+
+
+@router.get("/agent/files/{name}")
+def agent_file(name: str):
+    if name not in AGENT_FILES:
+        raise HTTPException(404)
+    return FileResponse(os.path.join(config.agent_dir, name), media_type="text/plain")
+
+
+@router.post("/api/agent/enroll")
+async def enroll(request: Request, db: Session = Depends(get_db)):
+    data = await request.json()
+    token = str(data.get("token", ""))
+    host = db.scalar(select(Host).where(Host.enroll_token_hash == sha(token))) if token else None
+    if host is None or host.enroll_expires is None or host.enroll_expires < utcnow():
+        raise HTTPException(403, "invalid or expired enrollment token")
+    agent_id = f"br-{secrets.token_hex(8)}"
+    agent_key = secrets.token_urlsafe(40)
+    host.agent_id, host.agent_key_hash = agent_id, sha(agent_key)
+    host.enroll_token_hash, host.enroll_expires = None, None
+    host.enrolled_at, host.status, host.last_seen = utcnow(), "online", utcnow()
+    host.hostname = str(data.get("hostname", ""))[:255]
+    host.os_info = str(data.get("os", ""))[:255]
+    host.agent_version = str(data.get("agent_version", ""))[:32]
+    host.applied_revision = 0
+    db.add(HostEvent(host=host, type="enrolled", severity="info",
+                     message=f"Agent enrolled from {host.hostname} ({request.client.host if request.client else '?'})"))
+    db.commit()
+    return {"agent_id": agent_id, "agent_key": agent_key, "host_name": host.name}
+
+
+def _auth(request: Request, db: Session) -> Host:
+    agent_id = request.headers.get("x-agent-id", "")
+    auth = request.headers.get("authorization", "")
+    key = auth[7:] if auth.lower().startswith("bearer ") else ""
+    host = db.scalar(select(Host).where(Host.agent_id == agent_id)) if agent_id else None
+    if host is None or not host.agent_key_hash or not hmac.compare_digest(host.agent_key_hash, sha(key)):
+        raise HTTPException(401, "unknown agent")
+    return host
+
+
+def agent_settings(db: Session) -> dict:
+    return {
+        "poll_seconds": max(5, get_int(db, "agent_poll_seconds", 15)),
+        "drop_grace_seconds": max(60, get_int(db, "drop_grace_minutes", 10) * 60),
+        "auto_restore": get_bool(db, "auto_restore"),
+        "enforce_managed": get_bool(db, "enforce_managed"),
+        "ignore_chain_regex": get_setting(db, "ignore_chain_regex"),
+    }
+
+
+def _should_email(db: Session, ev: HostEvent) -> bool:
+    if ev.type in ("apply_ok", "apply_failed"):
+        return get_bool(db, "notify_on_apply") or ev.type == "apply_failed"
+    if ev.type == "ruleset_changed":
+        return get_bool(db, "notify_any_change")
+    return ev.severity in ("warning", "critical")
+
+
+@router.post("/api/agent/sync")
+async def sync(request: Request, db: Session = Depends(get_db)):
+    host = _auth(request, db)
+    data = await request.json()
+    was_offline = host.status == "offline"
+    host.last_seen, host.status = utcnow(), "online"
+    host.hostname = str(data.get("hostname", host.hostname))[:255]
+    host.os_info = str(data.get("os", host.os_info))[:255]
+    host.agent_version = str(data.get("agent_version", host.agent_version))[:32]
+    try:
+        host.applied_revision = int(data.get("revision", host.applied_revision))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(data.get("status"), dict):
+        host.last_status_json = json.dumps(data["status"])[:60000]
+    if isinstance(data.get("ruleset"), str):
+        host.last_ruleset = data["ruleset"][:2_000_000]
+
+    mail: list[HostEvent] = []
+    if was_offline:
+        ev = HostEvent(host=host, type="online", severity="info", message="Agent is back online")
+        db.add(ev)
+        mail.append(ev)
+    for raw in (data.get("events") or [])[:200]:
+        if not isinstance(raw, dict):
+            continue
+        sev = raw.get("severity", "info")
+        ev = HostEvent(host=host, type=str(raw.get("type", "event"))[:48],
+                       severity=sev if sev in SEVERITIES else "info",
+                       message=str(raw.get("message", ""))[:512], details=str(raw.get("details", ""))[:200_000])
+        db.add(ev)
+        if _should_email(db, ev):
+            mail.append(ev)
+    if mail:
+        _email_events(db, host, mail)
+    db.commit()
+
+    resp = {"revision": host.desired_revision, "settings": agent_settings(db)}
+    if host.applied_revision != host.desired_revision or data.get("want_desired"):
+        resp["desired"] = build_desired(host)
+    return resp
+
+
+def _email_events(db: Session, host: Host, events: list[HostEvent]) -> None:
+    worst = "critical" if any(e.severity == "critical" for e in events) else (
+        "warning" if any(e.severity == "warning" for e in events) else "info")
+    if len(events) == 1:
+        subject = f"{worst.upper()}: {host.name} - {events[0].message}"[:200]
+    else:
+        subject = f"{worst.upper()}: {host.name} - {len(events)} firewall events"
+    lines = [f"Host: {host.name} ({host.ip})  hostname: {host.hostname}",
+             f"Portal: {config.public_url}/ruddho/hosts/{host.id}", ""]
+    for e in events:
+        lines.append(f"[{e.severity.upper()}] {e.type}: {e.message}")
+        if e.type in ("apply_ok", "apply_failed"):
+            lines.append(f"  Last change requested by: {host.last_change_by or '-'}")
+            lines.append("  Profiles: " + (", ".join(
+                f"{a.profile.name} (v{a.applied_version})" for a in host.assignments) or "none"))
+        if e.details:
+            lines.append("  " + e.details[:6000].replace("\n", "\n  "))
+        lines.append("")
+    queue_email(db, subject, "\n".join(lines))
