@@ -12,7 +12,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, core_routes
 from .config import config
-from .db import Base, SessionLocal, engine
+from .db import SessionLocal, engine
+from .migrate import migrate
 from .modules.ruddho import agent_api as ruddho_agent_api
 from .modules.ruddho import routes as ruddho_routes
 from .rbac import seed_roles
@@ -45,7 +46,7 @@ NAV.extend([
 
 @app.on_event("startup")
 def startup() -> None:
-    Base.metadata.create_all(bind=engine)
+    migrate()
     with SessionLocal() as db:
         seed_roles(db)
     if config.secret_key.startswith("dev-insecure"):

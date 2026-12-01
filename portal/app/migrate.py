@@ -1,0 +1,28 @@
+"""Tiny forward-only schema migration: add columns that newer versions introduced.
+
+create_all() creates missing tables but never alters existing ones, so columns added
+after the first install are added here.
+"""
+from sqlalchemy import inspect, text
+
+from .db import Base, engine
+
+ADDED_COLUMNS = {
+    # table: {column: DDL type + default}
+    "users": {
+        "superadmin_granted": "BOOLEAN NOT NULL DEFAULT 0",
+        "password_hash": "VARCHAR(255) NULL",
+        "created_by": "VARCHAR(255) NOT NULL DEFAULT ''",
+    },
+}
+
+
+def migrate() -> None:
+    Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in ADDED_COLUMNS.items():
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

@@ -25,6 +25,8 @@ A modular network management web portal. **Module 1, Baak Ruddho**, manages ipta
 |---|---|
 | `install.sh` | Server installer. Checks the OS and Docker, installs what is missing, configures and starts the stack, and writes the install log |
 | `uninstall.sh` | Stops the stack. `--purge` also deletes the data |
+| `reconfigure.sh` | Changes the public domain or port (NAT / port-forward) and re-issues the certificate |
+| `baaknet-admin.sh` | Creates local password superadmins, resets passwords, lists users |
 | `docker-compose.yml` | `db` (MariaDB LTS), `portal` (Python 3.12 / FastAPI), `worker`, `web` (nginx stable) |
 | `portal/app/` | Web application. Core (auth, RBAC, settings, audit, email) lives here; modules go in `modules/<name>/` |
 | `portal/app/modules/ruddho/` | Module 1: hosts, profiles, rule validation, agent API |
@@ -64,7 +66,40 @@ To **upgrade**, pull the repo and run `sudo ./install.sh` again. It sees the exi
 
 Day-to-day commands: `cd /opt/baaknet && docker compose ps | logs -f portal | restart`.
 
-**Break-glass login.** A local superadmin `admin` is created with a random password. The installer shows the password once on screen, and it is stored in `/opt/baaknet/.env` (`BAAKNET_LOCAL_ADMIN_PASSWORD`). Use it before Google is set up. Once Google login works, set `BAAKNET_LOCAL_ADMIN_ENABLED=false` and run `docker compose up -d`.
+### Behind NAT / port-forward (change the public address)
+
+Example: the server is `10.1.1.138:14135` on the LAN, and the router DNATs `voicecloud.bol-online.com:14135` (103.129.247.213) to it.
+
+```bash
+cd ~/baaknet && git pull && sudo ./install.sh        # upgrade to the latest code first (keeps data)
+sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --extra-san 10.1.1.138
+```
+
+The script backs up `.env`, sets `BAAKNET_PUBLIC_URL=https://voicecloud.bol-online.com:14135`, and issues a new self-signed certificate valid for both the domain and the LAN IP. It then restarts the stack and prints the new Google redirect URI. Its log is `~/baaknet-reconfigure-<timestamp>.log`. Afterwards:
+
+- In Google Cloud Console, set the redirect URI to `https://voicecloud.bol-online.com:14135/auth/google/callback`.
+- **Re-enroll** any agent enrolled before the change. Those agents still point to the old URL and pin the old certificate. On the host page, click *Re-enroll agent* and run the new command on the target.
+- Hosts **inside the LAN** must also reach `voicecloud.bol-online.com:14135`. If your router has no NAT hairpin (loopback), add `10.1.1.138 voicecloud.bol-online.com` to `/etc/hosts` on those hosts.
+- To use a real certificate (no browser warning), run `sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --cert fullchain.pem --key privkey.pem`. Port 80 isn't forwarded here, so get a Let's Encrypt certificate with a DNS challenge (`certbot certonly --manual --preferred-challenges dns -d voicecloud.bol-online.com`).
+
+### Local superadmins and users (no Google needed)
+
+You can sign in with **email + password** on the same login page, so Google is optional.
+
+```bash
+# create (or promote) a superadmin with a password - asks for the password twice
+sudo ./baaknet-admin.sh create-superadmin --email noc@bol-online.com --name "NOC Admin"
+sudo ./baaknet-admin.sh set-password --email noc@bol-online.com     # reset a password
+sudo ./baaknet-admin.sh list-users
+```
+
+You can also manage this in the portal. A superadmin goes to **Administration → Users → Add local user** to give an email, password and role (with an optional *Superadmin* tick). The same page has the key button to set or reset a password, and *Make / Revoke superadmin*. Every user can change their own password under **Account**.
+
+- Local users skip the login allowlist, because an admin created them on purpose. If Google is enabled later, the same email can sign in with either method.
+- Passwords are at least 10 characters and must mix letters with digits or symbols. They are stored as scrypt hashes.
+- After 8 failed logins, an account is locked for 10 minutes. After 30, a client IP is locked for 10 minutes.
+
+**Break-glass login.** A local superadmin `admin` is created with a random password. The installer shows the password once on screen, and it is stored in `/opt/baaknet/.env` (`BAAKNET_LOCAL_ADMIN_PASSWORD`). Use it before Google is set up. Once you have a named superadmin (Google or local password), set `BAAKNET_LOCAL_ADMIN_ENABLED=false` and run `docker compose up -d`.
 
 ## 2. Set up Google sign-in
 
@@ -78,7 +113,8 @@ Day-to-day commands: `cd /opt/baaknet && docker compose ps | logs -f portal | re
 
 Who can log in:
 
-- Emails in `BAAKNET_SUPERADMIN_EMAILS` are always superadmins.
+- Emails in `BAAKNET_SUPERADMIN_EMAILS` are always superadmins, and so are users granted superadmin in the portal or CLI.
+- Local password users (see above) can always sign in.
 - Everyone else must match an entry under **Administration → Login allowlist**: an exact email, or a domain (`example.com`, or `*.example.com` to include sub-domains). Each entry can set the role a user gets on first login.
 - Admins change roles and deactivate users under **Users**. They create or modify roles under **Roles (RBAC)**.
 

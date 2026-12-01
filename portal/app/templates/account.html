@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4">My account</h1>
+<div class="row g-3"><div class="col-lg-6">
+<div class="card"><div class="card-body">
+  <dl class="row small mb-0">
+    <dt class="col-4">Email</dt><dd class="col-8">{{ user.email }}</dd>
+    <dt class="col-4">Role</dt><dd class="col-8">{{ 'superadmin' if user.is_superadmin else (user.role.name if user.role else 'none') }}</dd>
+    <dt class="col-4">Password login</dt><dd class="col-8">{{ 'enabled' if user.password_hash else 'not set' }}</dd>
+  </dl>
+</div></div></div>
+{% if not user.email.endswith('@local') %}
+<div class="col-lg-6"><div class="card"><div class="card-header">{{ 'Change' if user.password_hash else 'Set' }} password</div><div class="card-body">
+<form method="post" action="/account/password">{{ csrf_field() }}
+  {% if user.password_hash %}<input type="password" name="current" class="form-control mb-2" placeholder="Current password" autocomplete="current-password" required>{% endif %}
+  <input type="password" name="password" class="form-control mb-2" placeholder="New password (min 10)" minlength="10" autocomplete="new-password" required>
+  <input type="password" name="password2" class="form-control mb-2" placeholder="Repeat new password" minlength="10" autocomplete="new-password" required>
+  <button class="btn btn-baak">Save password</button>
+</form></div></div></div>
+{% endif %}
+</div>
+{% endblock %}

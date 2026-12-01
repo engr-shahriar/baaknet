@@ -9,7 +9,8 @@ from sqlalchemy import select
 
 from .core import get_int, process_outbox, queue_email
 from .config import config
-from .db import Base, SessionLocal, engine
+from .db import SessionLocal
+from .migrate import migrate
 from .models import Host, HostEvent, utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s worker: %(message)s")
@@ -30,7 +31,7 @@ def check_offline(db) -> None:
 
 
 def main() -> None:
-    Base.metadata.create_all(bind=engine)
+    migrate()
     log.info("worker started")
     while True:
         try:

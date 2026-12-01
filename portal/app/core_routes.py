@@ -13,6 +13,7 @@ from .core import (SETTING_DEFAULTS, alert_recipients, audit, get_setting, norma
                    set_setting, smtp_send)
 from .db import get_db
 from .models import AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, Role, User
+from .passwords import hash_password, password_problem
 from .rbac import PERMISSIONS
 from .web import client_ip, current_user, flash, form_data, render, require
 
@@ -93,7 +94,114 @@ def users_page(request: Request, user: User = Depends(require("users.manage")), 
     })
 
 
-@router.post("/admin/users/{uid}")
+@router.post("/admin/users/new")
+async def user_create(request: Request, user: User = Depends(require("users.manage")),
+                      db: Session = Depends(get_db)):
+    """Create a local (password) account. Works without Google; Google login also works for it later."""
+    data = await form_data(request)
+    email = data.get("email", "").strip().lower()
+    if not EMAIL_RE.match(email):
+        flash(request, "Enter a valid email address (it is the login name).", "danger")
+        return back("/admin/users")
+    if db.scalar(select(User).where(User.email == email)):
+        flash(request, "A user with that email already exists. Use 'Set password' on it instead.", "warning")
+        return back("/admin/users")
+    problem = password_problem(data.get("password", ""))
+    if problem:
+        flash(request, problem, "danger")
+        return back("/admin/users")
+    make_super = data.get("superadmin") == "on"
+    if make_super and not user.is_superadmin:
+        flash(request, "Only a superadmin can create another superadmin.", "danger")
+        return back("/admin/users")
+    new = User(email=email, name=data.get("name", "").strip() or email, is_active=True,
+               is_superadmin=make_super, superadmin_granted=make_super, created_by=user.email,
+               password_hash=hash_password(data["password"]),
+               role_id=int(data["role_id"]) if data.get("role_id") else None)
+    db.add(new)
+    audit(db, user.email, "user.create_local", email, f"superadmin={make_super}", ip=client_ip(request))
+    db.commit()
+    flash(request, f"Local account {email} created. It signs in with email + password on the login page.")
+    return back("/admin/users")
+
+
+@router.post("/admin/users/{uid}/password")
+async def user_set_password(uid: int, request: Request, user: User = Depends(require("users.manage")),
+                            db: Session = Depends(get_db)):
+    data = await form_data(request)
+    target = db.get(User, uid)
+    if target is None:
+        return back("/admin/users")
+    if target.is_superadmin and not user.is_superadmin:
+        flash(request, "Only a superadmin can change a superadmin's password.", "danger")
+        return back("/admin/users")
+    if data.get("password", "") == "" and data.get("clear") == "1":
+        target.password_hash = None
+        audit(db, user.email, "user.password_clear", target.email, ip=client_ip(request))
+        db.commit()
+        flash(request, f"Password login disabled for {target.email}.")
+        return back("/admin/users")
+    problem = password_problem(data.get("password", ""))
+    if problem:
+        flash(request, problem, "danger")
+        return back("/admin/users")
+    target.password_hash = hash_password(data["password"])
+    audit(db, user.email, "user.password_set", target.email, ip=client_ip(request))
+    db.commit()
+    flash(request, f"Password set for {target.email}.")
+    return back("/admin/users")
+
+
+@router.post("/admin/users/{uid}/superadmin")
+async def user_superadmin(uid: int, request: Request, user: User = Depends(require("users.manage")),
+                          db: Session = Depends(get_db)):
+    await form_data(request)
+    target = db.get(User, uid)
+    if target is None or not user.is_superadmin:
+        flash(request, "Only a superadmin can grant or revoke superadmin.", "danger")
+        return back("/admin/users")
+    if target.email in config.superadmin_emails:
+        flash(request, "This superadmin is set in .env (BAAKNET_SUPERADMIN_EMAILS); change it there.", "warning")
+        return back("/admin/users")
+    if target.id == user.id:
+        flash(request, "You cannot revoke your own superadmin.", "warning")
+        return back("/admin/users")
+    target.superadmin_granted = not target.superadmin_granted
+    target.is_superadmin = target.superadmin_granted
+    audit(db, user.email, "user.superadmin", target.email, f"granted={target.superadmin_granted}",
+          ip=client_ip(request))
+    db.commit()
+    flash(request, f"{target.email} is {'now' if target.superadmin_granted else 'no longer'} a superadmin.")
+    return back("/admin/users")
+
+
+@router.get("/account")
+def account_page(request: Request, user: User = Depends(current_user)):
+    return render(request, "account.html", {})
+
+
+@router.post("/account/password")
+async def account_password(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .passwords import verify_password
+    data = await form_data(request)
+    if user.password_hash and not verify_password(data.get("current", ""), user.password_hash):
+        flash(request, "Current password is wrong.", "danger")
+        return back("/account")
+    if data.get("password") != data.get("password2"):
+        flash(request, "The new passwords do not match.", "danger")
+        return back("/account")
+    problem = password_problem(data.get("password", ""))
+    if problem:
+        flash(request, problem, "danger")
+        return back("/account")
+    user.password_hash = hash_password(data["password"])
+    audit(db, user.email, "account.password", user.email, ip=client_ip(request))
+    db.commit()
+    flash(request, "Password changed. You can now also sign in with email + password.")
+    return back("/account")
+
+
+@router.post("/admin/users/{uid:int}/update")
 async def user_update(uid: int, request: Request, user: User = Depends(require("users.manage")),
                       db: Session = Depends(get_db)):
     data = await form_data(request)

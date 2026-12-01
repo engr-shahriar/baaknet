@@ -1,18 +1,47 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="h4">Users</h1>
-<p class="text-secondary">Users are created on their first successful Google sign-in. Assign a role or deactivate an account here.</p>
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0">Users</h1>
+  <button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addUser"><i class="bi bi-person-plus"></i> Add local user</button>
+</div>
+<p class="text-secondary small">Google users appear here after their first sign-in. <b>Local users</b> sign in with email + password and need neither Google nor an allowlist entry.</p>
+
+<div class="collapse mb-3" id="addUser"><div class="card card-body">
+<form method="post" action="/admin/users/new" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-3"><label class="form-label small">Email (login name)</label><input name="email" type="email" class="form-control" required></div>
+  <div class="col-md-2"><label class="form-label small">Full name</label><input name="name" class="form-control"></div>
+  <div class="col-md-2"><label class="form-label small">Password (min 10)</label><input name="password" type="password" class="form-control" minlength="10" autocomplete="new-password" required></div>
+  <div class="col-md-2"><label class="form-label small">Role</label>
+    <select name="role_id" class="form-select"><option value="">(no role)</option>{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-1">{% if user.is_superadmin %}<div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="superadmin" id="newSuper"><label class="form-check-label small" for="newSuper">Superadmin</label></div>{% endif %}</div>
+  <div class="col-md-2"><button class="btn btn-baak w-100">Create</button></div>
+</form></div></div>
+
 <div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
-<thead><tr><th>User</th><th>Last login</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
+<thead><tr><th>User</th><th>Sign-in</th><th>Last login</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
 {% for u in users %}
 <tr>
-  <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
+  <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin or u.superadmin_granted %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
+  <td class="small">{% if u.email.endswith('@local') %}break-glass (.env){% else %}{% if u.password_hash %}<span class="badge text-bg-light border">password</span>{% endif %} <span class="badge text-bg-light border">google</span>{% endif %}</td>
   <td class="small">{{ u.last_login|ts }}</td>
   <td><select form="u{{ u.id }}" name="role_id" class="form-select form-select-sm" {% if u.is_superadmin %}disabled{% endif %}><option value="">(no role)</option>
     {% for r in roles %}<option value="{{ r.id }}" {% if u.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></td>
   <td><input form="u{{ u.id }}" type="checkbox" class="form-check-input" name="is_active" {% if u.is_active %}checked{% endif %}></td>
-  <td class="text-end"><form id="u{{ u.id }}" method="post" action="/admin/users/{{ u.id }}">{{ csrf_field() }}<button class="btn btn-sm btn-outline-primary">Save</button></form></td>
+  <td class="text-end text-nowrap">
+    <form id="u{{ u.id }}" method="post" action="/admin/users/{{ u.id }}/update" class="d-inline">{{ csrf_field() }}<button class="btn btn-sm btn-outline-primary">Save</button></form>
+    {% if not u.email.endswith('@local') %}
+    <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#pw{{ u.id }}"><i class="bi bi-key"></i></button>
+    {% if user.is_superadmin and u.id != user.id %}{{ post_button('/admin/users/%d/superadmin' % u.id, 'Revoke superadmin' if u.superadmin_granted else 'Make superadmin', 'btn-sm btn-outline-warning', 'Change superadmin for ' ~ u.email ~ '?') }}{% endif %}
+    {% endif %}
+  </td>
 </tr>
+<tr class="collapse" id="pw{{ u.id }}"><td colspan="6" class="bg-body-tertiary">
+  <form method="post" action="/admin/users/{{ u.id }}/password" class="d-flex gap-2 align-items-center">{{ csrf_field() }}
+    <span class="small">Set password for {{ u.email }}:</span>
+    <input type="password" name="password" class="form-control form-control-sm w-auto" minlength="10" autocomplete="new-password" placeholder="new password">
+    <button class="btn btn-sm btn-baak">Set</button>
+    {% if u.password_hash %}<button class="btn btn-sm btn-outline-danger" name="clear" value="1" formnovalidate>Disable password login</button>{% endif %}
+  </form></td></tr>
 {% endfor %}
 </tbody></table></div></div>
 {% endblock %}

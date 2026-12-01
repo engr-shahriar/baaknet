@@ -44,7 +44,10 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(255), default="")
     picture: Mapped[str] = mapped_column(String(512), default="")
-    is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)  # effective, refreshed at login
+    superadmin_granted: Mapped[bool] = mapped_column(Boolean, default=False)  # set in the portal / CLI
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # local password login
+    created_by: Mapped[str] = mapped_column(String(255), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="joined")
