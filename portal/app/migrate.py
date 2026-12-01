@@ -19,6 +19,7 @@ ADDED_COLUMNS = {
         "base_established": "BOOLEAN NOT NULL DEFAULT 1",
         "base_loopback": "BOOLEAN NOT NULL DEFAULT 1",
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
+        "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
     },
 }
 

@@ -75,23 +75,24 @@
 </div>
 
 <div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-bricks"></i> Baseline for filter / INPUT</span>
-  {% if host.baseline_drop != 'off' %}{% if ssh_ok %}<span class="small text-success"><i class="bi bi-check-circle"></i> SSH (tcp/22) is whitelisted</span>{% else %}<span class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle"></i> No profile allows SSH: new SSH sessions will be dropped</span>{% endif %}{% endif %}</div>
+  {% if host.baseline_drop != 'off' %}{% if ssh_ok %}<span class="small text-success"><i class="bi bi-check-circle"></i> SSH (tcp/22) is whitelisted</span>{% else %}<span class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle"></i> No profile allows tcp/22: new SSH sessions will be dropped (ignore if SSH runs on a whitelisted custom port)</span>{% endif %}{% endif %}</div>
 <div class="card-body">
 <form method="post" action="/ruddho/hosts/{{ host.id }}/baseline" class="row g-3 align-items-end">{{ csrf_field() }}
   <div class="col-md-5"><label class="form-label small">Default DROP at the end of INPUT</label>
     <select name="baseline_drop" class="form-select" {% if 'ruddho.apply' not in perms %}disabled{% endif %}>
-      <option value="auto" {% if host.baseline_drop == 'auto' %}selected{% endif %}>Auto: append only if no other DROP/REJECT is reachable (recommended)</option>
+      <option value="auto" {% if host.baseline_drop == 'auto' %}selected{% endif %}>Auto: append unless INPUT itself already drops (recommended)</option>
       <option value="always" {% if host.baseline_drop == 'always' %}selected{% endif %}>Always: keep a DROP as the last INPUT rule</option>
       <option value="off" {% if host.baseline_drop == 'off' %}selected{% endif %}>Off: leave the INPUT policy / DROP to another firewall</option>
     </select></div>
   <div class="col-md-5">
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="base_portal" id="bPortal" {% if host.base_portal %}checked{% endif %}><label class="form-check-label small" for="bPortal">Always allow the Baak Net portal (agent resolves its IP from the portal URL; also opens OUTPUT to it)</label></div>
     <div class="form-check"><input class="form-check-input" type="checkbox" name="base_established" id="bEst" {% if host.base_established %}checked{% endif %}><label class="form-check-label small" for="bEst">Accept <code>RELATED,ESTABLISHED</code> (replies to outgoing traffic, open sessions)</label></div>
     <div class="form-check"><input class="form-check-input" type="checkbox" name="base_loopback" id="bLo" {% if host.base_loopback %}checked{% endif %}><label class="form-check-label small" for="bLo">Accept loopback (<code>-i lo</code>)</label></div>
     <div class="form-check"><input class="form-check-input" type="checkbox" name="base_icmp" id="bIcmp" {% if host.base_icmp %}checked{% endif %}><label class="form-check-label small" for="bIcmp">Accept ICMP (ping) from anywhere</label></div>
   </div>
   <div class="col-md-2">{% if 'ruddho.apply' in perms %}<button class="btn btn-outline-primary w-100">Save baseline</button>{% endif %}</div>
 </form>
-<div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (accept rules above) → your whitelist profiles → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
+<div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (portal IP, loopback, RELATED,ESTABLISHED, ICMP) → your whitelist profiles → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
 </div></div>
 
 <div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent iptables commands (desired state r{{ host.desired_revision }})</div>

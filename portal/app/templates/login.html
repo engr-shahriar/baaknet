@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Baak Ruddho · {{ app_name }}</title>
+  <title>Sign in · {{ app_name }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+Bengali:wght@800&family=Noto+Serif:wght@700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
@@ -20,13 +20,13 @@
           <span class="bn">বাক</span>
           <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           <div class="logo-text">
-            <div class="logo-title">Ruddho</div>
-            <div class="logo-sub">FIREWALL MANAGER</div>
+            <div class="logo-title">Net</div>
+            <div class="logo-sub">NETWORK MANAGEMENT</div>
             <div class="logo-by">by <i class="bi bi-github"></i> /engr-shahriar</div>
           </div>
         </div>
         <div class="logo-rule"></div>
-        <div class="logo-tag"><b>Baak</b> <span>—</span> Net Management · module 1</div>
+        <div class="logo-tag"><b>Baak</b> <span>—</span> Net Management</div>
       </div>
 
       <div class="brand-foot">
@@ -38,8 +38,8 @@
 
     <!-- ================= right: sign in ================= -->
     <div class="signin">
-      <div class="eyebrow-row"><span class="eyebrow">UNIFIED PORTAL</span><span class="path">/ruddho/login</span></div>
-      <h1>Sign in to Baak Ruddho</h1>
+      <div class="eyebrow-row"><span class="eyebrow">UNIFIED PORTAL</span><span class="path">/login</span></div>
+      <h1>Sign in to Baak Net</h1>
       <p class="lead">Role-based access sends you to <b>SuperAdmin</b>, <b>Network Operator</b> or <b>Viewer</b> workspaces.</p>
 
       {% for cat, msg in flashes %}
@@ -72,7 +72,7 @@
       </div>
     </div>
   </section>
-  <footer>Baak Net Management · Baak Ruddho · Authorized users only ·</footer>
+  <footer>Baak Net Management · Authorized users only ·</footer>
 </main>
 <script>
   document.getElementById('eye').addEventListener('click', function () {

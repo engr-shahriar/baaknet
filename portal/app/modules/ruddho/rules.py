@@ -139,7 +139,8 @@ def build_desired(host) -> dict:
             })
     return {"chains": chains, "baseline": {
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
-        "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp)}}
+        "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp),
+        "allow_portal": bool(host.base_portal)}}
 
 
 def ssh_allowed(host) -> bool:
@@ -166,6 +167,8 @@ def preview_commands(host) -> list[str]:
             out.append(f"iptables -t {t} -A {n} " + " ".join(render_args(r)))
         out.append(f"iptables -t {t} -I {c['parent']} -j {n}")
     top = []
+    if host.base_portal:
+        top.append("-s <portal IP, resolved by the agent from the portal URL> -j ACCEPT")
     if host.base_loopback:
         top.append("-i lo -j ACCEPT")
     if host.base_established:
@@ -177,9 +180,13 @@ def preview_commands(host) -> list[str]:
         out.append("iptables -N BR_BASE_TOP_IN")
         out += [f"iptables -A BR_BASE_TOP_IN {x}" for x in top]
         out.append("iptables -I INPUT 1 -j BR_BASE_TOP_IN")
+    if host.base_portal:
+        out.append("# keep agent -> portal open even if OUTPUT is set to DROP")
+        out.append("iptables -N BR_BASE_TOP_OUT && iptables -A BR_BASE_TOP_OUT -d <portal IP> -p tcp --dport <portal port> -j ACCEPT")
+        out.append("iptables -I OUTPUT 1 -j BR_BASE_TOP_OUT")
     if host.baseline_drop in ("auto", "always"):
         out.append("# default DROP (last rule of INPUT)" + (
-            " - only if no other DROP/REJECT is reachable from INPUT" if host.baseline_drop == "auto" else ""))
+            " - unless INPUT itself already has a DROP policy / DROP rule" if host.baseline_drop == "auto" else ""))
         out.append("iptables -N BR_BASE_END_IN && iptables -A BR_BASE_END_IN -j DROP")
         out.append("iptables -A INPUT -j BR_BASE_END_IN")
     return out

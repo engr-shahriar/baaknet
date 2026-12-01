@@ -150,7 +150,7 @@ On a **host's page**, tick one or more profiles and click **Apply selected profi
 Each host has a **Baseline** card that manages the outer frame of `filter/INPUT`:
 
 ```
-INPUT:  BR_BASE_TOP_IN   -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · (optional) icmp ACCEPT
+INPUT:  BR_BASE_TOP_IN   -s <portal IP> ACCEPT · -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · (optional) icmp ACCEPT
         BR_<PROFILE>_IN  ... your whitelist profiles, in order ...
         (other firewalls' chains, e.g. ISSABEL_INPUT, stay where they are)
         BR_BASE_END_IN   DROP          <- always kept as the LAST rule of INPUT
@@ -158,9 +158,11 @@ INPUT:  BR_BASE_TOP_IN   -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · (optional
 
 | Default DROP | Behaviour |
 |---|---|
-| **Auto** (default) | Appends the DROP only if no DROP/REJECT is reachable from INPUT yet. A host with a bare ACCEPT policy gets it; an Issabel / ufw / fail2ban host, whose own chain already drops, does not |
-| Always | Always keeps `BR_BASE_END_IN` as the last INPUT rule, even after another firewall's chain |
+| **Auto** (default) | Appends the DROP unless **INPUT itself** already has a DROP policy or a catch-all `-j DROP` rule. DROPs inside other chains (`ISSABEL_INPUT`, `ufw-*` ...) are deliberately ignored, because their owner can unhook them at any time. Conditional drops like `-s 1.2.3.4 -j DROP` don't count either |
+| Always | Always keeps `BR_BASE_END_IN` as the last INPUT rule |
 | Off | Never adds a DROP. The watchdog still alerts and restores if INPUT loses its DROP |
+
+**Portal unlock rule** (on by default): the agent resolves the portal's host name from its URL, for example `voicecloud.bol-online.com`, using DNS or `/etc/hosts`. It then allows that IP first in INPUT and opens tcp to the portal port in OUTPUT (`BR_BASE_TOP_OUT`), so agent and portal can always talk even under a strict policy. If the name later resolves to a different IP, the agent updates the rule by itself. The agent only connects outward to the portal; the portal never connects to the agent, so no inbound agent port is needed.
 
 If another tool appends rules after the DROP, the next apply moves the DROP back to the end. Under *Auto*, if someone removes every DROP and no snapshot exists yet, the watchdog appends the default DROP after the grace period.
 

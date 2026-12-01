@@ -266,6 +266,7 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(require
     host.base_established = data.get("base_established") == "on"
     host.base_loopback = data.get("base_loopback") == "on"
     host.base_icmp = data.get("base_icmp") == "on"
+    host.base_portal = data.get("base_portal") == "on"
     bump_host(host, user)
     log(db, request, user, "host.baseline", host.name,
         f"drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} icmp={host.base_icmp}")

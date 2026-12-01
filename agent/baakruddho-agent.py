@@ -31,9 +31,10 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -154,7 +155,8 @@ def parse(text):
     return tables
 
 
-DROP_RE = re.compile(r"\s-j\s+(DROP|REJECT)(\s|$)")
+# A catch-all drop: no match conditions except an optional comment, e.g. "-A INPUT -j DROP"
+CATCHALL_RE = re.compile(r'^-A \S+( -m comment --comment ("[^"]*"|\S+))? -j (DROP|REJECT)( --reject-with \S+)?\s*$')
 JUMP_RE = re.compile(r"\s-[jg]\s+(\S+)")
 
 
@@ -174,7 +176,7 @@ def input_drop_chain(filt, skip_prefix=None):
             continue
         seen.add(chain)
         for line in by_chain.get(chain, []):
-            if DROP_RE.search(line):
+            if CATCHALL_RE.match(line.strip()):
                 return chain
             m = JUMP_RE.search(line)
             if m and m.group(1) in filt["policies"] and m.group(1) not in seen:
@@ -268,7 +270,27 @@ def validate_desired(desired):
     return chains
 
 
-BASE_TOP, BASE_END = "BR_BASE_TOP_IN", "BR_BASE_END_IN"
+BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
+PORTAL = {"host": "", "port": 443}
+
+
+def set_portal(url):
+    p = urllib.parse.urlsplit(url)
+    PORTAL["host"] = p.hostname or ""
+    PORTAL["port"] = p.port or (443 if p.scheme == "https" else 80)
+
+
+def resolve_portal():
+    """IPv4 addresses of the portal host (honours /etc/hosts), sorted; [] if unresolvable."""
+    if not PORTAL["host"]:
+        return [], PORTAL["port"]
+    try:
+        infos = socket.getaddrinfo(PORTAL["host"], PORTAL["port"], socket.AF_INET, socket.SOCK_STREAM)
+        ips = sorted({i[4][0] for i in infos})
+    except OSError:
+        ips = []
+    ips = [ip for ip in ips if not ipaddress.ip_address(ip).is_loopback]
+    return ips, PORTAL["port"]
 
 
 def baseline_chains(b):
@@ -280,6 +302,12 @@ def baseline_chains(b):
     out = []
     top = []
     tag = ["-m", "comment", "--comment", "Baak Ruddho baseline"]
+    portal_ips, portal_port = [], None
+    if b.get("allow_portal"):
+        portal_ips, portal_port = resolve_portal()
+        for ip in portal_ips:
+            top.append(["-s", ip, "-m", "comment", "--comment", "Baak Net portal %s" % PORTAL["host"],
+                        "-j", "ACCEPT"])
     if b.get("loopback"):
         top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
     if b.get("established"):
@@ -288,6 +316,10 @@ def baseline_chains(b):
         top.append(["-p", "icmp"] + tag + ["-j", "ACCEPT"])
     if top:
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": top, "position": "top"})
+    if portal_ips:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
+        out.append({"table": "filter", "parent": "OUTPUT", "name": BASE_TOP_OUT, "position": "top",
+                    "rules": [["-d", ip, "-p", "tcp", "--dport", str(portal_port), "-m", "comment", "--comment",
+                               "Baak Net portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]})
     mode = b.get("drop_mode", "off")
     if mode in ("auto", "always"):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",
@@ -313,8 +345,11 @@ def remove_jumps(table, name):
 def apply_chains(chains):
     """Create/flush+fill managed chains atomically per table, ensure jumps, delete stale chains."""
     filt = parse(iptables_save()).get("filter", {"policies": {}, "rules": []})
-    if filt["policies"].get("INPUT") == "DROP" or input_drop_chain(filt, skip_prefix="BR_BASE") is not None:
-        # another firewall (or the policy) already drops: 'auto' default DROP is not needed
+    direct_drop = any(c == "INPUT" and CATCHALL_RE.match(l.strip()) for c, l in filt["rules"])
+    if filt["policies"].get("INPUT") == "DROP" or direct_drop:
+        # INPUT itself already drops (policy or its own DROP rule): 'auto' default DROP not needed.
+        # DROPs inside other chains (e.g. ISSABEL_INPUT) are ignored on purpose: those chains can be
+        # unhooked by their owner at any time.
         chains = [c for c in chains if not c.get("conditional")]
     by_table = {}
     for c in chains:
@@ -338,8 +373,8 @@ def apply_chains(chains):
         if ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
             ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
     for c in chains:
-        if c.get("position") == "top" and ipt("filter", "-C", "INPUT", "-j", c["name"], check=False).returncode != 0:
-            ipt("filter", "-I", "INPUT", "1", "-j", c["name"])
+        if c.get("position") == "top" and ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
+            ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
     for c in chains:
         if c.get("position") == "end":
             rules = [l for l in ipt("filter", "-S", "INPUT").stdout.splitlines() if l.startswith("-A ")]
@@ -374,11 +409,13 @@ def restore_filter_table(rules_text):
 class Agent:
     def __init__(self, conf):
         self.conf = conf
+        set_portal(conf["url"])
         self.state = read_json(STATE_FILE, {})
         self.state.setdefault("revision", 0)
         self.state.setdefault("events", [])
         self.settings = dict(DEFAULT_SETTINGS, **self.state.get("settings", {}))
         self.ruleset_dirty = True
+        self.synced = False
         self.ctx = None
         if conf["url"].startswith("https"):
             if conf.get("insecure"):
@@ -450,6 +487,15 @@ class Agent:
 
     # ---- monitoring
     def check(self):
+        desired = self.state.get("desired")
+        if desired and (desired.get("baseline") or {}).get("allow_portal"):
+            ips = resolve_portal()[0]
+            if ips and ips != self.state.get("portal_ips"):
+                if self.state.get("portal_ips") is not None:
+                    self.event("portal_ip_changed", "info", "Portal %s now resolves to %s; allow rule updated"
+                               % (PORTAL["host"], ", ".join(ips)))
+                self.state["portal_ips"] = ips
+                self.apply(desired, self.state["revision"], reason="portal-ip")
         st = inspect(self.settings)
         now = time.time()
         # 1) Managed chains changed by someone else?
@@ -489,9 +535,12 @@ class Agent:
         # 3) DROP watchdog on filter/INPUT
         if not st["has_input_drop"]:
             if not self.state.get("no_drop_since"):
+                if not self.synced:
+                    # first cycle after start: the portal may be about to apply a default DROP
+                    return st
                 self.state["no_drop_since"] = now
                 self.event("no_drop", "warning",
-                           "No DROP/REJECT reachable from INPUT (chain, sub-chains or policy); auto-restore in %d min"
+                           "No catch-all DROP/REJECT reachable from INPUT (chain, sub-chains or policy); auto-restore in %d min"
                            % (self.settings["drop_grace_seconds"] // 60) if self.settings.get("auto_restore")
                            else "INPUT chain has no DROP rule or policy (auto-restore disabled)")
             elif (self.settings.get("auto_restore")
@@ -558,6 +607,7 @@ class Agent:
         if self.ruleset_dirty:
             payload["ruleset"] = st["raw"]
         resp = self.post("/api/agent/sync", payload)
+        self.synced = True
         self.state["events"] = self.state["events"][len(events):]
         self.ruleset_dirty = False
         if isinstance(resp.get("settings"), dict):
