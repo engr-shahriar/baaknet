@@ -5,7 +5,7 @@ import datetime as dt
 import logging
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
@@ -73,6 +73,11 @@ async def _login_required(request: Request, exc: LoginRequired):
 @app.exception_handler(PermissionDenied)
 async def _denied(request: Request, exc: PermissionDenied):
     return render(request, "error.html", {"message": exc.message}, status_code=403)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(__file__.rsplit("/", 1)[0] + "/static/favicon.ico", media_type="image/x-icon")
 
 
 @app.get("/healthz")

@@ -201,6 +201,20 @@ async def account_password(request: Request, user: User = Depends(current_user),
     return back("/account")
 
 
+THEMES = ("system", "light", "dark", "midnight")
+
+
+@router.post("/account/theme")
+async def account_theme(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from urllib.parse import urlparse
+    data = await form_data(request)
+    if data.get("theme") in THEMES:
+        user.theme = data["theme"]
+        db.commit()
+    ref = urlparse(request.headers.get("referer", "")).path or "/"
+    return back(ref if ref.startswith("/") and not ref.startswith("//") else "/")
+
+
 @router.post("/admin/users/{uid:int}/update")
 async def user_update(uid: int, request: Request, user: User = Depends(require("users.manage")),
                       db: Session = Depends(get_db)):
@@ -296,6 +310,9 @@ SETTINGS_FORM = [
         ("notify_admins", "Also email every user whose role has 'alerts.receive'", "bool"),
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
+        ("email_timezone", "Time zone used in emails (e.g. Asia/Dhaka, UTC)", "text"),
+        ("email_subject_template", "Email subject", "template"),
+        ("email_body_template", "Email body", "textarea"),
     ]),
     ("Agent monitoring", [
         ("agent_poll_seconds", "Agent poll interval (seconds)", "number"),
@@ -318,6 +335,8 @@ SETTINGS_FORM = [
 def settings_page(request: Request, user: User = Depends(require("settings.manage")),
                   db: Session = Depends(get_db)):
     values = {k: get_setting(db, k) for k in SETTING_DEFAULTS}
+    for k in ("email_subject_template", "email_body_template"):
+        values[k] = values[k] or SETTING_DEFAULTS[k]
     outbox = db.scalars(select(EmailOutbox).order_by(EmailOutbox.id.desc()).limit(10)).all()
     return render(request, "settings.html", {
         "form": SETTINGS_FORM, "values": values, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
@@ -340,6 +359,9 @@ async def settings_save(request: Request, user: User = Depends(require("settings
                 v = data.get(key, "").strip()
                 if v.isdigit():
                     set_setting(db, key, v)
+            elif kind == "textarea":
+                v = data.get(key, "").replace("\r\n", "\n").strip("\n")
+                set_setting(db, key, (v + "\n") if v else "")
             else:
                 v = data.get(key, "").strip()
                 if key == "ignore_chain_regex" and v:

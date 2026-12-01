@@ -48,6 +48,7 @@ class User(Base):
     superadmin_granted: Mapped[bool] = mapped_column(Boolean, default=False)  # set in the portal / CLI
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # local password login
     created_by: Mapped[str] = mapped_column(String(255), default="")
+    theme: Mapped[str] = mapped_column(String(16), default="system")  # system | light | dark | midnight
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="joined")
@@ -223,3 +224,4 @@ class HostEvent(Base):
     severity: Mapped[str] = mapped_column(String(16), default="info")  # info|warning|critical
     message: Mapped[str] = mapped_column(String(512), default="")
     details: Mapped[str] = mapped_column(LongText, default="")
+    actor: Mapped[str] = mapped_column(String(255), default="")  # who did it (agent: audit/sudo/logins)

@@ -35,6 +35,14 @@ command -v curl >/dev/null || need+=(curl)
 if [ ${#need[@]} -gt 0 ]; then say "Installing: ${need[*]}"; install_pkgs "${need[@]}"; fi
 command -v iptables-save >/dev/null || die "iptables-save not found"
 
+# auditd lets the agent name WHO flushed / changed iptables or stopped the agent (login user, even after sudo/su)
+if ! command -v auditctl >/dev/null; then
+  say "Installing auditd (records who runs iptables/systemctl)"
+  if command -v apt-get >/dev/null; then install_pkgs auditd || say "WARNING: auditd install failed; who-did-it falls back to sudo logs"
+  else install_pkgs audit || say "WARNING: audit install failed; who-did-it falls back to sudo logs"; fi
+fi
+command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
+
 if systemctl is-active --quiet firewalld 2>/dev/null; then
   say "WARNING: firewalld is active. Baak Ruddho manages iptables directly; firewalld reloads can remove its chains (the agent will detect and report that)."
 fi

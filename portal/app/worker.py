@@ -7,7 +7,7 @@ import time
 
 from sqlalchemy import select
 
-from .core import get_int, process_outbox, queue_email
+from .core import get_int, process_outbox, queue_alert
 from .config import config
 from .db import SessionLocal
 from .migrate import migrate
@@ -23,9 +23,9 @@ def check_offline(db) -> None:
         host.status = "offline"
         msg = (f"Agent has not reported since {host.last_seen:%Y-%m-%d %H:%M:%S} UTC. "
                "The agent may be stopped/disabled or the host is unreachable.")
-        db.add(HostEvent(host=host, type="offline", severity="critical", message="Agent offline", details=msg))
-        queue_email(db, f"CRITICAL: {host.name} - agent offline",
-                    f"Host: {host.name} ({host.ip})\n{msg}\n\n{config.public_url}/ruddho/hosts/{host.id}")
+        ev = HostEvent(host=host, type="offline", severity="critical", message="Agent offline", details=msg)
+        db.add(ev)
+        queue_alert(db, host, [ev])
         log.warning("host %s offline", host.name)
     db.commit()
 

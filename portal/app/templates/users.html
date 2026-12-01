@@ -22,7 +22,7 @@
 {% for u in users %}
 <tr>
   <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin or u.superadmin_granted %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
-  <td class="small">{% if u.email.endswith('@local') %}break-glass (.env){% else %}{% if u.password_hash %}<span class="badge text-bg-light border">password</span>{% endif %} <span class="badge text-bg-light border">google</span>{% endif %}</td>
+  <td class="small">{% if u.email.endswith('@local') %}break-glass (.env){% else %}{% if u.password_hash %}<span class="badge bg-body-secondary text-body border">password</span>{% endif %} <span class="badge bg-body-secondary text-body border">google</span>{% endif %}</td>
   <td class="small">{{ u.last_login|ts }}</td>
   <td><select form="u{{ u.id }}" name="role_id" class="form-select form-select-sm" {% if u.is_superadmin %}disabled{% endif %}><option value="">(no role)</option>
     {% for r in roles %}<option value="{{ r.id }}" {% if u.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></td>

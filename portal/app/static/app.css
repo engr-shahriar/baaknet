@@ -1,24 +1,36 @@
-:root { --baak: #0f4c5c; --baak-2: #156b80; }
-body { background: #f4f6f8; }
+/* ---- themes: light (default), dark (Bootstrap dark), midnight (login-page navy) ---- */
+:root { --baak: #0f4c5c; --baak-2: #156b80; --app-bg: #f4f6f8; --side-bg: #fff; --line: #e3e6ea; --side-link: #334;
+        --side-hover: #eef3f5; --side-head: #7a8a90; --card-head: #fafbfc; --list-bg: #fff; --list-hover: #f3f7f9; }
+[data-bs-theme="dark"] { --baak: #1f7a91; --baak-2: #2591ab; --app-bg: #11151b; --side-bg: #171c24; --line: #2a313c;
+        --side-link: #c9d1d9; --side-hover: #212935; --side-head: #8b98a5; --card-head: #1b212a; --list-bg: #161b22; --list-hover: #1f2630; }
+[data-theme="midnight"] { --baak: #5146e5; --baak-2: #6359f0; --app-bg: #070b18; --side-bg: #0d1324; --line: #1c2540;
+        --side-link: #c9d2e6; --side-hover: #151d36; --side-head: #8c97b2; --card-head: #0f1730; --list-bg: #0a1020; --list-hover: #121a33;
+        --bs-body-bg: #0a1020; --bs-body-color: #e7ecf6; --bs-border-color: #1c2540; --bs-secondary-bg: #0d1324;
+        --bs-tertiary-bg: #0f1730; --bs-emphasis-color: #fff; --bs-secondary-color: #a7b0c8; --bs-link-color-rgb: 143, 134, 255; }
+[data-theme="midnight"] .card, [data-theme="midnight"] .modal-content, [data-theme="midnight"] .dropdown-menu { background: #0d1324; }
+[data-theme="midnight"] .table { --bs-table-bg: transparent; }
+[data-theme="midnight"] .form-control, [data-theme="midnight"] .form-select { background-color: #050914; border-color: #263050; }
+body { background: var(--app-bg); }
 .bg-baak { background: linear-gradient(90deg, var(--baak), var(--baak-2)); }
 .btn-baak { background: var(--baak); color: #fff; border-color: var(--baak); }
 .btn-baak:hover, .btn-baak:focus { background: var(--baak-2); color: #fff; }
-.sidebar { background: #fff; border-right: 1px solid #e3e6ea; min-height: calc(100vh - 56px); position: relative; }
-.sidebar .nav-link { color: #344; padding: .45rem .75rem; border-radius: .4rem; display: block; font-size: .93rem; }
-.sidebar .nav-link:hover { background: #eef3f5; }
+.sidebar { background: var(--side-bg); border-right: 1px solid var(--line); min-height: calc(100vh - 56px); position: relative; }
+.sidebar .nav-link { color: var(--side-link); padding: .45rem .75rem; border-radius: .4rem; display: block; font-size: .93rem; }
+.sidebar .nav-link:hover { background: var(--side-hover); }
 .sidebar .nav-link.active { background: var(--baak); color: #fff; }
 .sidebar .nav-link i { width: 1.4rem; display: inline-block; }
-.sidebar-heading { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: #7a8a90; margin: 1rem .75rem .3rem; }
+.sidebar-heading { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--side-head); margin: 1rem .75rem .3rem; }
 .sidebar-foot { font-size: .75rem; color: #9aa; margin: 2rem .75rem 0; }
-.card { border-color: #e3e6ea; }
-.card-header { background: #fafbfc; font-weight: 600; font-size: .93rem; }
+.card { border-color: var(--line); }
+.card-header { background: var(--card-head); font-weight: 600; font-size: .93rem; }
 .stat { border-left-width: 4px !important; }
 .login-logo { font-size: 3rem; color: var(--baak); }
 pre { white-space: pre-wrap; word-break: break-all; }
-@media (max-width: 767px) { .sidebar { min-height: auto; border-right: 0; border-bottom: 1px solid #e3e6ea; } }
-.apply-list { max-height: 260px; overflow-y: auto; background: #fff; }
+@media (max-width: 767px) { .sidebar { min-height: auto; border-right: 0; border-bottom: 1px solid var(--line); } }
+.apply-list { max-height: 260px; overflow-y: auto; background: var(--list-bg); }
 .apply-item { cursor: pointer; margin: 0; }
-.apply-item:hover { background: #f3f7f9; }
+.apply-item:hover { background: var(--list-hover); }
 .apply-item:last-child { border-bottom: 0 !important; }
 .brand-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #ff4d55; font-size: 1.35rem; line-height: 1; vertical-align: -2px; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
+[data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }

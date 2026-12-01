@@ -22,7 +22,7 @@
   <thead><tr><th>Time</th><th>Host</th><th>Severity</th><th>Event</th><th>Message</th></tr></thead>
   <tbody>
   {% for e in events %}
-  <tr><td class="text-nowrap small">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}</td></tr>
+  <tr><td class="text-nowrap small">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}</td></tr>
   {% else %}<tr><td colspan="5" class="text-secondary text-center py-3">No events yet.</td></tr>{% endfor %}
   </tbody></table></div></div>
 {% else %}

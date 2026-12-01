@@ -64,7 +64,7 @@
         {% for p in available %}
         <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ p.name|lower }}">
           <input type="checkbox" class="form-check-input mt-1" name="profile_ids[]" value="{{ p.id }}" {% if not p.rules %}disabled{% endif %}>
-          <span><b>{{ p.name }}</b> <span class="badge text-bg-light border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span>
+          <span><b>{{ p.name }}</b> <span class="badge bg-body-secondary text-body border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span>
           <span class="small text-secondary">{% for c in p.rules|map(attribute='chain')|unique %}{{ c }} {% endfor %}{% if p.description %}· {{ p.description }}{% endif %}{% if not p.rules %} (empty, add rules first){% endif %}</span></span>
         </label>
         {% endfor %}
@@ -100,7 +100,7 @@
 {% else %}# nothing applied{% endfor %}</pre></div></div>
 
 <div class="card mb-3"><div class="card-header">Recent events</div><div class="table-responsive"><table class="table table-sm mb-0">
-<tbody>{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.details %} <a href="/ruddho/events/{{ e.id }}" target="_blank">details</a>{% endif %}</td></tr>
+<tbody>{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}{% if e.details %} <a href="/ruddho/events/{{ e.id }}" target="_blank">details</a>{% endif %}</td></tr>
 {% else %}<tr><td class="text-secondary p-3">No events yet.</td></tr>{% endfor %}</tbody></table></div></div>
 
 {% if 'ruddho.hosts.manage' in perms %}

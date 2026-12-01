@@ -23,8 +23,11 @@ import json
 import logging
 import os
 import platform
+import pwd
 import re
 import shlex
+import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -34,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -52,6 +55,13 @@ PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?){0,14}$")
 COMMENT_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
 DEFAULT_SETTINGS = {"poll_seconds": 15, "drop_grace_seconds": 600, "auto_restore": True,
                     "enforce_managed": False, "ignore_chain_regex": r"^(DOCKER|DOCKER-.*|KUBE-.*|CNI-.*|f2b-.*)$"}
+
+WATCH_SECONDS = 3          # local iptables check interval; urgent events are sent at once
+URGENT_EVENTS = {"flushed", "ruleset_changed", "managed_tampered", "no_drop", "agent_disabled"}
+AUDIT_KEY = "baakruddho"
+AUDIT_BINARIES = ["iptables", "iptables-restore", "iptables-legacy", "iptables-nft", "iptables-legacy-restore",
+                  "iptables-nft-restore", "ip6tables", "nft", "firewall-cmd", "ufw", "systemctl", "service"]
+ACTOR_WORDS = re.compile(r"iptables|xtables|ip6tables|nft|firewall|ufw|systemctl|service|baakruddho|kill")
 
 log = logging.getLogger("baakruddho")
 
@@ -460,6 +470,158 @@ def restore_filter_table(rules_text):
     run(["iptables-restore"], data="\n".join(section) + "\n")
 
 
+
+# ------------------------------------------------------- who changed it?
+def setup_audit():
+    """Ask auditd to record who (login uid, even after sudo/su) runs iptables/systemctl.
+    Only interactive sessions are recorded (auid set), so the agent's own calls are not."""
+    if not shutil.which("auditctl"):
+        return "auditd not installed: who-did-it comes from sudo logs and logged-in users only"
+    paths = set()
+    for b in AUDIT_BINARIES:
+        w = shutil.which(b)
+        if w:
+            paths.add(os.path.realpath(w))
+    try:
+        have = run(["auditctl", "-l"], check=False).stdout
+        for path in sorted(paths):
+            if "path=%s " % path in have and AUDIT_KEY in have:
+                continue
+            run(["auditctl", "-a", "always,exit", "-F", "path=%s" % path, "-F", "perm=x",
+                 "-F", "auid!=4294967295", "-k", AUDIT_KEY], check=False)
+        return "auditd watching %d binaries" % len(paths)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "auditd setup failed: %s" % exc
+
+
+def _user(uid):
+    try:
+        return pwd.getpwuid(int(uid)).pw_name
+    except (KeyError, ValueError):
+        return str(uid)
+
+
+def _audit_actors(since):
+    if not shutil.which("ausearch"):
+        return []
+    try:
+        raw = run(["ausearch", "-k", AUDIT_KEY, "-ts", "recent", "--raw"], check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    recs = {}
+    for line in raw.splitlines():
+        m = re.search(r"msg=audit\((\d+)\.\d+:(\d+)\)", line)
+        if not m or float(m.group(1)) < since:
+            continue
+        r = recs.setdefault(m.group(2), {"ts": int(m.group(1))})
+        if line.startswith("type=SYSCALL"):
+            for k in ("auid", "uid", "tty", "ses"):
+                mm = re.search(r"\b%s=(\S+)" % k, line)
+                if mm:
+                    r[k] = mm.group(1)
+        elif line.startswith("type=PROCTITLE"):
+            v = line.split("proctitle=", 1)[1].strip()
+            if v.startswith('"'):
+                r["cmd"] = v.strip('"')
+            else:
+                try:
+                    r["cmd"] = bytes.fromhex(v).replace(b"\x00", b" ").decode(errors="replace")
+                except ValueError:
+                    r["cmd"] = v
+    out = []
+    for r in sorted(recs.values(), key=lambda x: x["ts"]):
+        if "auid" not in r or r.get("auid") in ("4294967295", "-1"):
+            continue
+        who, as_ = _user(r["auid"]), _user(r.get("uid", "0"))
+        out.append("%s%s on %s: %s" % (who, "" if who == as_ else " (as %s)" % as_, r.get("tty", "?"),
+                                       r.get("cmd", "?")[:200]))
+    return out
+
+
+def _sudo_actors(since):
+    """sudo log lines for firewall/service commands since 'since' (journal or syslog files)."""
+    lines = []
+    if shutil.which("journalctl"):
+        try:
+            lines = run(["journalctl", "-q", "--no-pager", "-o", "short-unix", "--since", "@%d" % int(since),
+                         "_COMM=sudo"], check=False).stdout.splitlines()
+            lines = [l for l in lines if "COMMAND=" in l]
+        except (OSError, subprocess.SubprocessError):
+            lines = []
+    if not lines:
+        for f in ("/var/log/secure", "/var/log/auth.log"):
+            try:
+                with open(f, errors="replace") as fh:
+                    tail = fh.readlines()[-400:]
+            except OSError:
+                continue
+            year = time.localtime().tm_year
+            for l in tail:
+                try:
+                    ts = time.mktime(time.strptime("%d %s" % (year, l[:15]), "%Y %b %d %H:%M:%S"))
+                except ValueError:
+                    continue
+                if ts >= since - 5 and "COMMAND=" in l:
+                    lines.append(l)
+    out = []
+    for l in lines:
+        m = re.search(r"sudo(?:\[\d+\])?:\s+(\S+)\s*:.*?USER=(\S+)\s*;\s*COMMAND=(.*)$", l)
+        if m and ACTOR_WORDS.search(m.group(3)):
+            tty = re.search(r"TTY=([^\s;]+)", l)
+            out.append("%s (sudo as %s) on %s: %s" % (m.group(1), m.group(2), tty.group(1) if tty else "?",
+                                                    m.group(3).strip()[:200]))
+    return out
+
+
+def _logged_in():
+    try:
+        return [" ".join(l.split()[:2]) + (" " + l.split()[-1] if "(" in l else "")
+                for l in run(["who"], check=False).stdout.splitlines() if l.strip()]
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def who_changed(since):
+    """(short actor text, details block) for a change that happened after 'since' (epoch)."""
+    since = since - 5
+    audit = _audit_actors(since)
+    sudo = _sudo_actors(since)
+    users = _logged_in()
+    if audit:
+        short = audit[-1]
+    elif sudo:
+        short = sudo[-1]
+    elif shutil.which("ausearch"):
+        short = "no interactive user ran a firewall command (a service, cron job or script did it)"
+        if users:
+            short += "; logged in: " + ", ".join(users)
+    elif users:
+        short = "unknown (no sudo record); logged in: " + ", ".join(users)
+    else:
+        short = "unknown (no sudo record, nobody logged in: a service, cron job or script)"
+    details = ["Evidence (who changed it):"]
+    details += ["  audit: " + a for a in audit[-10:]] or ["  audit: no record"]
+    details += ["  sudo:  " + a for a in sudo[-10:]] or ["  sudo:  no record"]
+    details += ["  logged in: " + (", ".join(users) or "nobody")]
+    return short[:250], "\n".join(details)
+
+
+def system_stopping():
+    try:
+        state = run(["systemctl", "is-system-running"], check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return state == "stopping"
+
+
+class StopAgent(Exception):
+    pass
+
+
+def _on_signal(signum, frame):
+    raise StopAgent(signum)
+
+
 # -------------------------------------------------------------------- agent
 class Agent:
     def __init__(self, conf):
@@ -471,6 +633,12 @@ class Agent:
         self.settings = dict(DEFAULT_SETTINGS, **self.state.get("settings", {}))
         self.ruleset_dirty = True
         self.synced = False
+        self.last_check = time.time()
+        self._actor = None
+        self.want_desired = True   # ask for the full desired state once after every start / upgrade
+        self.last_sync = 0.0
+        self.last_enabled_check = 0.0
+        self.audit_info = ""
         self.ctx = None
         if conf["url"].startswith("https"):
             if conf.get("insecure"):
@@ -486,10 +654,17 @@ class Agent:
         self.state["settings"] = self.settings
         write_file(STATE_FILE, json.dumps(self.state, indent=1))
 
-    def event(self, etype, severity, message, details=""):
-        log.log(logging.WARNING if severity != "info" else logging.INFO, "%s: %s", etype, message)
+    def event(self, etype, severity, message, details="", actor=""):
+        log.log(logging.WARNING if severity != "info" else logging.INFO, "%s: %s%s", etype, message,
+                (" [by %s]" % actor) if actor else "")
         self.state["events"].append({"ts": now_iso(), "type": etype, "severity": severity,
-                                     "message": message, "details": details[:100000]})
+                                     "message": message, "details": details[:100000], "actor": actor})
+
+    def actor(self):
+        """Cached per check cycle: who changed iptables since the previous check."""
+        if self._actor is None:
+            self._actor = who_changed(self.last_check)
+        return self._actor
 
     def baseline(self, st=None):
         """Record the current ruleset as 'expected' (after our own changes)."""
@@ -508,13 +683,13 @@ class Agent:
             self.state["last_good_at"] = now_iso()
 
     # ---- http
-    def post(self, path, payload):
+    def post(self, path, payload, timeout=30):
         req = urllib.request.Request(
             self.conf["url"].rstrip("/") + path, data=json.dumps(payload).encode(), method="POST",
             headers={"Content-Type": "application/json", "User-Agent": "baakruddho-agent/" + VERSION,
                      "X-Agent-Id": self.conf.get("agent_id", ""),
                      "Authorization": "Bearer " + self.conf.get("agent_key", "")})
-        with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
             return json.loads(resp.read().decode())
 
     # ---- apply
@@ -542,6 +717,14 @@ class Agent:
 
     # ---- monitoring
     def check(self):
+        started = time.time()
+        self._actor = None
+        try:
+            return self._check()
+        finally:
+            self.last_check = started
+
+    def _check(self):
         desired = self.state.get("desired")
         if desired and (desired.get("baseline") or {}).get("allow_portal"):
             ips = resolve_portal()[0]
@@ -557,9 +740,10 @@ class Agent:
         if self.state.get("applied_hash") and st["managed_hash"] != self.state["applied_hash"]:
             if not self.state.get("managed_drift"):
                 self.state["managed_drift"] = True
+                who, whod = self.actor()
                 self.event("managed_tampered", "critical",
                            "Baak Ruddho chains were modified or removed outside the portal",
-                           "Current managed rules:\n" + (managed_lines(st["raw"]) or "(none)"))
+                           whod + "\n\nCurrent managed rules:\n" + (managed_lines(st["raw"]) or "(none)"), who)
             if self.settings.get("enforce_managed") and self.state.get("desired") is not None:
                 self.apply(self.state["desired"], self.state["revision"], reason="enforce")
                 self.event("managed_enforced", "warning", "Managed chains re-applied automatically")
@@ -577,12 +761,13 @@ class Agent:
                 before = ""
             diff = "\n".join(difflib.unified_diff(before.splitlines(), st["norm"].splitlines(),
                                                   "before", "after", lineterm="", n=0))
+            who, whod = self.actor()
             if st["flushed"]:
                 self.event("flushed", "critical", "iptables was flushed / disabled (no rules, all policies ACCEPT)",
-                           diff[:20000])
+                           whod + "\n\n" + diff[:20000], who)
             else:
                 self.event("ruleset_changed", "warning", "iptables rules were changed outside the portal",
-                           diff[:20000])
+                           whod + "\n\n" + diff[:20000], who)
             self.state["ruleset_hash"] = st["ruleset_hash"]
             write_file(LAST_SEEN, st["norm"])
             self.ruleset_dirty = True
@@ -594,10 +779,11 @@ class Agent:
                     # first cycle after start: the portal may be about to apply a default DROP
                     return st
                 self.state["no_drop_since"] = now
+                who, whod = self.actor()
                 self.event("no_drop", "warning",
                            "No catch-all DROP/REJECT reachable from INPUT (chain, sub-chains or policy); auto-restore in %d min"
                            % (self.settings["drop_grace_seconds"] // 60) if self.settings.get("auto_restore")
-                           else "INPUT chain has no DROP rule or policy (auto-restore disabled)")
+                           else "INPUT chain has no DROP rule or policy (auto-restore disabled)", whod, who)
             elif (self.settings.get("auto_restore")
                   and now - self.state["no_drop_since"] >= self.settings["drop_grace_seconds"]):
                 self.auto_restore()
@@ -655,20 +841,27 @@ class Agent:
             "iptables_version": st["iptables_version"], "backend": st["backend"],
         }
 
-    def sync(self, st):
+    def sync(self, st, timeout=30):
         events = list(self.state["events"])
         payload = {"agent_version": VERSION, "hostname": socket.getfqdn(), "os": os_info(),
                    "revision": self.state["revision"], "status": self.status_payload(st), "events": events}
         if self.ruleset_dirty:
             payload["ruleset"] = st["raw"]
-        resp = self.post("/api/agent/sync", payload)
+        if self.want_desired:
+            payload["want_desired"] = True
+        resp = self.post("/api/agent/sync", payload, timeout=timeout)
+        self.last_sync = time.time()
         self.synced = True
         self.state["events"] = self.state["events"][len(events):]
         self.ruleset_dirty = False
         if isinstance(resp.get("settings"), dict):
             self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
         rev = int(resp.get("revision", self.state["revision"]))
-        if rev != self.state["revision"] and "desired" in resp:
+        if "desired" in resp:
+            self.want_desired = False
+        # apply on a new revision, or when the same revision now means something else
+        # (e.g. a portal upgrade added the baseline: lo / RELATED,ESTABLISHED / default DROP)
+        if "desired" in resp and (rev != self.state["revision"] or resp["desired"] != self.state.get("desired")):
             failed = self.state.get("failed_revision")
             if failed and failed[0] == rev and time.time() - failed[1] < 300:
                 return False
@@ -681,7 +874,9 @@ class Agent:
         return False
 
     def startup(self):
-        self.event("agent_started", "info", "Agent %s started on %s" % (VERSION, socket.getfqdn()))
+        self.audit_info = setup_audit()
+        self.event("agent_started", "info", "Agent %s started on %s" % (VERSION, socket.getfqdn()),
+                   "Who-did-it tracking: " + self.audit_info)
         if self.state.get("desired") is not None:
             # e.g. after reboot the chains are gone: rebuild them before monitoring
             try:
@@ -696,27 +891,74 @@ class Agent:
                 else self.state.get("applied_hash")
         self.save()
 
+    def check_enabled(self):
+        """Report once when someone disables the service (it keeps running until stopped)."""
+        if time.time() - self.last_enabled_check < 60 or not shutil.which("systemctl"):
+            return
+        self.last_enabled_check = time.time()
+        try:
+            state = run(["systemctl", "is-enabled", "baakruddho-agent"], check=False).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return
+        if state in ("disabled", "masked") and not self.state.get("disabled_reported"):
+            self.state["disabled_reported"] = True
+            who, whod = who_changed(time.time() - 120)
+            self.event("agent_disabled", "critical",
+                       "Agent service was %s: it will not start after the next reboot" % state, whod, who)
+        elif state == "enabled":
+            self.state["disabled_reported"] = False
+
+    def on_stop(self, signum):
+        """systemctl stop / kill: tell the portal (and so the admins) before exiting."""
+        if system_stopping():
+            self.event("agent_stopped", "warning", "Agent stopping: host is shutting down or rebooting")
+        else:
+            who, whod = who_changed(time.time() - 120)
+            self.event("agent_stopped", "critical",
+                       "Agent service was stopped (signal %s): iptables is no longer watched" % signum, whod, who)
+        try:
+            st = inspect(self.settings)
+            self.sync(st, timeout=8)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not report the stop to the portal: %s", exc)
+        self.save()
+        log.info("agent stopped")
+
     def loop(self):
-        self.startup()
-        backoff = 0
-        while True:
-            try:
-                st = self.check()
-                again = self.sync(st)
-                backoff = 0
-                self.save()
-                if again:
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+        signal.signal(signal.SIGHUP, _on_signal)
+        try:
+            self.startup()
+            backoff = 0
+            while True:
+                try:
                     st = self.check()
-                    self.sync(st)
+                    self.check_enabled()
+                    poll = max(5, int(self.settings.get("poll_seconds", 15))) * (1 + backoff // 3)
+                    urgent = any(e.get("type") in URGENT_EVENTS or e.get("severity") == "critical"
+                                 for e in self.state["events"])
+                    if (urgent and backoff == 0) or time.time() - self.last_sync >= poll:
+                        again = self.sync(st)
+                        backoff = 0
+                        if again:
+                            st = self.check()
+                            self.sync(st)
                     self.save()
-            except (urllib.error.URLError, socket.timeout, ConnectionError, OSError) as exc:
-                backoff = min(backoff + 1, 6)
-                log.warning("portal unreachable (%s); monitoring continues locally", exc)
-                self.save()
-            except Exception:  # noqa: BLE001
-                log.exception("cycle failed")
-                self.save()
-            time.sleep(max(5, int(self.settings.get("poll_seconds", 15))) * (1 + backoff // 3))
+                except (urllib.error.URLError, socket.timeout, ConnectionError, OSError) as exc:
+                    backoff = min(backoff + 1, 6)
+                    self.last_sync = time.time()  # wait a full (backed-off) poll before retrying
+                    log.warning("portal unreachable (%s); monitoring continues locally", exc)
+                    self.save()
+                except StopAgent:
+                    raise
+                except Exception:  # noqa: BLE001
+                    log.exception("cycle failed")
+                    self.save()
+                time.sleep(WATCH_SECONDS)
+        except StopAgent as stop:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            self.on_stop(stop.args[0] if stop.args else "?")
 
 
 # --------------------------------------------------------------------- CLI

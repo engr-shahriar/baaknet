@@ -6,7 +6,7 @@
 <thead><tr><th>Role</th><th>Permissions</th><th>Users</th><th></th></tr></thead><tbody>
 {% for r in roles %}
 <tr><td><a href="/admin/roles/{{ r.id }}" class="fw-semibold">{{ r.name }}</a><div class="small text-secondary">{{ r.description }}</div></td>
-<td>{% for p in r.permissions|sort %}<span class="badge text-bg-light border me-1">{{ p }}</span>{% endfor %}</td>
+<td>{% for p in r.permissions|sort %}<span class="badge bg-body-secondary text-body border me-1">{{ p }}</span>{% endfor %}</td>
 <td>{{ usage.get(r.id, 0) }}</td>
 <td class="text-end">{{ post_button('/admin/roles/%d/delete' % r.id, 'Delete', 'btn-outline-danger btn-sm', 'Delete role ' ~ r.name ~ '?') }}</td></tr>
 {% endfor %}

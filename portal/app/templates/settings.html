@@ -5,10 +5,13 @@
 {% for section, fields in form %}
 <div class="card mb-3"><div class="card-header">{{ section }}</div><div class="card-body row g-3">
   {% for key, label, kind in fields %}
-  <div class="col-md-6">
+  <div class="{{ 'col-12' if kind in ('textarea', 'template') else 'col-md-6' }}">
   {% if kind == 'bool' %}
     <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="{{ key }}" id="s-{{ key }}" {% if values[key] == 'true' %}checked{% endif %}>
     <label class="form-check-label" for="s-{{ key }}">{{ label }}</label></div>
+  {% elif kind == 'textarea' %}
+    <label class="form-label small">{{ label }} <span class="text-body-secondary">(empty = default)</span></label>
+    <textarea class="form-control font-monospace small" name="{{ key }}" rows="14">{{ values[key] }}</textarea>
   {% elif kind == 'role' %}
     <label class="form-label small">{{ label }}</label>
     <select name="{{ key }}" class="form-select">{% for r in roles %}<option {% if values[key] == r.name %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
@@ -18,6 +21,12 @@
   {% endif %}
   </div>
   {% endfor %}
+{% if section == 'Notifications' %}
+  <div class="col-12 small text-body-secondary">Placeholders for subject and body:
+    <code>{app}</code> <code>{severity}</code> <code>{host}</code> <code>{ip}</code> <code>{hostname}</code>
+    <code>{event}</code> <code>{summary}</code> <code>{actor}</code> (who did it) <code>{time}</code> <code>{link}</code>
+    <code>{events}</code> (full event list with details). Leave a field empty to go back to the default.</div>
+{% endif %}
 </div></div>
 {% endfor %}
 <button class="btn btn-baak">Save settings</button>

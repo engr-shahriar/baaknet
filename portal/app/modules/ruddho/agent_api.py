@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import get_bool, get_int, get_setting, queue_email
+from ...core import get_bool, get_int, get_setting, queue_alert, queue_email
 from ...db import get_db
 from ...models import Host, HostEvent, utcnow
 from .rules import build_desired
@@ -141,7 +141,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         sev = raw.get("severity", "info")
         ev = HostEvent(host=host, type=str(raw.get("type", "event"))[:48],
                        severity=sev if sev in SEVERITIES else "info",
-                       message=str(raw.get("message", ""))[:512], details=str(raw.get("details", ""))[:200_000])
+                       message=str(raw.get("message", ""))[:512], details=str(raw.get("details", ""))[:200_000],
+                       actor=str(raw.get("actor", "") or "")[:255])
         db.add(ev)
         if _should_email(db, ev):
             mail.append(ev)
@@ -156,21 +157,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
 
 
 def _email_events(db: Session, host: Host, events: list[HostEvent]) -> None:
-    worst = "critical" if any(e.severity == "critical" for e in events) else (
-        "warning" if any(e.severity == "warning" for e in events) else "info")
-    if len(events) == 1:
-        subject = f"{worst.upper()}: {host.name} - {events[0].message}"[:200]
-    else:
-        subject = f"{worst.upper()}: {host.name} - {len(events)} firewall events"
-    lines = [f"Host: {host.name} ({host.ip})  hostname: {host.hostname}",
-             f"Portal: {config.public_url}/ruddho/hosts/{host.id}", ""]
-    for e in events:
-        lines.append(f"[{e.severity.upper()}] {e.type}: {e.message}")
-        if e.type in ("apply_ok", "apply_failed"):
-            lines.append(f"  Last change requested by: {host.last_change_by or '-'}")
-            lines.append("  Profiles: " + (", ".join(
-                f"{a.profile.name} (v{a.applied_version})" for a in host.assignments) or "none"))
-        if e.details:
-            lines.append("  " + e.details[:6000].replace("\n", "\n  "))
-        lines.append("")
-    queue_email(db, subject, "\n".join(lines))
+    extra = ""
+    if any(e.type in ("apply_ok", "apply_failed") for e in events):
+        extra = (f"Last change requested by: {host.last_change_by or '-'}\nProfiles: "
+                 + (", ".join(f"{a.profile.name} (v{a.applied_version})" for a in host.assignments) or "none"))
+    queue_alert(db, host, events, extra)

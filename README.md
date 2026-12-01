@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.3.1 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.4.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -40,7 +40,9 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
 - **Per-profile editor ACL**: roles, emails or domains an admin allows to edit that profile.
 - **Per-host baseline**: accept rules for the portal IP, loopback, RELATED,ESTABLISHED and (optionally) ICMP at the top of INPUT, plus a default DROP kept as the last INPUT rule.
-- **Agent watchdog**: reports flushes, disables and outside changes by email. If INPUT has no catch-all DROP for 10 minutes, it restores the last good rules.
+- **Agent watchdog**: checks iptables every 3 seconds and reports flushes, disables, outside changes and a stopped or disabled agent within seconds, naming **who did it** (auditd login user, sudo log, logged-in users). If INPUT has no catch-all DROP for 10 minutes, it restores the last good rules.
+- **Email alerts** use an admin-defined subject and body template (Settings), with times in your time zone.
+- **Themes**: each user picks System, Light, Dark or Midnight from the navbar.
 - **Email alerts**: sent through SMTP to configured addresses and to every user whose role has `alerts.receive`.
 - **Full audit log** of every action in the portal.
 
@@ -48,7 +50,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.3.1** | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
+| **1.4.0** | 2026-12-02 | **Baseline lands right after an agent upgrade**: the agent asks for the full desired state at every start and applies it when its content changed even if the revision did not, so hosts enrolled before 1.2 now get `BR_BASE_TOP_IN` (portal IP, lo, RELATED,ESTABLISHED) and the default DROP automatically. **Alerts within seconds**: the agent checks iptables every 3 s and sends flush / change / tamper / no-DROP events at once. **Who did it**: every alert carries the login user and command, from auditd (installed by the agent installer), sudo logs, or the logged-in users. **Agent stopped / disabled**: `systemctl stop` or `kill` makes the agent report `agent_stopped` (with who) before it exits; `systemctl disable` gives `agent_disabled`; a reboot is reported as a warning. **Email templates**: Settings → subject and body with placeholders, and a time zone. **বাক favicon**. **Themes** per user: System, Light, Dark, Midnight (navbar → Theme). Unit file: `TimeoutStopSec=20` |
+| 1.3.1 | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
 | 1.3.0 | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
 | 1.2.1 | 2026-12-01 | *Auto* default DROP looks only at INPUT itself; drops inside other chains (e.g. an unhooked `ISSABEL_INPUT`) and narrow drops (`-s x -j DROP`) don't count. **Portal unlock rule**: the agent resolves the portal domain and allows it first in INPUT, opens OUTPUT to it, and re-resolves when the IP changes. No more false "no DROP" alert at agent start |
 | 1.2.0 | 2026-12-01 | Per-host **baseline** (`BR_BASE_TOP_IN`: loopback, RELATED,ESTABLISHED, ICMP; `BR_BASE_END_IN`: default DROP kept last; modes Auto/Always/Off). SSH lockout warning. **Apply from the host page** with checkboxes, select-all and a filter. The profile page lists its hosts |
@@ -208,10 +211,19 @@ After upgrading the portal, run this on each client as root:
 
 ```bash
 PORTAL=https://voicecloud.bol-online.com:14135
-curl -fsS --cacert /etc/baakruddho/portal-ca.crt $PORTAL/agent/files/baakruddho-agent.py -o /opt/baakruddho/baakruddho-agent.py
-systemctl restart baakruddho-agent
+for f in baakruddho-agent.py baakruddho-agent.service; do
+  curl -fsS --cacert /etc/baakruddho/portal-ca.crt $PORTAL/agent/files/$f -o /opt/baakruddho/$f
+done
+install -m 644 /opt/baakruddho/baakruddho-agent.service /etc/systemd/system/baakruddho-agent.service
+# optional but recommended (who-did-it): CentOS/Issabel/RHEL: yum install -y audit ; Debian/Ubuntu/Mint: apt-get install -y auditd
+systemctl enable --now auditd 2>/dev/null || true
+systemctl daemon-reload && systemctl restart baakruddho-agent
 python3 /opt/baakruddho/baakruddho-agent.py version
 ```
+
+Note: restarting the agent for the upgrade sends one `agent_stopped` alert (that is the old or new agent reporting the restart) followed by `agent_started`.
+
+⚠️ From 1.4.0 the agent pulls the per-host **baseline** on its first sync. With the Baseline card on *Auto* (the default) and no DROP in INPUT, the default DROP is added at once. **Before upgrading, make sure the host's profiles allow SSH (your admin IPs + port) and every service source** (SIP trunks, RTP range, web UI), or set the host's Baseline to *Off* first. Open sessions survive through RELATED,ESTABLISHED.
 
 If the portal's address or certificate changed, click **Re-enroll agent** on the host page and run the new install command instead. Enrolling again keeps the host's profiles.
 
@@ -223,7 +235,9 @@ If the portal's address or certificate changed, click **Re-enroll agent** on the
 - Every change raises the host's **desired revision**.
 - **Order in the parent chain** (e.g. INPUT): `BR_BASE_TOP_IN` first, then your own existing rules, then the profile jumps **appended** in the order they were applied (a newly added profile goes after the existing ones), then `BR_BASE_END_IN` (default DROP) last. A profile jump is never placed below a rule that stops traffic (a catch-all DROP/REJECT in INPUT, or a jump into a chain that ends in DROP such as a hooked `ISSABEL_INPUT`); if it is found there, the agent moves it up.
 
-### 10.2 Agent cycle (every `agent_poll_seconds`, default 15 s)
+### 10.2 Agent cycle (local check every 3 s, sync every `agent_poll_seconds`, default 15 s)
+Urgent events (flush, change, tamper, no DROP, any critical event) are sent to the portal right away instead of waiting for the next poll. At every start the agent asks for the full desired state (`want_desired`) and applies it if its content differs from the cached copy, even with the same revision.
+
 1. **Inspect** with `iptables-save` (counters stripped). Chains matching the ignore regex (Docker, Kubernetes, CNI, fail2ban by default) are left out of change detection.
 2. **Detect** problems:
    - `managed_tampered`: a `BR_*` chain or jump differs from what the agent applied.
@@ -238,6 +252,10 @@ If the portal's address or certificate changed, click **Re-enroll agent** on the
    - Add jumps, then remove chains of profiles that are no longer applied.
    - On error, roll back to the snapshot and report `apply_failed`.
 5. **Auto-restore**: if INPUT has had no catch-all DROP for `drop_grace_minutes` (default 10), the agent restores the **filter table** from `last_good.rules`, so Docker's nat rules aren't touched, re-applies the managed chains, and reports `auto_restored`. If no snapshot exists and the baseline DROP is enabled, it appends the default DROP instead.
+
+**Who did it.** For every change event the agent looks at, in order: auditd records (the agent adds rules with key `baakruddho` that log runs of iptables, iptables-restore, nft, firewall-cmd, ufw, systemctl and service by *interactive* users; the login user is kept even after `sudo su -`), then sudo log lines (journal, `/var/log/secure`, `/var/log/auth.log`), then the users logged in at that moment (`who`). The best match becomes the event's **Who** (shown in the portal and emails); all evidence goes into the details. If auditd is present and has no record, the change was made by a service, cron job or script.
+
+**Stop / disable.** On SIGTERM/SIGINT (`systemctl stop`, `kill`) the agent sends `agent_stopped` with who before exiting (8 s timeout). During shutdown/reboot the same event is a warning. `systemctl disable`/`mask` is detected within a minute (`agent_disabled`). `kill -9` or a crash cannot be reported by the agent: the portal marks the host `offline` after *offline_minutes* (default 3).
 
 If the portal is unreachable, monitoring and auto-restore keep running locally, and events are queued (up to 500) until the agent can send them.
 
@@ -264,12 +282,15 @@ OUTPUT  BR_BASE_TOP_OUT  -d <portal IP> -p tcp --dport <portal port> ACCEPT
 | Event | Severity | Emailed |
 |---|---|---|
 | `apply_ok` / `apply_failed` | info / critical | if *Email when profiles are applied* is on (failures always) |
-| `managed_tampered`, `flushed`, `auto_restored`, `baseline_drop_added`, `offline` | critical | yes |
+| `managed_tampered`, `flushed`, `auto_restored`, `baseline_drop_added`, `offline`, `agent_stopped`, `agent_disabled` | critical | yes |
+| `agent_stopped` during shutdown / reboot | warning | yes |
 | `ruleset_changed` | warning | if *Email on ANY iptables change* is on |
 | `no_drop` | warning | yes |
 | `online`, `drop_back`, `managed_restored`, `portal_ip_changed`, `agent_started`, `enrolled` | info | no |
 
 Recipients are the addresses in Settings → *Extra notification emails*, plus every active user whose role has `alerts.receive`. The worker sends queued mail every 20 s and retries up to 10 times.
+
+**Email format** (Settings → Notifications): *Email subject* and *Email body* are templates. Placeholders: `{app}` `{severity}` `{host}` `{ip}` `{hostname}` `{event}` `{summary}` `{actor}` (who did it) `{time}` (in *Time zone used in emails*, default Asia/Dhaka) `{link}` `{events}` (every event with its details). Empty field = default. Default subject: `[{app}] {severity}: {host} - {summary}`.
 
 ### 10.5 Security model
 - Agent key: random, stored hashed (SHA-256) in the database. The enrollment token is one-time and expires after 24 hours.
@@ -296,7 +317,7 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 
 | File | Responsibility |
 |---|---|
-| `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz` |
+| `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz`, `/favicon.ico` |
 | `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version) |
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
 | `models.py` | All tables. Core: `User`, `Role`, `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host`, `Profile`, `ProfileRule`, `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent` |
@@ -322,7 +343,7 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 
 | File | Responsibility |
 |---|---|
-| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `loop()` |
+| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync) |
 | `install-agent.sh` | Template served by the portal: installs dependencies, pins the certificate, enrolls, installs the systemd unit |
 | `baakruddho-agent.service` | systemd unit (`Restart=always`) |
 | `uninstall.sh` | Removes the agent, and the `BR_*` chains with `--remove-chains` |
@@ -332,6 +353,8 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 - `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
 - Core pages: `dashboard`, `access`, `users`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
 - `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events), `profiles`, `profile_detail`, `events`, `_macros`.
+- Themes: `base.html` sets `data-bs-theme` (Bootstrap light/dark) and `data-theme` (system/light/dark/midnight) from `users.theme`; a small inline script follows the OS for *system*. Colours are CSS variables at the top of `static/app.css` (one block per theme). The navbar *Theme* menu posts to `/account/theme` (`core_routes.py`).
+- Favicon: `static/favicon.svg` (vector বাক, Noto Sans Bengali 800 converted to paths), `favicon-32.png`, `favicon.ico`, `apple-touch-icon.png`, `icon-512.png`.
 - `static/app.js`: copy buttons, the table → chain select, and select-all / filter on the apply list.
 
 ### 11.6 Common changes
@@ -370,6 +393,9 @@ journalctl -u baakruddho-agent --since "1 hour ago"
 sudo python3 /opt/baakruddho/baakruddho-agent.py status # local inspection + state (JSON)
 sudo iptables -S ; sudo iptables -nvL --line-numbers    # current rules
 sudo iptables-save | grep -E '^:BR_|BR_'                # only Baak Ruddho chains
+sudo ausearch -k baakruddho -ts today -i | tail -40     # who ran iptables/systemctl (auditd)
+sudo auditctl -l | grep baakruddho                      # audit rules the agent installed
+sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 2>/dev/null | tail   # sudo history
 ```
 
 ## 13. Troubleshooting
@@ -388,6 +414,8 @@ sudo iptables-save | grep -E '^:BR_|BR_'                # only Baak Ruddho chain
 | Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
 | Agent: `CERTIFICATE_VERIFY_FAILED` | The portal certificate changed (`reconfigure.sh`). Re-enroll the agent |
 | Host has profile chains but no `BR_BASE_TOP_IN` / `BR_BASE_END_IN` (no RELATED,ESTABLISHED, no default DROP) | The agent or the portal is older than 1.2.0. Upgrade the portal (§5), then the agent (§9), and check `python3 /opt/baakruddho/baakruddho-agent.py version`. Then check the Baseline card on the host page |
+| Alert says *Who: unknown* | Install auditd on the host (`yum install -y audit` or `apt-get install -y auditd`, then `systemctl enable --now auditd` and restart the agent). Changes made from a root shell opened before auditd ran have no login user |
+| No `agent_stopped` email when the agent was stopped | The agent is older than 1.4.0, or it was killed with `kill -9` (then expect `offline` after *offline_minutes*) |
 | Agent behind NAT | Works: the agent only makes outgoing HTTPS calls to the portal, and the portal never connects to the agent. The host only needs to resolve and reach `BAAKNET_PUBLIC_URL`. The host's IP in the portal is a label; the portal sees the NAT's public IP |
 | Agent can't reach portal | `curl -v --cacert /etc/baakruddho/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
 | Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u baakruddho-agent`. It retries every 5 minutes |

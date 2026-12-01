@@ -19,6 +19,21 @@ SETTING_DEFAULTS: dict[str, str] = {
     "notify_admins": "true",             # users holding alerts.receive
     "notify_on_apply": "true",
     "notify_any_change": "true",         # any iptables change outside the portal
+    "email_subject_template": "[{app}] {severity}: {host} - {summary}",
+    "email_body_template": (
+        "{app} firewall alert\n"
+        "========================================\n"
+        "Host      : {host} ({ip})\n"
+        "Hostname  : {hostname}\n"
+        "Severity  : {severity}\n"
+        "Event     : {event}\n"
+        "Who       : {actor}\n"
+        "Time      : {time}\n"
+        "Portal    : {link}\n"
+        "========================================\n\n"
+        "{events}\n"
+        "-- \n{app} - Secure, Access & Log. This is an automatic message.\n"),
+    "email_timezone": "Asia/Dhaka",
     "agent_poll_seconds": "15",
     "drop_grace_minutes": "10",          # no DROP in INPUT for this long -> auto restore
     "auto_restore": "true",
@@ -93,11 +108,12 @@ def alert_recipients(db: Session) -> list[str]:
     return sorted(rcpts)
 
 
-def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None) -> None:
+def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True) -> None:
     to = to if to is not None else alert_recipients(db)
     if not to:
         return
-    db.add(EmailOutbox(to_addrs=",".join(to), subject=f"[Baak SAL] {subject}"[:255], body=body))
+    subject = f"[{config.app_name}] {subject}" if prefix else subject
+    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body))
 
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:
@@ -145,3 +161,55 @@ def process_outbox(db: Session, limit: int = 50) -> int:
 
 def fmt_ts(value: dt.datetime | None) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S UTC") if value else "never"
+
+
+class _Blank(dict):
+    def __missing__(self, key):
+        return "{" + key + "}"
+
+
+def fill_template(template: str, **values) -> str:
+    """str.format with unknown {placeholders} left as they are (admins edit these templates)."""
+    try:
+        return template.format_map(_Blank(**{k: ("" if v is None else v) for k, v in values.items()}))
+    except (ValueError, IndexError):
+        return template
+
+
+def local_time(db: Session, when: dt.datetime | None = None) -> str:
+    when = when or utcnow()
+    name = get_setting(db, "email_timezone").strip() or "UTC"
+    try:
+        from zoneinfo import ZoneInfo
+        local = when.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(name))
+        return local.strftime("%Y-%m-%d %H:%M:%S ") + name
+    except Exception:  # noqa: BLE001 - unknown zone / no tzdata
+        return when.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
+    """Email one or more host events using the admin-defined subject/body templates."""
+    sev_rank = {"critical": 2, "warning": 1}
+    worst = max((e.severity for e in events), key=lambda s: sev_rank.get(s, 0))
+    first = events[0]
+    summary = first.message if len(events) == 1 else f"{len(events)} firewall events"
+    actors = [e.actor for e in events if getattr(e, "actor", "")]
+    blocks = []
+    for e in events:
+        blocks.append(f"[{e.severity.upper()}] {e.type}: {e.message}")
+        if getattr(e, "actor", ""):
+            blocks.append(f"  Who: {e.actor}")
+        if e.details:
+            blocks.append("  " + e.details[:6000].replace("\n", "\n  "))
+        blocks.append("")
+    if extra:
+        blocks.append(extra)
+    values = dict(app=config.app_name, severity=worst.upper(), host=host.name, ip=host.ip,
+                  hostname=host.hostname or "-", event=first.type if len(events) == 1 else
+                  ", ".join(sorted({e.type for e in events})), summary=summary,
+                  actor=actors[-1] if actors else "-", time=local_time(db),
+                  link=f"{config.public_url}/ruddho/hosts/{host.id}", events="\n".join(blocks).rstrip())
+    subject = fill_template(get_setting(db, "email_subject_template") or SETTING_DEFAULTS["email_subject_template"],
+                            **values)
+    body = fill_template(get_setting(db, "email_body_template") or SETTING_DEFAULTS["email_body_template"], **values)
+    queue_email(db, " ".join(subject.split())[:200], body, prefix=False)

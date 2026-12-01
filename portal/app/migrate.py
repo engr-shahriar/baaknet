@@ -13,6 +13,10 @@ ADDED_COLUMNS = {
         "superadmin_granted": "BOOLEAN NOT NULL DEFAULT 0",
         "password_hash": "VARCHAR(255) NULL",
         "created_by": "VARCHAR(255) NOT NULL DEFAULT ''",
+        "theme": "VARCHAR(16) NOT NULL DEFAULT 'system'",
+    },
+    "br_host_events": {
+        "actor": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
     "br_hosts": {
         "baseline_drop": "VARCHAR(8) NOT NULL DEFAULT 'auto'",

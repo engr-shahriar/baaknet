@@ -306,7 +306,8 @@ def event_detail(eid: int, user: User = Depends(require("ruddho.hosts.view")), d
     e = db.get(HostEvent, eid)
     if e is None:
         return "not found"
-    return f"{e.ts} [{e.severity}] {e.host.name}: {e.type}\n{e.message}\n\n{e.details}"
+    who = f"Who: {e.actor}\n" if e.actor else ""
+    return f"{e.ts} [{e.severity}] {e.host.name}: {e.type}\n{e.message}\n{who}\n{e.details}"
 
 
 # ================================================================== profiles
