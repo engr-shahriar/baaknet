@@ -8,7 +8,7 @@ import re
 import secrets
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,7 @@ from ...db import get_db
 from ...models import (AccessGrant, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
                        Role, User, utcnow)
 from ...rbac import user_permissions
-from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render, require
+from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from .access import Access, describe
 from .rules import (PROTOCOLS, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
                     preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule)
@@ -684,6 +684,76 @@ async def grant_delete(gid: int, request: Request, user: User = Depends(require(
         db.commit()
         flash(request, "Access grant removed.")
     return back("/ruddho/access")
+
+
+# ============================================================ CSV import / export
+@router.get("/transfer")
+def transfer_page(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    acc = Access(user, db)
+    if not acc.can_see_module():
+        raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
+    from .csvio import COLUMNS
+    return render(request, "ruddho/transfer.html", {
+        "hosts": acc.visible_hosts(), "profiles": acc.visible_profiles(),
+        "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(), "columns": COLUMNS,
+        "report": request.session.pop("import_report", None),
+    })
+
+
+@router.get("/export/{kind}.csv")
+def export_csv_route(kind: str, request: Request, ids: str = "", group: int = 0,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .csvio import export_csv
+    acc = Access(user, db)
+    if kind not in ("hosts", "groups", "profiles") or not acc.can_see_module():
+        raise PermissionDenied("Nothing to export.")
+    sel = {int(x) for x in ids.split(",") if x.strip().isdigit()} or None
+    text = export_csv(kind, acc, db, sel, group or None)
+    log(db, request, user, f"csv.export_{kind}", f"{len(text.splitlines()) - 1} row(s)")
+    db.commit()
+    return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="baaksal-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
+
+
+@router.post("/transfer/export")
+async def export_selected(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    data = await form_data(request)
+    kind = data.get("kind", "hosts")
+    ids = data.get("ids[]", [])
+    ids = [ids] if isinstance(ids, str) else ids
+    group = data.get("group", "")
+    q = f"?ids={','.join(i for i in ids if i.isdigit())}" + (f"&group={group}" if group.isdigit() else "")
+    return back(f"/ruddho/export/{kind if kind in ('hosts', 'groups', 'profiles') else 'hosts'}.csv{q}")
+
+
+@router.post("/import")
+async def import_csv_route(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .csvio import import_csv
+    data, files = await form_with_files(request)
+    if "file" not in files:
+        flash(request, "Choose a CSV file.", "warning")
+        return back("/ruddho/transfer")
+    name, blob = files["file"]
+    try:
+        text = blob.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = blob.decode("latin-1")
+    dry = data.get("dry_run") == "on"
+    kind = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles") else None
+    try:
+        rep = import_csv(text, "update" if data.get("mode") == "update" else "add", user, db, kind)
+    except (ValueError, PermissionDenied) as exc:
+        db.rollback()
+        flash(request, f"Import failed: {getattr(exc, 'message', exc)}", "danger")
+        return back("/ruddho/transfer")
+    if dry:
+        db.rollback()
+    else:
+        log(db, request, user, f"csv.import_{rep.kind}", name, rep.summary)
+        db.commit()
+    request.session["import_report"] = {"title": ("Dry run (nothing saved): " if dry else "Imported: ") + rep.summary,
+                                        "messages": rep.messages, "file": name}
+    return back("/ruddho/transfer")
 
 
 __all__ = ["router", "build_desired", "func"]

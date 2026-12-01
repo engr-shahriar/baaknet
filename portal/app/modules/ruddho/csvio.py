@@ -1,0 +1,338 @@
+"""CSV export / import of hosts, host groups and whitelist profiles (spreadsheet friendly).
+
+hosts.csv     name, ip, description, groups, profiles, baseline_drop, accept_established, accept_loopback, accept_icmp
+              groups   = "Softswitches;Dhaka"         (created if missing, needs ruddho.access.manage)
+              profiles = "Web Servers;!Customer SIP"  (in order; "!" = applied but disabled on this host)
+groups.csv    name, description, hosts            hosts = "web-01;web-02"
+profiles.csv  profile, description, enabled, table, chain, src, sport, dst, protocol, dport, date, reference
+              one row per rule; a profile without rules = one row with empty rule columns
+Lists inside a cell are separated by ";" (or "|"). Booleans: yes/no, true/false, 1/0.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...models import Host, HostGroup, HostProfile, Profile, ProfileRule, User, utcnow
+from .access import Access
+from .rules import RuleError, make_slug, profile_snapshot, validate_rule
+
+COLUMNS = {
+    "hosts": ["name", "ip", "description", "groups", "profiles", "baseline_drop", "accept_established",
+              "accept_loopback", "accept_icmp"],
+    "groups": ["name", "description", "hosts"],
+    "profiles": ["profile", "description", "enabled", "table", "chain", "src", "sport", "dst", "protocol", "dport",
+                 "date", "reference"],
+}
+
+
+def _yn(v: bool) -> str:
+    return "yes" if v else "no"
+
+
+def _bool(v, default=True) -> bool:
+    s = str(v or "").strip().lower()
+    if not s:
+        return default
+    return s in ("1", "yes", "y", "true", "on", "enabled")
+
+
+def _list(v) -> list[str]:
+    return [x.strip() for x in str(v or "").replace("|", ";").split(";") if x.strip()]
+
+
+def _csv(rows: list[list], header: list[str]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(header)
+    w.writerows(rows)
+    return "﻿" + buf.getvalue()  # BOM: Excel opens UTF-8 correctly
+
+
+# ------------------------------------------------------------------ export
+def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None, group_id: int | None = None) -> str:
+    if kind == "hosts":
+        hosts = acc.visible_hosts()
+        if group_id:
+            g = db.get(HostGroup, group_id)
+            members = {h.id for h in g.hosts} if g else set()
+            hosts = [h for h in hosts if h.id in members]
+        if ids:
+            hosts = [h for h in hosts if h.id in ids]
+        rows = [[h.name, h.ip, h.description, ";".join(g.name for g in h.groups),
+                 ";".join(("" if a.enabled else "!") + a.profile.name
+                          for a in sorted(h.assignments, key=lambda a: (a.position, a.id))),
+                 h.baseline_drop, _yn(h.base_established), _yn(h.base_loopback), _yn(h.base_icmp)] for h in hosts]
+        return _csv(rows, COLUMNS["hosts"])
+    if kind == "groups":
+        visible = {h.id for h in acc.visible_hosts()}
+        groups = db.scalars(select(HostGroup).order_by(HostGroup.name)).all()
+        if ids:
+            groups = [g for g in groups if g.id in ids]
+        rows = [[g.name, g.description, ";".join(h.name for h in g.hosts if h.id in visible)] for g in groups]
+        return _csv(rows, COLUMNS["groups"])
+    if kind == "profiles":
+        profiles = acc.visible_profiles()
+        if ids:
+            profiles = [p for p in profiles if p.id in ids]
+        rows = []
+        for p in profiles:
+            if not p.rules:
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 9)
+            for r in p.rules:
+                rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.sport, r.dst,
+                             r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
+        return _csv(rows, COLUMNS["profiles"])
+    raise ValueError("unknown export type")
+
+
+# ------------------------------------------------------------------ import
+def detect_kind(header: list[str]) -> str | None:
+    h = {c.strip().lower() for c in header}
+    if "profile" in h and "src" in h:
+        return "profiles"
+    if "ip" in h and "name" in h:
+        return "hosts"
+    if "hosts" in h and "name" in h:
+        return "groups"
+    return None
+
+
+class ImportReport:
+    def __init__(self, kind: str):
+        self.kind, self.created, self.updated, self.skipped = kind, 0, 0, 0
+        self.messages: list[str] = []
+
+    def msg(self, line: int, text: str):
+        if len(self.messages) < 100:
+            self.messages.append(f"line {line}: {text}")
+
+    @property
+    def summary(self) -> str:
+        return f"{self.kind}: {self.created} created, {self.updated} updated, {self.skipped} skipped"
+
+
+def read_rows(text: str) -> tuple[list[str], list[dict]]:
+    text = text.lstrip("﻿")
+    sample = text[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    header = [c.strip().lower() for c in (reader.fieldnames or [])]
+    reader.fieldnames = header
+    return header, [{k: (v or "").strip() for k, v in row.items() if k} for row in reader]
+
+
+def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None = None) -> ImportReport:
+    """mode: add (skip existing) | update (add + update existing). Caller commits or rolls back (dry run)."""
+    header, rows = read_rows(text)
+    kind = kind or detect_kind(header)
+    if kind not in COLUMNS:
+        raise ValueError("Cannot tell what the CSV contains. Use the header row of an exported file "
+                         "(hosts: name,ip,...; groups: name,description,hosts; profiles: profile,...,src,...).")
+    acc = Access(user, db)
+    rep = ImportReport(kind)
+    update = mode == "update"
+    if kind == "profiles":
+        _import_profiles(rows, update, acc, user, db, rep)
+    elif kind == "hosts":
+        _import_hosts(rows, update, acc, user, db, rep)
+    else:
+        _import_groups(rows, update, acc, user, db, rep)
+    return rep
+
+
+def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):
+    grouped: dict[str, list[tuple[int, dict]]] = {}
+    for i, r in enumerate(rows, 2):
+        if r.get("profile"):
+            grouped.setdefault(r["profile"], []).append((i, r))
+    can_create = "ruddho.profiles.create" in acc.perms
+    for name, items in grouped.items():
+        line = items[0][0]
+        p = db.scalar(select(Profile).where(Profile.name == name))
+        if p is not None and not update:
+            rep.skipped += 1
+            rep.msg(line, f"profile '{name}' exists (mode 'add only')")
+            continue
+        if p is None and not can_create:
+            rep.skipped += 1
+            rep.msg(line, f"profile '{name}': you may not create profiles (ruddho.profiles.create)")
+            continue
+        if p is not None and not acc.can_edit_profile(p):
+            rep.skipped += 1
+            rep.msg(line, f"profile '{name}': you may not edit it")
+            continue
+        rules, bad = [], False
+        for i, r in items:
+            if not r.get("src") and not r.get("dport") and not r.get("protocol"):
+                continue  # profile-only row
+            try:
+                rules.append(validate_rule({"table_name": r.get("table") or "filter", "chain": (r.get("chain") or "INPUT").upper(),
+                                            "src": r.get("src", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
+                                            "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
+                                            "rule_date": r.get("date", ""), "reference": r.get("reference", "")}))
+            except RuleError as exc:
+                rep.msg(i, f"profile '{name}': {exc}")
+                bad = True
+        if bad:
+            rep.skipped += 1
+            rep.msg(line, f"profile '{name}' not imported because of the errors above")
+            continue
+        if p is None:
+            try:
+                slug = make_slug(name)
+            except RuleError as exc:
+                rep.skipped += 1
+                rep.msg(line, f"profile '{name}': {exc}")
+                continue
+            if db.scalar(select(Profile).where(Profile.slug == slug)):
+                rep.skipped += 1
+                rep.msg(line, f"profile '{name}': chain id {slug} is used by another profile")
+                continue
+            p = Profile(name=name, slug=slug, created_by=user.email, updated_by=user.email)
+            db.add(p)
+            rep.created += 1
+        else:
+            p.version += 1
+            rep.updated += 1
+        first = items[0][1]
+        p.description = first.get("description", p.description or "")[:255]
+        p.enabled = _bool(first.get("enabled"), True)
+        p.updated_by, p.updated_at = user.email, utcnow()
+        p.rules.clear()
+        for k, vals in enumerate(rules, 1):
+            rule = ProfileRule(position=k, created_by=user.email)
+            for key, v in vals.items():
+                setattr(rule, key, v)
+            p.rules.append(rule)
+        db.flush()
+
+
+def _import_groups(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):
+    if "ruddho.access.manage" not in acc.perms:
+        raise ValueError("Importing host groups needs the permission ruddho.access.manage.")
+    hmap = {h.name: h for h in db.scalars(select(Host))}
+    for i, r in enumerate(rows, 2):
+        name = r.get("name", "")
+        if not name:
+            continue
+        g = db.scalar(select(HostGroup).where(HostGroup.name == name))
+        if g is not None and not update:
+            rep.skipped += 1
+            rep.msg(i, f"group '{name}' exists (mode 'add only')")
+            continue
+        if g is None:
+            g = HostGroup(name=name[:64])
+            db.add(g)
+            rep.created += 1
+        else:
+            rep.updated += 1
+        g.description = r.get("description", "")[:255]
+        names = _list(r.get("hosts"))
+        missing = [n for n in names if n not in hmap]
+        if missing:
+            rep.msg(i, f"group '{name}': unknown hosts {', '.join(missing[:10])}")
+        g.hosts = [hmap[n] for n in names if n in hmap]
+        db.flush()
+
+
+def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):
+    import ipaddress
+    from .routes import NAME_RE, new_enroll_token
+    can_create = "ruddho.hosts.manage" in acc.perms
+    can_groups = "ruddho.access.manage" in acc.perms
+    pmap = {p.name: p for p in db.scalars(select(Profile))}
+    for i, r in enumerate(rows, 2):
+        name, ip = r.get("name", ""), r.get("ip", "")
+        if not name:
+            continue
+        if not NAME_RE.match(name):
+            rep.skipped += 1
+            rep.msg(i, f"'{name}': invalid host name")
+            continue
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            rep.skipped += 1
+            rep.msg(i, f"'{name}': invalid IP '{ip}'")
+            continue
+        h = db.scalar(select(Host).where(Host.name == name))
+        if h is not None and not update:
+            rep.skipped += 1
+            rep.msg(i, f"host '{name}' exists (mode 'add only')")
+            continue
+        if h is None:
+            if not can_create:
+                rep.skipped += 1
+                rep.msg(i, f"host '{name}': you may not add hosts (ruddho.hosts.manage)")
+                continue
+            h = Host(name=name, ip=ip, created_by=user.email)
+            new_enroll_token(h)
+            db.add(h)
+            db.flush()
+            rep.created += 1
+            changed = True
+        else:
+            if not acc.can_manage_host(h):
+                rep.skipped += 1
+                rep.msg(i, f"host '{name}': you may not change it")
+                continue
+            rep.updated += 1
+            changed = False
+        h.ip = ip
+        h.description = r.get("description", h.description or "")[:255]
+        mode = (r.get("baseline_drop") or h.baseline_drop or "auto").lower()
+        new_base = (mode if mode in ("auto", "always", "off") else "auto", _bool(r.get("accept_established"), True),
+                    _bool(r.get("accept_loopback"), True), _bool(r.get("accept_icmp"), False))
+        if new_base != (h.baseline_drop, h.base_established, h.base_loopback, h.base_icmp):
+            h.baseline_drop, h.base_established, h.base_loopback, h.base_icmp = new_base
+            changed = True
+        if r.get("groups"):
+            if can_groups:
+                gs = []
+                for gname in _list(r["groups"]):
+                    g = db.scalar(select(HostGroup).where(HostGroup.name == gname))
+                    if g is None:
+                        g = HostGroup(name=gname[:64])
+                        db.add(g)
+                        db.flush()
+                    gs.append(g)
+                h.groups = gs
+            else:
+                rep.msg(i, f"host '{name}': groups ignored (needs ruddho.access.manage)")
+        pos = max([a.position for a in h.assignments] or [0])
+        for item in _list(r.get("profiles")):
+            enabled = not item.startswith("!")
+            pname = item.lstrip("!").strip()
+            p = pmap.get(pname)
+            if p is None:
+                rep.msg(i, f"host '{name}': profile '{pname}' not found")
+                continue
+            if not acc.can_apply(h, p):
+                rep.msg(i, f"host '{name}': you may not apply '{pname}'")
+                continue
+            a = next((x for x in h.assignments if x.profile_id == p.id), None)
+            if a is None:
+                if not p.rules:
+                    rep.msg(i, f"host '{name}': profile '{pname}' has no rules; not applied")
+                    continue
+                pos += 1
+                h.assignments.append(HostProfile(profile=p, position=pos, enabled=enabled,
+                                                 applied_version=p.version,
+                                                 snapshot_json=json.dumps(profile_snapshot(p)),
+                                                 applied_by=user.email))
+                changed = True
+            elif a.enabled != enabled:
+                a.enabled = enabled
+                changed = True
+        if changed:
+            h.desired_revision += 1
+            h.last_change_by = f"{user.email} (CSV import)"
+        db.flush()

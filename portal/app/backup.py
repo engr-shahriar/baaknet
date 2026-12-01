@@ -1,0 +1,524 @@
+"""Portal-level backup / restore (JSON, optionally gzip) - full or partial.
+
+A backup is one JSON document:
+  {"format": "baaksal-backup", "format_version": 1, "app_version": ..., "created_at": ..., "created_by": ...,
+   "sections": [...], "secrets": bool, "<section>": [...] | {...}}
+
+Sections (restore order): settings, roles, users, allowlist, profiles, hosts, groups, grants, events, audit.
+Rows are matched by natural keys (role/profile/host/group name, user email, allowlist kind+value), never by id,
+so a backup restores into a fresh install or into a different database.
+
+Restore modes:
+  merge   - insert missing rows, update existing ones, leave everything else alone
+  replace - delete the existing rows of the chosen sections first, then insert (your own user is never deleted)
+With secrets=False (default) the SMTP password, user password hashes and agent keys are left out: restored hosts
+then keep their current agent key (merge) or need re-enrolling (new hosts).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import gzip
+import json
+import os
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from .config import config
+from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
+                     ProfileEditor, ProfileRule, Role, Setting, User, utcnow)
+
+SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "events", "audit"]
+SECTION_LABELS = {
+    "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
+    "roles": "Roles and their permissions",
+    "users": "Users (role, superadmin flag, theme, dashboard; password hashes only with secrets)",
+    "allowlist": "Login allowlist (emails / domains)",
+    "profiles": "Whitelist profiles with rules and editor ACLs",
+    "hosts": "Hosts with baseline, applied profiles (snapshots, order, enabled) and agent identity",
+    "groups": "Host groups and their members",
+    "grants": "Scoped access grants",
+    "events": "Firewall events (can be large)",
+    "audit": "Audit log (can be large)",
+}
+DEFAULT_SECTIONS = [s for s in SECTIONS if s not in ("events", "audit")]
+SECRET_SETTINGS = {"smtp_password"}
+BACKUP_DIR = os.environ.get("BAAKNET_BACKUP_DIR", "/backups")
+
+
+def _ts(v):
+    return v.isoformat() if isinstance(v, (dt.datetime, dt.date)) else v
+
+
+def _dt(v):
+    if not v:
+        return None
+    try:
+        return dt.datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+
+
+def _d(v):
+    try:
+        return dt.date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return dt.date.today()
+
+
+# ------------------------------------------------------------------ export
+def export(db: Session, sections: list[str], secrets: bool = False, actor: str = "",
+           event_days: int = 0) -> dict:
+    sections = [s for s in SECTIONS if s in sections]
+    out: dict = {"format": "baaksal-backup", "format_version": 1, "app": config.app_name,
+                 "app_version": config.version, "created_at": utcnow().isoformat() + "Z", "created_by": actor,
+                 "sections": sections, "secrets": bool(secrets)}
+    if "settings" in sections:
+        out["settings"] = {s.key: s.value for s in db.scalars(select(Setting))
+                           if (secrets or s.key not in SECRET_SETTINGS) and s.key != "auto_backup_last"}
+    if "roles" in sections:
+        out["roles"] = [{"name": r.name, "description": r.description, "permissions": sorted(r.permissions),
+                         "is_system": r.is_system} for r in db.scalars(select(Role).order_by(Role.name))]
+    if "users" in sections:
+        out["users"] = [{
+            "email": u.email, "name": u.name, "role": u.role.name if u.role else None,
+            "superadmin_granted": bool(u.superadmin_granted), "is_active": bool(u.is_active),
+            "theme": u.theme, "dashboard_json": u.dashboard_json or "", "created_by": u.created_by,
+            "created_at": _ts(u.created_at), **({"password_hash": u.password_hash} if secrets else {}),
+        } for u in db.scalars(select(User).order_by(User.email)) if not u.email.endswith("@local")]
+    if "allowlist" in sections:
+        out["allowlist"] = [{"kind": a.kind, "value": a.value, "role": a.default_role.name if a.default_role else None,
+                             "created_by": a.created_by} for a in db.scalars(select(AccessRule))]
+    if "profiles" in sections:
+        out["profiles"] = [{
+            "name": p.name, "slug": p.slug, "description": p.description, "version": p.version,
+            "enabled": bool(p.enabled), "created_by": p.created_by, "created_at": _ts(p.created_at),
+            "updated_by": p.updated_by, "updated_at": _ts(p.updated_at),
+            "rules": [{"table": r.table_name, "chain": r.chain, "src": r.src, "sport": r.sport, "dst": r.dst,
+                       "protocol": r.protocol, "dport": r.dport, "date": _ts(r.rule_date), "reference": r.reference,
+                       "created_by": r.created_by} for r in p.rules],
+            "editors": [{"kind": e.kind, "value": e.value} for e in p.editors],
+        } for p in db.scalars(select(Profile).order_by(Profile.name))]
+    if "hosts" in sections:
+        hosts = []
+        for h in db.scalars(select(Host).order_by(Host.name)):
+            row = {k: getattr(h, k) for k in ("name", "ip", "description", "agent_id", "baseline_drop",
+                                               "base_established", "base_loopback", "base_icmp", "desired_revision",
+                                               "hostname", "os_info", "agent_version", "created_by")}
+            row["created_at"] = _ts(h.created_at)
+            row["enrolled_at"] = _ts(h.enrolled_at)
+            if secrets:
+                row["agent_key_hash"] = h.agent_key_hash
+            row["groups"] = [g.name for g in h.groups]
+            row["assignments"] = [{
+                "profile": a.profile.name, "position": a.position, "enabled": bool(a.enabled),
+                "applied_version": a.applied_version, "snapshot": json.loads(a.snapshot_json or "[]"),
+                "applied_by": a.applied_by, "applied_at": _ts(a.applied_at),
+            } for a in h.assignments]
+            hosts.append(row)
+        out["hosts"] = hosts
+    if "groups" in sections:
+        out["groups"] = [{"name": g.name, "description": g.description, "hosts": [h.name for h in g.hosts]}
+                         for g in db.scalars(select(HostGroup).order_by(HostGroup.name))]
+    if "grants" in sections:
+        rows = []
+        for g in db.scalars(select(AccessGrant)):
+            ref_name = None
+            if g.host_scope == "group" and g.host_ref:
+                ref_name = (db.get(HostGroup, g.host_ref) or HostGroup(name=None)).name
+            elif g.host_scope == "host" and g.host_ref:
+                ref_name = (db.get(Host, g.host_ref) or Host(name=None)).name
+            prof = db.get(Profile, g.profile_ref).name if g.profile_scope == "profile" and g.profile_ref \
+                and db.get(Profile, g.profile_ref) else None
+            rows.append({"subject_kind": g.subject_kind, "subject_value": g.subject_value, "host_scope": g.host_scope,
+                         "host": ref_name, "profile_scope": g.profile_scope, "profile": prof, "level": g.level,
+                         "manage_host": bool(g.manage_host), "created_by": g.created_by})
+        out["grants"] = rows
+    if "events" in sections:
+        stmt = select(HostEvent).order_by(HostEvent.id)
+        if event_days > 0:
+            stmt = stmt.where(HostEvent.ts >= utcnow() - dt.timedelta(days=event_days))
+        out["events"] = [{"host": e.host.name, "ts": _ts(e.ts), "type": e.type, "severity": e.severity,
+                          "message": e.message, "details": e.details, "actor": e.actor} for e in db.scalars(stmt)]
+    if "audit" in sections:
+        stmt = select(AuditLog).order_by(AuditLog.id)
+        if event_days > 0:
+            stmt = stmt.where(AuditLog.ts >= utcnow() - dt.timedelta(days=event_days))
+        out["audit"] = [{"ts": _ts(a.ts), "actor": a.actor, "module": a.module, "action": a.action,
+                         "target": a.target, "details": a.details, "ip": a.ip} for a in db.scalars(stmt)]
+    return out
+
+
+def dumps(data: dict, compress: bool = True) -> bytes:
+    raw = json.dumps(data, ensure_ascii=False, indent=1, default=str).encode()
+    return gzip.compress(raw) if compress else raw
+
+
+def loads(blob: bytes) -> dict:
+    if blob[:2] == b"\x1f\x8b":
+        try:
+            blob = gzip.decompress(blob)
+        except (OSError, EOFError):
+            raise ValueError("The .gz file is damaged or incomplete.") from None
+    try:
+        data = json.loads(blob.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError, EOFError, OSError):
+        raise ValueError("Not a Baak SAL backup file (not JSON or .json.gz). Server backups made by "
+                         "backup.sh (.tar.gz) are restored with restore.sh on the server.") from None
+    if not isinstance(data, dict) or data.get("format") != "baaksal-backup":
+        raise ValueError("Not a Baak SAL backup file (missing format: baaksal-backup).")
+    return data
+
+
+def write_to_dir(data: dict, prefix: str) -> str | None:
+    """Store a backup in BACKUP_DIR (mounted ./backups). Returns the file name or None if not writable."""
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        name = f"{prefix}-{utcnow():%Y%m%d-%H%M%S}.json.gz"
+        with open(os.path.join(BACKUP_DIR, name), "wb") as fh:
+            fh.write(dumps(data))
+        return name
+    except OSError:
+        return None
+
+
+def list_dir() -> list[dict]:
+    try:
+        names = sorted((n for n in os.listdir(BACKUP_DIR) if n.endswith((".json.gz", ".json"))), reverse=True)
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        st = os.stat(os.path.join(BACKUP_DIR, n))
+        out.append({"name": n, "size": st.st_size, "mtime": dt.datetime.utcfromtimestamp(st.st_mtime)})
+    return out
+
+
+def prune_dir(prefix: str, keep: int) -> int:
+    files = [f["name"] for f in list_dir() if f["name"].startswith(prefix + "-")]
+    removed = 0
+    for n in files[keep:]:
+        try:
+            os.remove(os.path.join(BACKUP_DIR, n))
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+# ------------------------------------------------------------------ restore
+class Report:
+    def __init__(self):
+        self.lines: list[str] = []
+        self.warnings: list[str] = []
+
+    def add(self, section, created=0, updated=0, deleted=0, skipped=0):
+        self.lines.append(f"{section}: {created} created, {updated} updated"
+                          + (f", {deleted} deleted first" if deleted else "") + (f", {skipped} skipped" if skipped else ""))
+
+    def warn(self, msg):
+        if len(self.warnings) < 50:
+            self.warnings.append(msg)
+
+
+def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User) -> Report:
+    """Restore the chosen sections. Caller commits (or rolls back for a dry run)."""
+    rep = Report()
+    available = set(data.get("sections") or [])
+    sections = [s for s in SECTIONS if s in sections and s in available]
+    replace = mode == "replace"
+    roles = lambda: {r.name: r for r in db.scalars(select(Role))}  # noqa: E731
+
+    if "settings" in sections:
+        n = 0
+        if replace:
+            db.execute(delete(Setting).where(Setting.key.notin_(list(SECRET_SETTINGS))))
+        for k, v in (data.get("settings") or {}).items():
+            row = db.get(Setting, k)
+            if row is None:
+                db.add(Setting(key=k, value=str(v)))
+            else:
+                row.value = str(v)
+            n += 1
+        db.flush()
+        rep.add("settings", n)
+
+    if "roles" in sections:
+        c = u = 0
+        existing = roles()
+        for r in data.get("roles") or []:
+            role = existing.get(r["name"])
+            if role is None:
+                role = Role(name=r["name"], is_system=bool(r.get("is_system")))
+                db.add(role)
+                c += 1
+            else:
+                u += 1
+            role.description = r.get("description", "")
+            role.permissions = r.get("permissions") or []
+        db.flush()
+        rep.add("roles", c, u)
+        if replace:
+            rep.warn("roles: replace mode keeps roles that are not in the backup (users may still use them)")
+
+    if "users" in sections:
+        c = u = d = 0
+        rmap = roles()
+        if replace:
+            for usr in db.scalars(select(User)):
+                if usr.id != actor.id and not usr.email.endswith("@local"):
+                    db.delete(usr)
+                    d += 1
+            db.flush()
+        for r in data.get("users") or []:
+            email = str(r.get("email", "")).lower()
+            if not email or email.endswith("@local"):
+                continue
+            usr = db.scalar(select(User).where(User.email == email))
+            if usr is None:
+                usr = User(email=email, created_by=r.get("created_by") or actor.email)
+                db.add(usr)
+                c += 1
+            else:
+                u += 1
+            usr.name = r.get("name") or email
+            usr.role_id = rmap[r["role"]].id if r.get("role") in rmap else None
+            if r.get("role") and r["role"] not in rmap:
+                rep.warn(f"user {email}: role '{r['role']}' not found, left without role")
+            if usr.id != actor.id:
+                usr.superadmin_granted = bool(r.get("superadmin_granted"))
+                usr.is_superadmin = usr.is_superadmin or usr.superadmin_granted
+                usr.is_active = bool(r.get("is_active", True))
+            usr.theme = r.get("theme") or "system"
+            usr.dashboard_json = r.get("dashboard_json") or ""
+            if r.get("password_hash"):
+                usr.password_hash = r["password_hash"]
+        db.flush()
+        rep.add("users", c, u, d)
+
+    if "allowlist" in sections:
+        c = u = d = 0
+        rmap = roles()
+        if replace:
+            d = len(db.scalars(select(AccessRule)).all())
+            db.execute(delete(AccessRule))
+        for r in data.get("allowlist") or []:
+            row = db.scalar(select(AccessRule).where(AccessRule.kind == r["kind"], AccessRule.value == r["value"]))
+            if row is None:
+                row = AccessRule(kind=r["kind"], value=r["value"], created_by=r.get("created_by") or actor.email)
+                db.add(row)
+                c += 1
+            else:
+                u += 1
+            row.default_role_id = rmap[r["role"]].id if r.get("role") in rmap else None
+        db.flush()
+        rep.add("allowlist", c, u, d)
+
+    if "profiles" in sections:
+        from .modules.ruddho.rules import RuleError, make_slug, validate_rule
+        c = u = d = sk = 0
+        if replace:
+            for p in db.scalars(select(Profile)):
+                for a in list(p.assignments):
+                    a.host.desired_revision += 1
+                db.delete(p)
+                d += 1
+            db.flush()
+        for r in data.get("profiles") or []:
+            p = db.scalar(select(Profile).where(Profile.name == r["name"]))
+            if p is None:
+                try:
+                    slug = r.get("slug") or make_slug(r["name"])
+                except RuleError as exc:
+                    rep.warn(f"profile {r['name']}: {exc}")
+                    sk += 1
+                    continue
+                if db.scalar(select(Profile).where(Profile.slug == slug)):
+                    rep.warn(f"profile {r['name']}: chain id {slug} already used by another profile; skipped")
+                    sk += 1
+                    continue
+                p = Profile(name=r["name"], slug=slug, created_by=r.get("created_by") or actor.email,
+                            created_at=_dt(r.get("created_at")) or utcnow())
+                db.add(p)
+                c += 1
+            else:
+                u += 1
+            p.description = r.get("description", "")
+            p.enabled = bool(r.get("enabled", True))
+            p.version = max(int(r.get("version") or 1), p.version or 1)
+            p.updated_by = r.get("updated_by") or actor.email
+            p.updated_at = _dt(r.get("updated_at")) or utcnow()
+            p.rules.clear()
+            for i, rr in enumerate(r.get("rules") or [], 1):
+                try:
+                    vals = validate_rule({"table_name": rr.get("table", "filter"), "chain": rr.get("chain", "INPUT"),
+                                          "src": rr.get("src", ""), "sport": rr.get("sport", ""),
+                                          "dst": rr.get("dst", ""), "protocol": rr.get("protocol", "tcp"),
+                                          "dport": rr.get("dport", ""), "rule_date": rr.get("date", ""),
+                                          "reference": rr.get("reference", "")})
+                except RuleError as exc:
+                    rep.warn(f"profile {r['name']} rule {i}: {exc}")
+                    continue
+                rule = ProfileRule(position=i, created_by=rr.get("created_by") or actor.email)
+                for k, v in vals.items():
+                    setattr(rule, k, v)
+                p.rules.append(rule)
+            p.editors.clear()
+            for e in r.get("editors") or []:
+                if e.get("kind") in ("role", "email", "domain") and e.get("value"):
+                    p.editors.append(ProfileEditor(kind=e["kind"], value=e["value"]))
+        db.flush()
+        rep.add("profiles", c, u, d, sk)
+
+    if "hosts" in sections:
+        c = u = d = 0
+        if replace:
+            for h in db.scalars(select(Host)):
+                db.delete(h)
+                d += 1
+            db.flush()
+        pmap = {p.name: p for p in db.scalars(select(Profile))}
+        for r in data.get("hosts") or []:
+            h = db.scalar(select(Host).where(Host.name == r["name"]))
+            if h is None:
+                h = Host(name=r["name"], ip=r.get("ip", ""), created_by=r.get("created_by") or actor.email,
+                         created_at=_dt(r.get("created_at")) or utcnow())
+                db.add(h)
+                c += 1
+            else:
+                u += 1
+            for k in ("ip", "description", "baseline_drop", "hostname", "os_info", "agent_version"):
+                if r.get(k) is not None:
+                    setattr(h, k, r[k])
+            for k in ("base_established", "base_loopback", "base_icmp"):
+                if k in r:
+                    setattr(h, k, bool(r[k]))
+            h.base_portal = True
+            if r.get("agent_key_hash") and r.get("agent_id"):
+                clash = db.scalar(select(Host).where(Host.agent_id == r["agent_id"], Host.name != h.name))
+                if clash is None:
+                    h.agent_id, h.agent_key_hash = r["agent_id"], r["agent_key_hash"]
+                    h.enrolled_at = _dt(r.get("enrolled_at")) or h.enrolled_at
+                    if h.status in (None, "pending"):
+                        h.status = "offline"
+                else:
+                    rep.warn(f"host {h.name}: agent id belongs to host {clash.name}; agent identity not restored")
+            elif not h.agent_id:
+                why = "not enrolled when the backup was made" if data.get("secrets") else "backup has no secrets"
+                rep.warn(f"host {h.name}: no agent key ({why}) - use the enrollment command on its page")
+            h.desired_revision = max(int(r.get("desired_revision") or 1), h.desired_revision or 1) + 1
+            h.last_change_by = f"{actor.email} (restore)"
+            h.assignments.clear()
+            db.flush()
+            for a in r.get("assignments") or []:
+                p = pmap.get(a.get("profile"))
+                if p is None:
+                    rep.warn(f"host {h.name}: profile '{a.get('profile')}' not found; assignment skipped")
+                    continue
+                h.assignments.append(HostProfile(
+                    profile=p, position=int(a.get("position") or 0), enabled=bool(a.get("enabled", True)),
+                    applied_version=int(a.get("applied_version") or p.version),
+                    snapshot_json=json.dumps(a.get("snapshot") or []), applied_by=a.get("applied_by") or actor.email,
+                    applied_at=_dt(a.get("applied_at")) or utcnow()))
+            if "groups" not in sections and r.get("groups"):
+                gmap = {g.name: g for g in db.scalars(select(HostGroup))}
+                h.groups = [gmap[n] for n in r["groups"] if n in gmap]
+        db.flush()
+        rep.add("hosts", c, u, d)
+
+    if "groups" in sections:
+        c = u = d = 0
+        if replace:
+            for g in db.scalars(select(HostGroup)):
+                db.delete(g)
+                d += 1
+            db.flush()
+        hmap = {h.name: h for h in db.scalars(select(Host))}
+        for r in data.get("groups") or []:
+            g = db.scalar(select(HostGroup).where(HostGroup.name == r["name"]))
+            if g is None:
+                g = HostGroup(name=r["name"])
+                db.add(g)
+                c += 1
+            else:
+                u += 1
+            g.description = r.get("description", "")
+            g.hosts = [hmap[n] for n in r.get("hosts") or [] if n in hmap]
+            missing = [n for n in r.get("hosts") or [] if n not in hmap]
+            if missing:
+                rep.warn(f"group {g.name}: hosts not found: {', '.join(missing[:10])}")
+        db.flush()
+        rep.add("groups", c, u, d)
+
+    if "grants" in sections:
+        c = d = sk = 0
+        if replace:
+            d = len(db.scalars(select(AccessGrant)).all())
+            db.execute(delete(AccessGrant))
+        for r in data.get("grants") or []:
+            host_ref = profile_ref = None
+            if r.get("host_scope") == "group":
+                g = db.scalar(select(HostGroup).where(HostGroup.name == r.get("host")))
+                host_ref = g.id if g else None
+            elif r.get("host_scope") == "host":
+                h = db.scalar(select(Host).where(Host.name == r.get("host")))
+                host_ref = h.id if h else None
+            if r.get("profile_scope") == "profile":
+                p = db.scalar(select(Profile).where(Profile.name == r.get("profile")))
+                profile_ref = p.id if p else None
+            if (r.get("host_scope") in ("group", "host") and host_ref is None) or \
+                    (r.get("profile_scope") == "profile" and profile_ref is None):
+                rep.warn(f"grant {r.get('subject_kind')}:{r.get('subject_value')}: its host/group/profile is missing; skipped")
+                sk += 1
+                continue
+            dup = db.scalar(select(AccessGrant).where(
+                AccessGrant.subject_kind == r["subject_kind"], AccessGrant.subject_value == r["subject_value"],
+                AccessGrant.host_scope == r.get("host_scope", "all"), AccessGrant.host_ref == host_ref,
+                AccessGrant.profile_scope == r.get("profile_scope", "all"), AccessGrant.profile_ref == profile_ref,
+                AccessGrant.level == r.get("level", "view")))
+            if dup:
+                dup.manage_host = bool(r.get("manage_host"))
+                continue
+            db.add(AccessGrant(subject_kind=r["subject_kind"], subject_value=r["subject_value"],
+                               host_scope=r.get("host_scope", "all"), host_ref=host_ref,
+                               profile_scope=r.get("profile_scope", "all"), profile_ref=profile_ref,
+                               level=r.get("level", "view"), manage_host=bool(r.get("manage_host")),
+                               created_by=r.get("created_by") or actor.email))
+            c += 1
+        db.flush()
+        rep.add("grants", c, 0, d, sk)
+
+    if "events" in sections:
+        c = d = 0
+        if replace:
+            d = len(db.scalars(select(HostEvent.id)).all())
+            db.execute(delete(HostEvent))
+        hmap = {h.name: h for h in db.scalars(select(Host))}
+        for r in data.get("events") or []:
+            h = hmap.get(r.get("host"))
+            if h is None:
+                continue
+            db.add(HostEvent(host=h, ts=_dt(r.get("ts")) or utcnow(), type=r.get("type", "event"),
+                             severity=r.get("severity", "info"), message=r.get("message", ""),
+                             details=r.get("details", ""), actor=r.get("actor", "")))
+            c += 1
+        db.flush()
+        rep.add("events", c, 0, d)
+        if not replace:
+            rep.warn("events: merge mode appends; restoring the same backup twice duplicates events")
+
+    if "audit" in sections:
+        # The audit log is append-only: replace mode never deletes it, and rows already present are skipped.
+        c = d = 0
+        have = {(_ts(a.ts), a.actor, a.action, a.target) for a in db.scalars(select(AuditLog))}
+        for r in data.get("audit") or []:
+            if (r.get("ts"), r.get("actor", ""), r.get("action", ""), r.get("target", "")) in have:
+                d += 1
+                continue
+            db.add(AuditLog(ts=_dt(r.get("ts")) or utcnow(), actor=r.get("actor", ""), module=r.get("module", "core"),
+                            action=r.get("action", ""), target=r.get("target", ""), details=r.get("details", ""),
+                            ip=r.get("ip", "")))
+            c += 1
+        db.flush()
+        rep.lines.append(f"audit: {c} added, {d} already present (the audit log is never deleted)")
+    return rep

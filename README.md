@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.5.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.6.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -27,6 +27,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 13. [Troubleshooting](#13-troubleshooting)
 14. [Publishing changes from Windows (Git Bash)](#14-publishing-changes-from-windows-git-bash)
 15. [Design decisions and assumptions](#15-design-decisions-and-assumptions)
+16. [Backup, restore and CSV import / export](#16-backup-restore-and-csv-import--export)
 
 ---
 
@@ -49,12 +50,15 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Themes**: each user picks System, Light, Dark or Midnight from the navbar.
 - **Email alerts**: sent through SMTP to configured addresses and to every user whose role has `alerts.receive`.
 - **Full audit log** of every action in the portal.
+- **CSV import / export** of hosts, host groups and profiles (Excel / LibreOffice friendly, dry run first).
+- **Backup & restore**: full or partial portal backups (download, stored on the server, automatic every N hours), merge or replace restore with dry run, plus `backup.sh` / `restore.sh` for the whole server (database dump, `.env`, certificates) with a nightly cron option (§16).
 
 ## 2. Version log
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.5.0** | 2026-12-02 | **Scoped RBAC**: host groups and access grants (role / email / domain → view, apply or edit → all hosts, a host group or one host → all profiles or one profile, optional *manage host*), new page *Host groups & access* and permission `ruddho.access.manage`. **Disable a profile** on one host or everywhere without removing it. **Auto-push** of edited profiles after *N* quiet minutes (default 5, Settings). **Per-user dashboard** with widgets (summary, hosts, host groups, events, profiles; scope, filter, width, order). **Email**: connection security drop-down, SMTP HELO name, HTML or plain text, "Retry failed" button, the test shows host:port. The agent **always** allows the portal (option removed) and keeps the last known portal IP when DNS fails. Install / reconfigure logs go to the real user's home even after `sudo su -`. Login page chips: Centralized FW, Agent watchdog, IPAM, Cron, Script, Subscriber Management |
+| **1.6.0** | 2026-12-02 | **CSV import / export** (*Import / export CSV* page): hosts (with groups and applied profiles, `!` = disabled), host groups (members) and profiles (one row per rule); export all, a selection or a group's hosts; import in *add only* or *add and update* mode with a dry run; respects scoped access. **Backup & restore** (*Administration → Backup & restore*, permission `backup.manage`): choose sections (settings, roles, users, allowlist, profiles, hosts, groups, grants, events, audit), with or without secrets, download or store on the server; restore an upload or a stored file, all or some sections, *merge* or *replace*, dry run, automatic `baaksal-pre-restore` safety copy. **Automatic backups** by the worker every N hours (default 24, keep 14) into `/opt/baaknet/backups`. **Server scripts** `backup.sh` (MariaDB dump + `.env` + certificates + stored backups, `--install-cron HH:MM`) and `restore.sh` (whole server, `--db-only`, `--config-only`). nginx upload limit 100 MB. The SMTP test explains *Relay access denied* and *Connection refused*. Agent unchanged (1.5.0) |
+| 1.5.0 | 2026-12-02 | **Scoped RBAC**: host groups and access grants (role / email / domain → view, apply or edit → all hosts, a host group or one host → all profiles or one profile, optional *manage host*), new page *Host groups & access* and permission `ruddho.access.manage`. **Disable a profile** on one host or everywhere without removing it. **Auto-push** of edited profiles after *N* quiet minutes (default 5, Settings). **Per-user dashboard** with widgets (summary, hosts, host groups, events, profiles; scope, filter, width, order). **Email**: connection security drop-down, SMTP HELO name, HTML or plain text, "Retry failed" button, the test shows host:port. The agent **always** allows the portal (option removed) and keeps the last known portal IP when DNS fails. Install / reconfigure logs go to the real user's home even after `sudo su -`. Login page chips: Centralized FW, Agent watchdog, IPAM, Cron, Script, Subscriber Management |
 | 1.4.0 | 2026-12-02 | **Baseline lands right after an agent upgrade**: the agent asks for the full desired state at every start and applies it when its content changed even if the revision did not, so hosts enrolled before 1.2 now get `BR_BASE_TOP_IN` (portal IP, lo, RELATED,ESTABLISHED) and the default DROP automatically. **Alerts within seconds**: the agent checks iptables every 3 s and sends flush / change / tamper / no-DROP events at once. **Who did it**: every alert carries the login user and command, from auditd (installed by the agent installer), sudo logs, or the logged-in users. **Agent stopped / disabled**: `systemctl stop` or `kill` makes the agent report `agent_stopped` (with who) before it exits; `systemctl disable` gives `agent_disabled`; a reboot is reported as a warning. **Email templates**: Settings → subject and body with placeholders, and a time zone. **বাক favicon**. **Themes** per user: System, Light, Dark, Midnight (navbar → Theme). Unit file: `TimeoutStopSec=20` |
 | 1.3.1 | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
 | 1.3.0 | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
@@ -115,6 +119,14 @@ Run `sudo ./install.sh --help` for every flag, including `--tls custom --cert ..
 
 Afterwards, create your own superadmin (see [§7](#7-login-local-superadmins-and-google)) and sign in at the printed URL.
 
+## 5. Upgrade:
+On workstatuion
+```bash
+$ cd /e/NewDocuments20261019/GitProjects/baaknet (main)
+$ tar -xzf baaknet-1.6.0.tar.gz --strip-components=1 -C .
+$ git add -A && git update-index --chmod=+x *.sh agent/*.sh && git commit -m "v1.6.0" && git push
+```
+
 ## 5. Server (portal): upgrade an existing install
 
 ```bash
@@ -128,6 +140,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **1.6.0**: `install.sh` creates `/opt/baaknet/backups` (owned by the portal user, uid 10001) and mounts it in the portal and worker. Existing *Admin* roles do not get `backup.manage` automatically (superadmins always have it): add it under *Roles* if needed. Optional nightly server backup: `sudo /opt/baaknet/backup.sh --install-cron 02:30`. No agent upgrade is needed (agent stays 1.5.0).
 - **1.5.0**: existing *Admin* roles do not get the new permission `ruddho.access.manage` automatically (superadmins always have it). Add it under *Roles* if admins should manage host groups and grants.
 - The agent program is served by the portal, so after a portal upgrade, upgrade the agents too (see [§9](#9-client-hosts-agent-upgrade)).
 
@@ -333,7 +346,9 @@ A user's rights are the union of their role and all matching grants. Example for
 | `reconfigure.sh` | Change the public URL / port and re-issue the certificate on an installed server |
 | `baaknet-admin.sh` | Wrapper for `docker compose exec portal python -m app.cli ...` (superadmins, passwords) |
 | `uninstall.sh` | Stop the stack. `--purge` deletes data |
-| `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx) |
+| `backup.sh` | Whole-server backup: MariaDB dump, `.env`, certificates, compose file, portal backups → one `.tar.gz`; `--install-cron` / `--remove-cron` (§16) |
+| `restore.sh` | Restores a `backup.sh` archive (all, `--db-only` or `--config-only`), after dumping the current DB to a safety file |
+| `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx). `./backups` is mounted at `/backups` in portal and worker |
 | `nginx/https.conf`, `nginx/http.conf` | Reverse-proxy configs, chosen by `BAAKNET_TLS_MODE` |
 | `.env.example` | Every setting the stack reads. The real `.env` lives in `/opt/baaknet` |
 | `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
@@ -349,13 +364,15 @@ A user's rights are the union of their role and all matching grants. Example for
 | `models.py` | All tables. Core: `User`, `Role`, `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host`, `Profile`, `ProfileRule`, `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent` |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
 | `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` |
-| `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`), `flash`, `NAV` list |
+| `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
 | `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
 | `core.py` | Settings store and defaults (`SETTING_DEFAULTS`), `audit()`, alert recipients, email outbox and SMTP sending |
 | `dashboard.py` | Per-user dashboard: widget types, default layout, data per widget (respects scoped access). Layout JSON in `users.dashboard_json` |
 | `core_routes.py` | Dashboard (+ customize routes), login allowlist, users (local accounts, passwords, superadmin), roles, settings, test email, account, audit log |
-| `worker.py` | Background loop: offline detection and email sending |
+| `worker.py` | Background loop: offline detection, email sending, auto-push of edited profiles, automatic backups (`auto_backup`) |
+| `backup.py` | Portal backup format (`baaksal-backup`, version 1): `export()` per section, `dumps`/`loads` (gzip), `restore()` in merge / replace mode with a `Report`, files in `BACKUP_DIR` (`/backups`). Rows are matched by names (host name, profile name, email), never ids. **When you add a table or column that should survive a restore, add it to `export()` and `restore()`** |
+| `backup_routes.py` | `/admin/backup`: create (download / save), list, download and delete stored files, restore (upload or stored file, dry run, safety copy) |
 | `cli.py` | `create-superadmin`, `set-password`, `list-users` |
 
 ### 11.3 Module 1: `portal/app/modules/ruddho/`
@@ -364,6 +381,7 @@ A user's rights are the union of their role and all matching grants. Example for
 |---|---|
 | `rules.py` | Validates rule input (`validate_rule`), names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
 | `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
+| `csvio.py` | CSV columns per kind, `export_csv()`, `import_csv()` (detects the kind from the header and `,` or `;` delimiter, add / update, dry run through the caller's rollback). Routes `/ruddho/transfer`, `/ruddho/export/<kind>.csv`, `/ruddho/import` live in `routes.py` |
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
 | `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync`, agent settings, event → email batching |
 
@@ -411,6 +429,10 @@ sudo docker compose logs -f worker             # emails, offline detection
 sudo docker compose logs -f web                # nginx access / TLS
 sudo docker compose logs --tail=200 db         # MariaDB
 ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log
+ls -lt /opt/baaknet/backups/                   # portal backups (manual, auto, pre-restore)
+sudo docker compose logs worker | grep -i backup   # automatic backup runs
+sudo tail -50 /var/log/baaksal-backup.log      # nightly backup.sh (cron)
+ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.sh safety dumps
 ```
 In the portal: **Firewall events** (per host and global), **Audit log**, and **Settings → Email delivery** (outbox, status and last error).
 
@@ -435,10 +457,15 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Port already in use | `sudo ss -ltnp 'sport = :14135'`. Choose another port, or stop the other service |
 | Portal not healthy | `sudo docker compose ps` and `logs portal`. `db` must be *healthy*. Check free disk with `df -h` |
 | Browser warns about the certificate | Expected with self-signed. Use `reconfigure.sh --cert/--key` with a trusted certificate |
-| Google: *redirect_uri_mismatch* | The redirect URI in Google Cloud must equal `BAAKNET_PUBLIC_URL/auth/google/callback` exactly, including the port |
+| Google: *Error 400: redirect_uri_mismatch* | Google Cloud Console → APIs & Services → Credentials → your OAuth client → **Authorized redirect URIs** must contain exactly `BAAKNET_PUBLIC_URL/auth/google/callback`, with scheme and port, e.g. `https://portal.example.com:14135/auth/google/callback`; **Authorized JavaScript origins**: `https://portal.example.com:14135`. Check the URL the portal uses: `grep PUBLIC_URL /opt/baaknet/.env` (change it with `reconfigure.sh`). Google can take a few minutes to apply the change |
+| Restore: *Not a Baak SAL backup file* | The page restores portal backups (`.json` / `.json.gz`). Server archives from `backup.sh` (`.tar.gz`) are restored with `sudo /opt/baaknet/restore.sh FILE` |
+| *Backup saved* fails / no automatic backups | `/opt/baaknet/backups` must be writable by uid 10001: `sudo chown 10001:10001 /opt/baaknet/backups` (install.sh does this) |
+| Upload of a big backup fails with *413* | nginx allows 100 MB (`client_max_body_size` in `nginx/*.conf`). Restore larger ones with `restore.sh`, or leave events/audit out |
+| Restored hosts show *pending* | The backup had no secrets (no agent keys) or the host was never enrolled: use **Re-enroll agent** on the host page. Hosts restored with secrets keep working; their agents re-apply on the next poll |
 | "x is not allowed to sign in" | Add the email or domain under Login allowlist, or create a local user |
 | Locked out after failed logins | Wait 10 minutes, or reset with `sudo ./baaknet-admin.sh set-password --email ...` |
 | No emails | Settings → *Send test email*; the message shows the host:port and security used. Then *Retry failed* to resend queued alerts |
+| Emails fail with `454 4.7.1 ... Relay access denied` | The mail server answered but refuses to relay for **this server's IP**. Relays like Postfix only forward mail for addresses in their `mynetworks` (the Zabbix server is in it; the Baak SAL server is not yet). The From address does not matter (it need not be a real mailbox). Fix one of: ask the mail admin to add the Baak SAL server's outgoing IP to the relay allow list (Postfix: `mynetworks`); or use an SMTP account (username + password, usually port 587 + STARTTLS); or relay through a host already allowed. Find the IP the mail server sees in its log (`grep 'Relay access denied' /var/log/maillog`). Test: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;s=smtplib.SMTP('mx.example.com',25,timeout=10);s.ehlo('example.com');print(s.mail('alert@example.com'));print(s.rcpt('you@example.com'))"` (rcpt must return 250) |
 | Emails fail with `[Errno 111] Connection refused` | Nothing listens on that host:port, usually the default port **587**. For a relay like Zabbix's (`mx.example.com`, port 25, no security, no auth): SMTP host `mx.example.com`, port `25`, Connection security **None**, HELO `example.com`, username empty, From `IPT Alert <iptalert@example.com>`, format HTML. Check reachability from the container: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;print(smtplib.SMTP('mx.example.com',25,timeout=10).noop())"` |
 | A user sees no hosts | They need a role with `ruddho.hosts.view`, or an access grant (*Host groups & access*) that matches their email, domain or role |
 | Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
@@ -459,7 +486,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 ```bash
 cd /e/NewDocuments20261019/GitProjects/baaknet
 tar -xzf ~/Downloads/baaknet-<version>.tar.gz --strip-components=1 -C .
-git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh agent/install-agent.sh agent/uninstall.sh agent/baakruddho-agent.py
+git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh backup.sh restore.sh agent/install-agent.sh agent/uninstall.sh agent/baakruddho-agent.py
 git add -A && git commit -m "v<version>" && git push
 ```
 `.gitattributes` keeps LF line endings, so the scripts run on Linux. Keep `git config --global core.autocrlf false`.
@@ -473,3 +500,76 @@ git add -A && git commit -m "v<version>" && git push
 5. The pull model means agents never accept inbound connections.
 6. The UI loads Bootstrap, Bootstrap Icons and Google Fonts from CDNs, so browsers need internet access. Agents don't.
 7. Install paths stay `/opt/baaknet` (server) and `/opt/baakruddho` (agent) across renames, so existing installs upgrade in place.
+
+## 16. Backup, restore and CSV import / export
+
+There are five ways to keep or move data. Pick by what you need:
+
+| Need | Use | Where it lands |
+|---|---|---|
+| Edit or bulk-add hosts, groups or profiles in a spreadsheet; copy profiles to another portal | **CSV** (Baak Ruddho → *Import / export CSV*) | your PC |
+| Copy all or part of the portal (settings, users, roles, profiles, hosts...) to a file, or roll back a change | **Portal backup** (Administration → *Backup & restore*) | download, or `/opt/baaknet/backups` |
+| Have a recent copy without thinking about it | **Automatic portal backup** (worker, Settings → *Agent monitoring*) | `/opt/baaknet/backups` |
+| Rebuild the whole server (database, `.env`, certificates) after a disk failure or move to a new machine | **`backup.sh` / `restore.sh`** on the server | `/var/backups/baaknet` (or `--dir`) |
+| A client host must survive without the portal | The **agent** keeps `/var/lib/baakruddho/last_good.rules` | each host |
+
+Copy backups off the server (NAS, another host) — a backup on the same disk does not survive a disk failure.
+
+### 16.1 CSV import / export
+
+Permission: what you can see is what you can export. Importing hosts needs `ruddho.hosts.manage`, profiles needs profile create / edit rights, groups need `ruddho.access.manage`.
+
+| File | Columns | Notes |
+|---|---|---|
+| `hosts.csv` | `name,ip,description,groups,profiles,baseline_drop,accept_established,accept_loopback,accept_icmp` | `groups` = `Softswitches;Dhaka` (created if missing; setting groups needs `ruddho.access.manage`). `profiles` = `Web Servers;!Customer SIP` in apply order, `!` = applied but disabled; profiles are added, never removed by an import. `baseline_drop` = `auto`/`always`/`off`, the others `yes`/`no`. Only `name` and `ip` are required. New hosts appear *pending* with an enrollment command on their page |
+| `groups.csv` | `name,description,hosts` | `hosts` = `web-01;web-02`; in *update* mode the list replaces the members |
+| `profiles.csv` | `profile,description,enabled,table,chain,src,sport,dst,protocol,dport,date,reference` | One row per rule; repeat the profile name. Same validation as the rule form. `date` = `YYYY-MM-DD` (empty = today). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
+
+- **Export**: the three buttons export everything, or *Export a selection* (tick hosts, profiles or groups; or all hosts of one group). Direct links also work: `/ruddho/export/hosts.csv?group=<id>`, `/ruddho/export/profiles.csv?ids=3,5`.
+- **Import**: choose the file, *Add new only* or *Add new and update existing*, keep **Dry run** ticked first and read the report (line-by-line errors), then untick and import. The kind is detected from the header; `,` and `;` delimiters (Excel in some locales) and UTF-8 with or without BOM are accepted. A file with errors imports the valid lines and lists the rest.
+
+### 16.2 Portal backup and restore (web)
+
+Administration → **Backup & restore** (permission `backup.manage`).
+
+- **Sections**: `settings`, `roles`, `users`, `allowlist`, `profiles`, `hosts` (baseline, applied profiles with their snapshots and order, enabled flag, agent identity), `groups`, `grants`, `events`, `audit`. Events and audit can be large and are limited to the last *N* days (0 = all).
+- **Secrets** (off by default): SMTP password, users' password hashes and agent keys. With secrets, restored hosts keep talking to the portal without re-enrolling and local users keep their passwords. Treat such a file like a password.
+- **Download** (`.json.gz` or `.json`) or **Save on server** (`/opt/baaknet/backups`, listed on the page with download / delete).
+- **Restore**: upload a file or choose a stored one; tick sections (none = all in the file).
+  - *Merge*: add what is missing, update what exists (matched by name / email), keep everything else.
+  - *Replace*: delete the current rows of the chosen sections first, then load the file. Your own account and `@local` break-glass accounts are never deleted; roles in use are kept; the **audit log is never deleted** (restored entries are appended, duplicates skipped).
+  - **Dry run** (ticked by default) shows the counts and warnings and saves nothing.
+  - Before a real restore the current state (all sections, with secrets) is saved as `baaksal-pre-restore-<time>.json.gz`, so a restore can itself be undone by restoring that file.
+  - Every restored host gets a new revision, so its agent re-applies the restored profiles on its next poll.
+- Backups restore into a newer portal version. Files are matched by names, so they also move data between two installations.
+
+**Automatic backups**: Settings → *Agent monitoring* → *Automatic backup every (hours)* (default 24, 0 = off) and *Keep* (default 14). The worker writes `baaksal-auto-<time>.json.gz` (all sections with secrets, events and audit of 30 days) and deletes the oldest beyond *Keep*.
+
+### 16.3 Whole-server backup (`backup.sh`)
+
+```bash
+sudo /opt/baaknet/backup.sh                          # -> /var/backups/baaknet/baaksal-server-<time>.tar.gz
+sudo /opt/baaknet/backup.sh --dir /mnt/nas/baaksal --keep 30
+sudo /opt/baaknet/backup.sh --no-portal-backups      # leave /opt/baaknet/backups out
+sudo /opt/baaknet/backup.sh --install-cron 02:30     # nightly at 02:30 (/etc/cron.d/baaksal-backup)
+sudo /opt/baaknet/backup.sh --remove-cron
+sudo tail /var/log/baaksal-backup.log                # cron runs
+```
+The archive holds `db.sql.gz` (consistent `mariadb-dump --single-transaction` of the `baaknet` database, taken inside the `db` container), `env` (the `.env`, **contains secrets**), `certs/`, `docker-compose.yml`, `portal-backups/` and `BACKUP_INFO`. Archives are `chmod 600`. Copy them off the server, for example: `rsync -a /var/backups/baaknet/ backup@nas:/srv/baaksal/`.
+
+### 16.4 Whole-server restore and disaster recovery (`restore.sh`)
+
+```bash
+sudo /opt/baaknet/restore.sh /var/backups/baaknet/baaksal-server-<time>.tar.gz   # database + config
+sudo /opt/baaknet/restore.sh FILE --db-only       # only the database
+sudo /opt/baaknet/restore.sh FILE --config-only   # only .env and certificates
+# add --yes to skip the question
+```
+`restore.sh` first dumps the current database to `/var/backups/baaknet/pre-restore-<time>.sql.gz`, stops portal and worker, loads the dump, restores the config (keeping this server's DB passwords), restarts the stack and waits for `/healthz`.
+
+**New server (disaster recovery)**:
+1. Install the same or a newer version: `git clone https://github.com/engr-shahriar/baaknet.git ~/baaknet && cd ~/baaknet && chmod +x *.sh agent/*.sh && sudo ./install.sh` (same domain and port as before).
+2. Copy the archive over and run `sudo /opt/baaknet/restore.sh baaksal-server-<time>.tar.gz`.
+3. Point DNS / NAT to the new server if its IP changed. Agents reconnect by themselves (same certificate and agent keys). If you restored only a portal backup without secrets, or changed the certificate, re-enroll the agents.
+
+Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz | sudo docker compose -f /opt/baaknet/docker-compose.yml exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'`.

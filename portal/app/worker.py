@@ -53,6 +53,30 @@ def auto_push(db) -> None:
     db.commit()
 
 
+def auto_backup(db) -> None:
+    """Every auto_backup_hours: full backup (with secrets) into /backups, keep the newest auto_backup_keep."""
+    from . import backup as bk
+    from .core import get_setting, set_setting
+    hours = get_int(db, "auto_backup_hours", 0)
+    if hours <= 0:
+        return
+    last = get_setting(db, "auto_backup_last")
+    try:
+        if last and utcnow() - dt.datetime.fromisoformat(last) < dt.timedelta(hours=hours):
+            return
+    except ValueError:
+        pass
+    name = bk.write_to_dir(bk.export(db, bk.SECTIONS, secrets=True, actor="worker (automatic)", event_days=30),
+                           "baaksal-auto")
+    set_setting(db, "auto_backup_last", utcnow().isoformat(timespec="seconds"))
+    db.commit()
+    if name:
+        removed = bk.prune_dir("baaksal-auto", max(1, get_int(db, "auto_backup_keep", 14)))
+        log.info("automatic backup %s written (%d old removed)", name, removed)
+    else:
+        log.warning("automatic backup failed: %s is not writable", bk.BACKUP_DIR)
+
+
 def main() -> None:
     migrate()
     log.info("worker started")
@@ -61,6 +85,7 @@ def main() -> None:
             with SessionLocal() as db:
                 check_offline(db)
                 auto_push(db)
+                auto_backup(db)
                 n = process_outbox(db)
                 if n:
                     log.info("sent %d email(s)", n)

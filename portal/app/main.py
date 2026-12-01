@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, core_routes
+from . import auth, backup_routes, core_routes
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
@@ -29,6 +29,7 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 
 app.include_router(auth.router)
 app.include_router(core_routes.router)
+app.include_router(backup_routes.router)
 # ---- Module 1: Baak Ruddho
 app.include_router(ruddho_routes.router)
 app.include_router(ruddho_agent_api.router)
@@ -47,10 +48,12 @@ NAV.extend([
     {"section": "Baak Ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
     {"section": "Baak Ruddho", "label": "Whitelist profiles", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
     {"section": "Baak Ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
+    {"section": "Baak Ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
     {"section": "Baak Ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     {"section": "Administration", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
     {"section": "Administration", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
     {"section": "Administration", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},
+    {"section": "Administration", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
     {"section": "Administration", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
     {"section": "Administration", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
 ])

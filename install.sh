@@ -324,9 +324,10 @@ fi
 step "Installing application files to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
-  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
+  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='./backups' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
 fi
-mkdir -p "$INSTALL_DIR/certs"
+mkdir -p "$INSTALL_DIR/certs" "$INSTALL_DIR/backups"
+chown 10001:10001 "$INSTALL_DIR/backups"; chmod 750 "$INSTALL_DIR/backups"   # portal/worker run as uid 10001
 chmod 750 "$INSTALL_DIR"
 ok "files copied"
 

@@ -369,6 +369,8 @@ SETTINGS_FORM = [
         ("auto_restore", "Auto-restore the last good filter table when DROP is missing", "bool"),
         ("enforce_managed", "Re-apply Baak Ruddho chains automatically when tampered", "bool"),
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
+        ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),
+        ("auto_backup_keep", "Keep this many automatic backups", "number"),
         ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
     ]),
     ("Login", [("default_role", "Default role for new users (when allowlist entry has none)", "role")]),
@@ -447,7 +449,15 @@ async def settings_test_email(request: Request, user: User = Depends(require("se
                   f"Test email sent by {user.email} from {config.public_url}.\nSMTP: {smtp_target(db)}")
         flash(request, f"Test email sent to {', '.join(to)} via {smtp_target(db)}.")
     except Exception as exc:  # noqa: BLE001
-        flash(request, f"Sending failed via {smtp_target(db)}: {exc}", "danger")
+        text = str(exc)
+        hint = ""
+        if "Relay access denied" in text or "relay" in text.lower() and ("454" in text or "554" in text):
+            hint = (" The mail server refuses to relay for this server's IP address. Ask the mail admin to allow "
+                    "this server's IP (as Zabbix's is) or set an SMTP username and password. "
+                    "The From address does not matter.")
+        elif "Connection refused" in text or "Errno 111" in text:
+            hint = " Nothing listens on that host/port; check the port (25, 587 or 465) and the firewall."
+        flash(request, f"Sending failed via {smtp_target(db)}: {text}{hint}", "danger")
     return back("/admin/settings")
 
 

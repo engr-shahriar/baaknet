@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4"><i class="bi bi-filetype-csv"></i> Import / export CSV</h1>
+<p class="text-secondary small">Export hosts, host groups or whitelist profiles to CSV (opens in Excel / LibreOffice), edit or bulk-add rows, and import them back.
+Lists inside a cell use <code>;</code>. Only what you are allowed to see is exported; imports respect your permissions.</p>
+{% if report %}
+<div class="alert alert-info"><b>{{ report.title }}</b> <span class="small">({{ report.file }})</span>
+{% if report.messages %}<ul class="small mb-0 mt-2">{% for m in report.messages %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</div>
+{% endif %}
+<div class="row g-3">
+<div class="col-xl-6">
+<div class="card mb-3"><div class="card-header"><i class="bi bi-download"></i> Export</div><div class="card-body">
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <a class="btn btn-outline-primary btn-sm" href="/ruddho/export/hosts.csv"><i class="bi bi-hdd-network"></i> All hosts</a>
+    <a class="btn btn-outline-primary btn-sm" href="/ruddho/export/groups.csv"><i class="bi bi-collection"></i> All host groups</a>
+    <a class="btn btn-outline-primary btn-sm" href="/ruddho/export/profiles.csv"><i class="bi bi-shield-check"></i> All profiles (one row per rule)</a>
+  </div>
+  <form method="post" action="/ruddho/transfer/export" class="border-top pt-3">{{ csrf_field() }}
+    <div class="fw-semibold small mb-2">Export a selection</div>
+    <div class="row g-2">
+      <div class="col-md-4"><select name="kind" class="form-select form-select-sm" id="expKind">
+        <option value="hosts">Hosts</option><option value="profiles">Profiles</option><option value="groups">Host groups</option></select></div>
+      <div class="col-md-8"><select name="group" class="form-select form-select-sm"><option value="">hosts of any group</option>{% for g in groups %}<option value="{{ g.id }}">hosts of group {{ g.name }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row g-2 mt-1">
+      <div class="col-md-4"><label class="form-label small">Hosts</label><select name="ids[]" class="form-select form-select-sm" multiple size="7">{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-4"><label class="form-label small">or profiles</label><select name="ids[]" class="form-select form-select-sm" multiple size="7">{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-4"><label class="form-label small">or groups</label><select name="ids[]" class="form-select form-select-sm" multiple size="7">{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="form-text">Pick the type, then tick items in the matching list (Ctrl/Cmd-click). Nothing ticked = all of that type.</div>
+    <button class="btn btn-baak btn-sm mt-2"><i class="bi bi-download"></i> Export selection</button>
+  </form>
+</div></div>
+</div>
+<div class="col-xl-6">
+<div class="card mb-3"><div class="card-header"><i class="bi bi-upload"></i> Import</div><div class="card-body">
+<form method="post" action="/ruddho/import" enctype="multipart/form-data">{{ csrf_field() }}
+  <input type="file" name="file" accept=".csv,text/csv" class="form-control mb-2" required>
+  <div class="row g-2">
+    <div class="col-md-4"><label class="form-label small">File contains</label><select name="kind" class="form-select"><option value="">Detect from header</option><option value="hosts">Hosts</option><option value="profiles">Profiles</option><option value="groups">Host groups</option></select></div>
+    <div class="col-md-8"><label class="form-label small">Existing items</label><select name="mode" class="form-select">
+      <option value="add">Add new only (skip names that exist)</option>
+      <option value="update">Add new and update existing (profiles: rules are replaced by the file)</option></select></div>
+  </div>
+  <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run: check the file and show what would happen, save nothing</label></div>
+  <button class="btn btn-baak mt-2"><i class="bi bi-upload"></i> Import</button>
+</form>
+<hr>
+<div class="small">
+  <div class="fw-semibold">Columns</div>
+  {% for k, cols in columns.items() %}<div><b>{{ k }}.csv</b>: <code>{{ cols|join(',') }}</code></div>{% endfor %}
+  <ul class="mt-2 mb-0">
+    <li><b>hosts</b>: <code>groups</code> = <code>Softswitches;Dhaka</code> (created if missing). <code>profiles</code> = <code>Web Servers;!Customer SIP</code> in order, <code>!</code> = applied but disabled. Profiles are added, never removed. New hosts get an enrollment command on their host page.</li>
+    <li><b>profiles</b>: one row per rule; repeat the profile name on each row. <code>date</code> = YYYY-MM-DD (empty = today). Imported or updated profiles reach their hosts by auto-push or <i>Push</i>.</li>
+    <li><b>groups</b>: <code>hosts</code> = <code>web-01;web-02</code> (the list replaces the members).</li>
+  </ul>
+</div>
+</div></div>
+</div>
+</div>
+{% endblock %}

@@ -12,6 +12,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "settings.manage": ("Core", "Change SMTP, notification and agent settings"),
     "audit.view": ("Core", "View the audit log"),
     "alerts.receive": ("Core", "Receive alert / notification emails"),
+    "backup.manage": ("Core", "Download, store and restore backups (full or partial, including settings and users)"),
     # Module 1: Baak Ruddho
     "ruddho.hosts.view": ("Baak Ruddho", "View target hosts, status and events"),
     "ruddho.hosts.manage": ("Baak Ruddho", "Add / edit / delete target hosts and enroll agents"),

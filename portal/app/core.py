@@ -48,7 +48,10 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_tls": config.smtp_tls,
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
-    "auto_push_minutes": "5",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
+    "auto_push_minutes": "5",
+    "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
+    "auto_backup_keep": "14",            # how many automatic backups to keep
+    "auto_backup_last": "",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 
 

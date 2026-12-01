@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4"><i class="bi bi-archive"></i> Backup &amp; restore</h1>
+<p class="text-secondary small">Portal backups are JSON files (gzip) with the sections you choose. They restore into this or a fresh installation, matched by names, not ids.
+For a complete server backup (database dump + <code>.env</code> + certificates) use <code>sudo /opt/baaknet/backup.sh</code> on the server (README §16).</p>
+{% if report %}
+<div class="alert alert-info"><b>{{ report.title }}</b><div class="small text-secondary">{{ report.backup_info }}</div>
+<ul class="small mb-1 mt-2">{% for l in report.lines %}<li>{{ l }}</li>{% endfor %}</ul>
+{% if report.warnings %}<div class="small fw-semibold">Warnings</div><ul class="small mb-1">{% for w in report.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+{% if report.safety %}<div class="small">The state before the restore was saved as <code>{{ report.safety }}</code> (listed below).</div>{% endif %}</div>
+{% endif %}
+<div class="row g-3">
+<div class="col-xl-6">
+<div class="card mb-3"><div class="card-header"><i class="bi bi-download"></i> Create a backup</div><div class="card-body">
+<form method="post" action="/admin/backup/download">{{ csrf_field() }}
+  <div class="small fw-semibold mb-1">Sections <a href="#" class="fw-normal ms-2" data-check-all="#secList">select all</a></div>
+  <div id="secList" class="mb-2">{% for s in sections %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="sections[]" value="{{ s }}" id="s-{{ s }}" {% if s in default %}checked{% endif %}>
+    <label class="form-check-label small" for="s-{{ s }}"><b>{{ s }}</b> · {{ labels[s] }}</label></div>{% endfor %}</div>
+  <div class="row g-2 align-items-end">
+    <div class="col-md-5"><label class="form-label small">Events / audit of the last (days, 0 = all)</label><input name="event_days" type="number" min="0" value="30" class="form-control form-control-sm"></div>
+    <div class="col-md-3"><label class="form-label small">Format</label><select name="format" class="form-select form-select-sm"><option value="gz">.json.gz</option><option value="json">.json</option></select></div>
+  </div>
+  <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="secrets" id="sec"><label class="form-check-label small" for="sec">Include secrets: SMTP password, users' password hashes, agent keys (needed so restored hosts keep working without re-enrolling). Store such a file safely.</label></div>
+  <div class="d-flex gap-2 mt-3">
+    <button class="btn btn-baak"><i class="bi bi-download"></i> Download</button>
+    <button class="btn btn-outline-primary" formaction="/admin/backup/save" {% if not dir_ok %}disabled title="{{ backup_dir }} is not writable"{% endif %}><i class="bi bi-hdd"></i> Save on server</button>
+  </div>
+</form></div></div>
+
+<div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-hdd"></i> Backups stored on the server</span><span class="small text-secondary"><code>/opt/baaknet/backups</code></span></div>
+<div class="card-body small py-2">Automatic backup every <b>{{ auto_hours or 0 }}</b> h (0 = off), keeping {{ auto_keep }}; last: {{ auto_last or 'never' }}. Change it in <a href="/admin/settings">Settings → Agent monitoring</a>.
+{% if not dir_ok %}<div class="text-danger mt-1">{{ backup_dir }} is not writable: run <code>sudo ./install.sh</code> again (it creates <code>/opt/baaknet/backups</code> owned by uid 10001).</div>{% endif %}</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
+{% for f in files %}<tr><td class="small"><code>{{ f.name }}</code></td><td class="small text-nowrap">{{ f.mtime|ts }}</td><td class="small text-nowrap">{{ '%.1f'|format(f.size / 1024) }} KB</td>
+<td class="text-end text-nowrap"><a class="btn btn-outline-secondary btn-sm" href="/admin/backup/files/{{ f.name }}"><i class="bi bi-download"></i></a>
+{{ post_button('/admin/backup/files/%s/delete' % f.name, '', 'btn-outline-danger btn-sm', 'Delete this backup file?', 'trash') }}</td></tr>
+{% else %}<tr><td class="text-secondary p-3 small">No backups stored yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+</div>
+
+<div class="col-xl-6">
+<div class="card mb-3 border-warning"><div class="card-header"><i class="bi bi-upload"></i> Restore</div><div class="card-body">
+<form method="post" action="/admin/backup/restore" enctype="multipart/form-data">{{ csrf_field() }}
+  <label class="form-label small">Backup file (.json or .json.gz)</label>
+  <input type="file" name="file" accept=".json,.gz,application/json,application/gzip" class="form-control mb-2">
+  <label class="form-label small">or a file stored on the server</label>
+  <select name="server_file" class="form-select mb-2"><option value="">-</option>{% for f in files %}<option value="{{ f.name }}">{{ f.name }}</option>{% endfor %}</select>
+  <div class="small fw-semibold mb-1">Restore only these sections (none ticked = everything in the file)</div>
+  <div class="mb-2">{% for s in sections %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="sections[]" value="{{ s }}" id="r-{{ s }}"><label class="form-check-label small" for="r-{{ s }}">{{ s }}</label></div>{% endfor %}</div>
+  <label class="form-label small">Mode</label>
+  <select name="mode" class="form-select mb-2">
+    <option value="merge">Merge: add missing, update existing, keep everything else</option>
+    <option value="replace">Replace: delete the current rows of the chosen sections first (your own account is kept)</option>
+  </select>
+  <div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="rdry" checked><label class="form-check-label small" for="rdry">Dry run: show what would change, save nothing</label></div>
+  <button class="btn btn-warning mt-2"><i class="bi bi-arrow-counterclockwise"></i> Restore</button>
+  <div class="form-text">Before a real restore the current state is saved to the server automatically (<code>baaksal-pre-restore-*</code>). Restored hosts get a new revision so their agents re-apply the restored profiles.</div>
+</form></div></div>
+<div class="card"><div class="card-header">All the ways to back up</div><div class="card-body small">
+<ol class="mb-0">
+  <li><b>Portal backup</b> (this page): download or store on the server, full or partial, with or without secrets.</li>
+  <li><b>Automatic</b>: the worker stores a full backup (with secrets, events and audit of 30 days) every N hours in <code>/opt/baaknet/backups</code> and keeps the newest ones.</li>
+  <li><b>CSV</b>: hosts, host groups and profiles for spreadsheets (<a href="/ruddho/transfer">Import / export CSV</a>).</li>
+  <li><b>Server backup</b>: <code>sudo /opt/baaknet/backup.sh</code> = MariaDB dump + <code>.env</code> + certificates + stored backups in one <code>.tar.gz</code>; <code>--install-cron</code> runs it nightly. <code>sudo /opt/baaknet/restore.sh FILE</code> restores it (whole server / disaster recovery).</li>
+  <li><b>Agents</b> keep their own last good ruleset at <code>/var/lib/baakruddho/last_good.rules</code> on each host.</li>
+</ol></div></div>
+</div>
+</div>
+{% endblock %}
