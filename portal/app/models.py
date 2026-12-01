@@ -131,7 +131,7 @@ class Host(Base):
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)
     base_loopback: Mapped[bool] = mapped_column(Boolean, default=True)
     base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
-    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak Net portal IP
+    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SAL portal IP
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     assignments: Mapped[list["HostProfile"]] = relationship(

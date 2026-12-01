@@ -1,208 +1,410 @@
-# Baak Net Management
+# বাক SAL — Secure, Access & Log
 
-A modular network management web portal. **Module 1, Baak Ruddho**, manages iptables whitelists on many remote Linux servers from one place.
+**Baak — Network Management.** A modular web portal for managing network security across many Linux servers, built module by module.
 
-- Google sign-in. A superadmin decides which emails or whole domains may log in.
-- Role based access control (RBAC). Admins create roles from a permission catalogue.
-- **Target hosts**: add a server by name and IP, then enroll the agent with one command.
-- **Whitelist profiles**: each rule has source IP\*, source port, destination IP, protocol\*, destination port\*, date (defaults to today), a reference, and a table and chain.
-- Applying a profile creates a **sub-chain named after the profile** (for example `BR_WEB_SERVERS_IN`). The built-in chain (`INPUT`, `OUTPUT`, `FORWARD`, ...) jumps to it. A host can have many profiles at once.
-- Every rule carries a comment: `/* On 2025.04.16, by shahriar.kabir, CR-1234 */`. The user part is the email of whoever added the rule, without the domain.
-- Each profile has an editor list: roles, emails or domains that an admin allows to edit it.
-- Admins, or any address you configure, get an email when rules are applied and when the agent detects tampering.
-- **Agent watchdog**: it reports any flush, disable or change of iptables made outside the portal. If `INPUT` has had no `DROP` for 10 minutes (configurable), it restores the last good rules and alerts the admins.
+| Module | Status | What it does |
+|---|---|---|
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.3.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+
+Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
+
+---
+
+## Contents
+
+1. [Features](#1-features)
+2. [Version log](#2-version-log)
+3. [Architecture](#3-architecture)
+4. [Server (portal): new install](#4-server-portal-new-install)
+5. [Server (portal): upgrade an existing install](#5-server-portal-upgrade-an-existing-install)
+6. [Public address, NAT and certificates](#6-public-address-nat-and-certificates)
+7. [Login: local superadmins and Google](#7-login-local-superadmins-and-google)
+8. [Client hosts (agent): new install](#8-client-hosts-agent-new-install)
+9. [Client hosts (agent): upgrade](#9-client-hosts-agent-upgrade)
+10. [How Baak Ruddho works](#10-how-baak-ruddho-works)
+11. [Developer guide: where everything is](#11-developer-guide-where-everything-is)
+12. [Logs](#12-logs)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Publishing changes from Windows (Git Bash)](#14-publishing-changes-from-windows-git-bash)
+15. [Design decisions and assumptions](#15-design-decisions-and-assumptions)
+
+---
+
+## 1. Features
+
+- **Login**: local email + password accounts, a break-glass admin, and optional Google sign-in. A superadmin decides which emails or domains may use Google.
+- **RBAC**: a permission catalogue and editable roles (Admin, Network Operator, Profile Editor, Viewer).
+- **Target hosts**: add a server by name and IP, then enroll its agent with one command.
+- **Whitelist profiles**: each rule has source IP\*, source port, destination IP, protocol\*, destination port\* (\* = required for tcp/udp), date (defaults to today), a reference, and a table and chain.
+- **Sub-chain per profile**: a profile becomes `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, and the built-in chain jumps to it. One host can carry many profiles.
+- **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
+- **Per-profile editor ACL**: roles, emails or domains an admin allows to edit that profile.
+- **Per-host baseline**: accept rules for the portal IP, loopback, RELATED,ESTABLISHED and (optionally) ICMP at the top of INPUT, plus a default DROP kept as the last INPUT rule.
+- **Agent watchdog**: reports flushes, disables and outside changes by email. If INPUT has no catch-all DROP for 10 minutes, it restores the last good rules.
+- **Email alerts**: sent through SMTP to configured addresses and to every user whose role has `alerts.receive`.
+- **Full audit log** of every action in the portal.
+
+## 2. Version log
+
+| Version | Date | Changes |
+|---|---|---|
+| **1.3.0** | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
+| 1.2.1 | 2026-12-01 | *Auto* default DROP looks only at INPUT itself; drops inside other chains (e.g. an unhooked `ISSABEL_INPUT`) and narrow drops (`-s x -j DROP`) don't count. **Portal unlock rule**: the agent resolves the portal domain and allows it first in INPUT, opens OUTPUT to it, and re-resolves when the IP changes. No more false "no DROP" alert at agent start |
+| 1.2.0 | 2026-12-01 | Per-host **baseline** (`BR_BASE_TOP_IN`: loopback, RELATED,ESTABLISHED, ICMP; `BR_BASE_END_IN`: default DROP kept last; modes Auto/Always/Off). SSH lockout warning. **Apply from the host page** with checkboxes, select-all and a filter. The profile page lists its hosts |
+| 1.1.1 | 2026-12-01 | Agent: DROP/REJECT in sub-chains reached from INPUT counts as protected (Issabel, ufw, fail2ban) |
+| 1.1.0 | 2026-12-01 | `reconfigure.sh` (public domain / NAT / certificate). Local password users and superadmins (`baaknet-admin.sh`, Users page, Account page), login rate limit. Dark two-panel login page. Automatic DB column migration |
+| 1.0.1 | 2026-12-01 | `install.sh` waits for the apt lock (Mint update manager / unattended-upgrades) instead of failing |
+| 1.0.0 | 2026-12-01 | First release: portal, Google login + allowlist, RBAC, hosts, whitelist profiles, agent, watchdog, installer |
+
+Check the running versions with:
+- Portal: the bottom-left of the login page, or `curl -sk https://<portal>/healthz`
+- Agent: `python3 /opt/baakruddho/baakruddho-agent.py version`
+
+## 3. Architecture
 
 ```
- Browser ──HTTPS──► nginx (port you choose) ──► portal (FastAPI) ──► MariaDB
-                                                  ▲   worker: emails, offline detection
-                                                  │
-     target hosts: baakruddho-agent ──HTTPS pull──┘  (no inbound port needed on targets)
+                    ┌─────────────────────── server (docker compose, /opt/baaknet) ───────────────────────┐
+ Browser ──HTTPS──► │ web: nginx (port you chose) ─► portal: FastAPI + Jinja2 ─► db: MariaDB (volume)     │
+                    │                                   ▲            worker: emails, offline detection   │
+                    └───────────────────────────────────┼─────────────────────────────────────────────────┘
+                                                        │ HTTPS pull every 15 s (pinned certificate)
+        client host: baakruddho-agent (systemd, root) ──┘   status + events up, desired rules down
 ```
 
-## Repository layout
+- Agents **only connect out** to the portal. Nothing listens on a client host, so it needs no inbound port.
+- The agent is a single Python 3.6+ standard-library file, so it needs no pip on client hosts.
+- The portal stores what each host *should* have. The agent makes it so, watches the host, and reports back.
 
-| Path | What it is |
-|---|---|
-| `install.sh` | Server installer. Checks the OS and Docker, installs what is missing, configures and starts the stack, and writes the install log |
-| `uninstall.sh` | Stops the stack. `--purge` also deletes the data |
-| `reconfigure.sh` | Changes the public domain or port (NAT / port-forward) and re-issues the certificate |
-| `baaknet-admin.sh` | Creates local password superadmins, resets passwords, lists users |
-| `docker-compose.yml` | `db` (MariaDB LTS), `portal` (Python 3.12 / FastAPI), `worker`, `web` (nginx stable) |
-| `portal/app/` | Web application. Core (auth, RBAC, settings, audit, email) lives here; modules go in `modules/<name>/` |
-| `portal/app/modules/ruddho/` | Module 1: hosts, profiles, rule validation, agent API |
-| `agent/` | Remote agent (`baakruddho-agent.py`, Python standard library only), its systemd unit, and the installer and uninstaller the portal serves |
-| `nginx/` | `https.conf` (TLS) and `http.conf` (when you run behind your own proxy) |
+## 4. Server (portal): new install
 
-## 1. Install the portal on a server
-
-Supported: Ubuntu 20.04+, Debian 11+, Linux Mint 21+, other Debian/Ubuntu derivatives, and RHEL / Rocky / Alma / CentOS Stream 8+ / Fedora.
+Supported: Ubuntu 20.04+, Debian 11+, Linux Mint 21+, other Debian/Ubuntu derivatives, and RHEL / Rocky / Alma / CentOS Stream 8+ / Fedora. You need root and internet access to download.docker.com, Docker Hub and PyPI.
 
 ```bash
-git clone https://github.com/<your-account>/baaknet.git
+git clone https://github.com/engr-shahriar/baaknet.git
 cd baaknet
+chmod +x *.sh agent/*.sh          # only needed if the repo was pushed from Windows without exec bits
 sudo ./install.sh
 ```
 
-The installer:
+What `install.sh` does, in order:
 
 1. Starts a log at `/home/<your user>/baaknet-installation-<YYYYmmdd-HHMMSS>.log` (or `/root/...` when run as root). Secrets are never written to it.
-2. Detects the OS family, CPU architecture, RAM and free disk.
-3. Installs `curl`, `openssl` and `ca-certificates`. If Docker or the Compose plugin is missing, it installs the latest Docker Engine from Docker's official repository and removes conflicting distro packages first. Linux Mint is mapped to its Ubuntu base (`UBUNTU_CODENAME`).
-4. Asks for: the **port** (default 8443), the DNS name or IP, the superadmin Google email(s), an optional domain to allow, the TLS mode, optional Google OAuth credentials, and optional SMTP settings.
-5. Checks the port is free. Writes `/opt/baaknet/.env` (mode 600) with random secrets and creates a self-signed certificate, or installs the one you supply.
-6. Pulls nginx, MariaDB and Python, builds the portal image, starts everything, waits for `/healthz`, and opens the port in ufw or firewalld if either is active.
+2. Detects the OS family, architecture, RAM and free disk. Linux Mint maps to its Ubuntu base.
+3. Installs `curl`, `openssl` and `ca-certificates`, waiting up to 10 minutes if apt is busy. If Docker or the Compose plugin is missing, it installs the latest Docker Engine from Docker's official repository.
+4. Asks for: the **port**, the DNS name or IP, the superadmin email(s), an optional domain allowed for Google login, the TLS mode, optional Google OAuth credentials, and optional SMTP settings.
+5. Checks the port is free. Writes `/opt/baaknet/.env` (mode 600) with random secrets, and creates a self-signed certificate or installs yours.
+6. Pulls nginx and MariaDB, builds the portal image, starts everything, waits for `/healthz`, and opens the port in ufw or firewalld if either is active.
 
 Unattended example:
 
 ```bash
-sudo ./install.sh -y --port 9443 --domain fw.example.com \
-  --admin-email shahriar.kabir@example.com --allowed-domain example.com \
-  --tls custom --cert /etc/letsencrypt/live/fw.example.com/fullchain.pem \
-  --key /etc/letsencrypt/live/fw.example.com/privkey.pem \
-  --google-client-id XXXX.apps.googleusercontent.com --google-client-secret YYYY
+sudo ./install.sh -y --port 14135 --domain voicecloud.bol-online.com \
+  --admin-email shahriar.kabir@bol-online.com --allowed-domain bol-online.com
 ```
 
-To **upgrade**, pull the repo and run `sudo ./install.sh` again. It sees the existing `/opt/baaknet/.env` and keeps your config, database and certificates.
+Run `sudo ./install.sh --help` for every flag, including `--tls custom --cert ... --key ...`, `--smtp-*` and `--bind`.
 
-Day-to-day commands: `cd /opt/baaknet && docker compose ps | logs -f portal | restart`.
+Afterwards, create your own superadmin (see [§7](#7-login-local-superadmins-and-google)) and sign in at the printed URL.
 
-### Behind NAT / port-forward (change the public address)
+## 5. Server (portal): upgrade an existing install
+
+```bash
+cd ~/baaknet
+git pull
+chmod +x *.sh agent/*.sh
+sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, rebuilds, keeps data
+```
+
+- `.env`, certificates and the database volume are kept. New database columns are added automatically at start.
+- The agent program is served by the portal, so after a portal upgrade, upgrade the agents too (see [§9](#9-client-hosts-agent-upgrade)).
+
+Rollback: check out the previous tag or commit in `~/baaknet` and run `sudo ./install.sh` again. Added columns stay in the database and older versions ignore them.
+
+## 6. Public address, NAT and certificates
 
 Example: the server is `10.1.1.138:14135` on the LAN, and the router DNATs `voicecloud.bol-online.com:14135` (103.129.247.213) to it.
 
 ```bash
-cd ~/baaknet && git pull && sudo ./install.sh        # upgrade to the latest code first (keeps data)
 sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --extra-san 10.1.1.138
 ```
 
-The script backs up `.env`, sets `BAAKNET_PUBLIC_URL=https://voicecloud.bol-online.com:14135`, and issues a new self-signed certificate valid for both the domain and the LAN IP. It then restarts the stack and prints the new Google redirect URI. Its log is `~/baaknet-reconfigure-<timestamp>.log`. Afterwards:
+The script backs up `.env`, sets `BAAKNET_PUBLIC_URL`, issues a self-signed certificate for the domain and the LAN IP, restarts the stack, and prints the Google redirect URI. Its log is `~/baaknet-reconfigure-<timestamp>.log`.
 
-- In Google Cloud Console, set the redirect URI to `https://voicecloud.bol-online.com:14135/auth/google/callback`.
-- **Re-enroll** any agent enrolled before the change. Those agents still point to the old URL and pin the old certificate. On the host page, click *Re-enroll agent* and run the new command on the target.
-- Hosts **inside the LAN** must also reach `voicecloud.bol-online.com:14135`. If your router has no NAT hairpin (loopback), add `10.1.1.138 voicecloud.bol-online.com` to `/etc/hosts` on those hosts.
-- To use a real certificate (no browser warning), run `sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --cert fullchain.pem --key privkey.pem`. Port 80 isn't forwarded here, so get a Let's Encrypt certificate with a DNS challenge (`certbot certonly --manual --preferred-challenges dns -d voicecloud.bol-online.com`).
+After changing the address:
+- **Re-enroll existing agents.** They still point to the old URL and pin the old certificate.
+- LAN hosts that can't reach the public name (no NAT hairpin on the router) need `10.1.1.138 voicecloud.bol-online.com` in their `/etc/hosts`.
+- For a trusted certificate, add `--cert fullchain.pem --key privkey.pem` to the same command. Port 80 isn't forwarded here, so use a DNS challenge: `certbot certonly --manual --preferred-challenges dns -d voicecloud.bol-online.com`.
 
-### Local superadmins and users (no Google needed)
+## 7. Login: local superadmins and Google
 
-You can sign in with **email + password** on the same login page, so Google is optional.
+**Local accounts** (no Google needed) sign in with email + password on the login page.
 
 ```bash
-# create (or promote) a superadmin with a password - asks for the password twice
-sudo ./baaknet-admin.sh create-superadmin --email noc@bol-online.com --name "NOC Admin"
-sudo ./baaknet-admin.sh set-password --email noc@bol-online.com     # reset a password
+cd ~/baaknet
+sudo ./baaknet-admin.sh create-superadmin --email shahriar.kabir@bol-online.com --name "Shahriar"   # asks for the password twice
+sudo ./baaknet-admin.sh set-password --email someone@bol-online.com
 sudo ./baaknet-admin.sh list-users
 ```
 
-You can also manage this in the portal. A superadmin goes to **Administration → Users → Add local user** to give an email, password and role (with an optional *Superadmin* tick). The same page has the key button to set or reset a password, and *Make / Revoke superadmin*. Every user can change their own password under **Account**.
+In the portal:
+- **Administration → Users → Add local user** takes an email, password, role and an optional Superadmin tick. The same page has the key button to set or reset a password, and *Make / Revoke superadmin*.
+- Every user can change their own password under **Account**.
+- Passwords need at least 10 characters and must mix letters with digits or symbols. They are stored as scrypt hashes.
+- After 8 failed logins, an account is locked for 10 minutes. After 30 failed logins, a client IP is locked for 10 minutes.
 
-- Local users skip the login allowlist, because an admin created them on purpose. If Google is enabled later, the same email can sign in with either method.
-- Passwords are at least 10 characters and must mix letters with digits or symbols. They are stored as scrypt hashes.
-- After 8 failed logins, an account is locked for 10 minutes. After 30, a client IP is locked for 10 minutes.
+**Break-glass admin.** The user `admin` gets a random password, stored in `/opt/baaknet/.env` (`BAAKNET_LOCAL_ADMIN_PASSWORD`). To disable it once you have a named superadmin, set `BAAKNET_LOCAL_ADMIN_ENABLED=false`, then run `cd /opt/baaknet && sudo docker compose up -d`.
 
-**Break-glass login.** A local superadmin `admin` is created with a random password. The installer shows the password once on screen, and it is stored in `/opt/baaknet/.env` (`BAAKNET_LOCAL_ADMIN_PASSWORD`). Use it before Google is set up. Once you have a named superadmin (Google or local password), set `BAAKNET_LOCAL_ADMIN_ENABLED=false` and run `docker compose up -d`.
+**Google sign-in** (optional):
+1. In Google Cloud Console, go to APIs & Services → OAuth consent screen and add the scopes `openid email profile`.
+2. Go to Credentials → OAuth client ID → Web application.
+   - Origin: `https://voicecloud.bol-online.com:14135`
+   - Redirect URI: `https://voicecloud.bol-online.com:14135/auth/google/callback`
+   Google needs a real DNS name; a bare IP won't work.
+3. Put the ID and secret in `/opt/baaknet/.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then run `sudo docker compose up -d`.
+4. Allow who may use Google under **Administration → Login allowlist**. An entry is an exact email or a domain (`bol-online.com`, or `*.bol-online.com` to include sub-domains), each with the role a user gets on first login. Emails in `BAAKNET_SUPERADMIN_EMAILS` and superadmins granted in the portal are always allowed.
 
-## 2. Set up Google sign-in
-
-1. In Google Cloud Console, go to **APIs & Services → OAuth consent screen**. Choose *Internal* (Workspace) or *External*, and add the scopes `openid`, `email` and `profile`.
-2. Go to **Credentials → Create credentials → OAuth client ID → Web application**.
-   - Authorized JavaScript origin: `https://fw.example.com:8443`
-   - Authorized redirect URI: `https://fw.example.com:8443/auth/google/callback`. This must equal `BAAKNET_PUBLIC_URL` + `/auth/google/callback`; the installer prints it.
-3. Put the ID and secret into `/opt/baaknet/.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), then run `cd /opt/baaknet && docker compose up -d`.
-
-> Google only accepts redirect URIs on a **real DNS name** (or `localhost`), not a bare IP. Use a hostname, ideally with a trusted certificate (`--tls custom`).
-
-Who can log in:
-
-- Emails in `BAAKNET_SUPERADMIN_EMAILS` are always superadmins, and so are users granted superadmin in the portal or CLI.
-- Local password users (see above) can always sign in.
-- Everyone else must match an entry under **Administration → Login allowlist**: an exact email, or a domain (`example.com`, or `*.example.com` to include sub-domains). Each entry can set the role a user gets on first login.
-- Admins change roles and deactivate users under **Users**. They create or modify roles under **Roles (RBAC)**.
-
-Default roles (all editable):
+**Default roles** (all editable under Roles):
 
 | Role | Can |
 |---|---|
-| Admin | everything except the login allowlist (superadmin only by default) |
+| Admin | everything except the login allowlist |
 | Network Operator | manage hosts, create and edit profiles, apply them |
 | Profile Editor | create and edit profiles, no apply |
 | Viewer | read only |
 
-## 3. Enroll a target host (agent)
+## 8. Client hosts (agent): new install
 
-1. Go to **Baak Ruddho → Hosts → Add host** and enter a name and IP. The portal shows a one-time enrollment command, valid for 24 hours.
-2. Run it on the target as root:
+1. In the portal, go to **Baak Ruddho → Hosts → Add host** and enter a name and IP. The portal shows a one-time command, valid for 24 hours.
+2. Run it on the client as root:
    ```bash
-   curl -fsSLk 'https://fw.example.com:8443/agent/install.sh?token=…' | sudo bash
+   curl -fsSLk 'https://voicecloud.bol-online.com:14135/agent/install.sh?token=…' | sudo bash
    ```
-   This installs `python3`, `iptables` and `curl` if missing. It **pins the portal's certificate** to `/etc/baakruddho/portal-ca.crt`, so all later traffic is verified. The `-k` is needed only for that first download with a self-signed certificate, and you can drop it when the portal has a trusted certificate. It then enrolls the agent and starts the `baakruddho-agent` systemd service.
-3. Within a few seconds the host shows **online**. Now apply profiles from the host page, or from a profile's page.
+   This installs `python3`, `iptables` and `curl` if missing. It **pins the portal certificate** to `/etc/baakruddho/portal-ca.crt`, enrolls the agent, and starts the `baakruddho-agent` service. The `-k` is only for that first download from a self-signed portal.
+3. The host turns **online**. On its page:
+   - Review the **Baseline**, and make sure SSH is whitelisted before you enable the default DROP.
+   - Tick profiles and click **Apply selected profiles**.
 
-On the target: `journalctl -u baakruddho-agent -f`, `sudo python3 /opt/baakruddho/baakruddho-agent.py status`. To uninstall, run `sudo /opt/baakruddho/uninstall.sh`, adding `--remove-chains` to also delete the `BR_*` chains.
+Client files:
 
-The agent needs **outbound** access from the target to the portal port. Nothing listens on the target.
-
-## How applying works
-
-On a **host's page**, tick one or more profiles and click **Apply selected profiles**. A profile's page lists every host it is applied on, with that host's status and version.
-
-### Baseline: default DROP and RELATED,ESTABLISHED (per host)
-
-Each host has a **Baseline** card that manages the outer frame of `filter/INPUT`:
-
-```
-INPUT:  BR_BASE_TOP_IN   -s <portal IP> ACCEPT · -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · (optional) icmp ACCEPT
-        BR_<PROFILE>_IN  ... your whitelist profiles, in order ...
-        (other firewalls' chains, e.g. ISSABEL_INPUT, stay where they are)
-        BR_BASE_END_IN   DROP          <- always kept as the LAST rule of INPUT
-```
-
-| Default DROP | Behaviour |
+| Path | What it is |
 |---|---|
-| **Auto** (default) | Appends the DROP unless **INPUT itself** already has a DROP policy or a catch-all `-j DROP` rule. DROPs inside other chains (`ISSABEL_INPUT`, `ufw-*` ...) are deliberately ignored, because their owner can unhook them at any time. Conditional drops like `-s 1.2.3.4 -j DROP` don't count either |
-| Always | Always keeps `BR_BASE_END_IN` as the last INPUT rule |
-| Off | Never adds a DROP. The watchdog still alerts and restores if INPUT loses its DROP |
+| `/opt/baakruddho/baakruddho-agent.py` | the agent |
+| `/opt/baakruddho/uninstall.sh` | the uninstaller |
+| `/etc/baakruddho/agent.conf` | portal URL, agent id and key (mode 600) |
+| `/etc/baakruddho/portal-ca.crt` | pinned portal certificate |
+| `/var/lib/baakruddho/state.json` | revision, cached desired state, queued events |
+| `/var/lib/baakruddho/last_good.rules` | last good iptables snapshot, used by auto-restore |
+| `/var/lib/baakruddho/last_seen.rules` | baseline used to diff outside changes |
 
-**Portal unlock rule** (on by default): the agent resolves the portal's host name from its URL, for example `voicecloud.bol-online.com`, using DNS or `/etc/hosts`. It then allows that IP first in INPUT and opens tcp to the portal port in OUTPUT (`BR_BASE_TOP_OUT`), so agent and portal can always talk even under a strict policy. If the name later resolves to a different IP, the agent updates the rule by itself. The agent only connects outward to the portal; the portal never connects to the agent, so no inbound agent port is needed.
+To uninstall: `sudo /opt/baakruddho/uninstall.sh`. Add `--remove-chains` to also delete every `BR_*` chain.
 
-If another tool appends rules after the DROP, the next apply moves the DROP back to the end. Under *Auto*, if someone removes every DROP and no snapshot exists yet, the watchdog appends the default DROP after the grace period.
+## 9. Client hosts (agent): upgrade
 
-> **Lockout guard:** before enabling the default DROP, make sure a profile allows SSH (tcp/22) from your admin IPs. The host page shows a red warning when none does. Open sessions survive thanks to RELATED,ESTABLISHED, but NEW SSH sessions from IPs not on a whitelist are dropped.
-
-- A profile's rules are grouped by table and chain. Each group becomes one chain, `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, holding `-j ACCEPT` rules in the order shown. A jump is inserted at the top of the parent chain.
-- When you apply a profile, the portal freezes a copy of its rules for that host. If you edit the profile later, hosts show **"v5 available"**, and nothing changes on a server until someone clicks **Push**. This is deliberate, so an edit can't reach production by accident.
-- The agent pulls the desired state every 15 s and re-validates it: IPs, ports, protocol and chain names. A tampered portal cannot inject arbitrary iptables arguments. The agent builds each table with one `iptables-restore --noflush`, then adds jumps and removes chains of profiles no longer applied. If anything fails, it rolls back to the snapshot it took first and reports `apply_failed`.
-- Results go to the host's event log and to the alert recipients (Settings: notification emails and/or everyone whose role has `alerts.receive`).
-
-## Monitoring and auto-restore
-
-| Event | Severity | Trigger |
-|---|---|---|
-| `managed_tampered` | critical | a `BR_*` chain or its jump was changed or removed outside the portal |
-| `flushed` | critical | iptables emptied with all policies ACCEPT (flush, or `ufw disable` / `iptables -F`) |
-| `ruleset_changed` | warning | any other iptables change outside the portal, with a diff (chains matching the ignore regex, Docker by default, are skipped) |
-| `no_drop` | warning | no DROP/REJECT is reachable from `filter/INPUT`: not as the policy, not in INPUT, and not in any chain INPUT jumps to (e.g. Issabel's `ISSABEL_INPUT`, ufw, fail2ban) |
-| `auto_restored` | critical | no DROP for the grace period (10 min). The last good **filter** table is restored and the managed chains re-applied. nat, which Docker uses, is not touched |
-| `offline` | critical | the agent has not reported for 3 min (stopped, disabled or unreachable) |
-| `apply_ok` / `apply_failed` | info / critical | result of each apply |
-
-"Last good" is the most recent state where `INPUT` had a DROP and the managed chains were intact. The agent keeps it in `/var/lib/baakruddho/last_good.rules`. If the portal is unreachable, the watchdog keeps working and the agent queues its events until it can send them. Under **Settings → Agent monitoring** you can change the grace period and the poll interval, turn auto-restore off, or turn on *enforce*, which re-applies tampered `BR_*` chains immediately.
-
-## Assumptions made (change them if they don't fit)
-
-1. **nginx** is the web server container rather than Apache, because it is lighter as a TLS reverse proxy. Swapping in `httpd` only means changing the `web` service.
-2. The stack is **Python (FastAPI) + MariaDB**, so PHP is not used.
-3. In the rule form, `*` marks required fields as in your spec: source IP, protocol, and destination port for tcp/udp. Use `0.0.0.0/0` for "any source". Ports take `22`, `80,443` or `8000:8100`.
-4. Profiles **whitelist only** (ACCEPT). The baseline DROP policy on each server stays yours, and the watchdog protects it.
-5. **IPv4 only** in this version. ip6tables would be a later addition.
-6. Chain names get a direction suffix (`_IN`, `_OUT`, ...), so one profile can cover INPUT and OUTPUT without a name clash. iptables limits names to 28 characters, so the profile part is cut to 18.
-7. The rule comment uses the user who **added** the rule, and the date and reference entered on it.
-8. The UI loads Bootstrap from the jsDelivr CDN, so browsers need internet access. Agents do not.
-
-## Development (on Linux Mint or any Linux)
+After upgrading the portal, run this on each client as root:
 
 ```bash
-cd portal && python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-BAAKNET_LOCAL_ADMIN_PASSWORD=dev uvicorn app.main:app --reload   # SQLite, http://localhost:8000, login admin/dev
+PORTAL=https://voicecloud.bol-online.com:14135
+curl -fsS --cacert /etc/baakruddho/portal-ca.crt $PORTAL/agent/files/baakruddho-agent.py -o /opt/baakruddho/baakruddho-agent.py
+systemctl restart baakruddho-agent
+python3 /opt/baakruddho/baakruddho-agent.py version
 ```
 
-To add the next module, create `portal/app/modules/<name>/` with its routes and models, add its permissions to `rbac.PERMISSIONS`, then add its router and `NAV` entries in `main.py`.
+If the portal's address or certificate changed, click **Re-enroll agent** on the host page and run the new install command instead. Enrolling again keeps the host's profiles.
+
+## 10. How Baak Ruddho works
+
+### 10.1 From profile to iptables
+- A **profile** is an ordered list of ACCEPT rules. Rules are grouped by table and chain, and each group becomes one chain, `BR_<SLUG>_<IN|OUT|FWD|PRE|POST>`. The slug is the profile name in capitals, at most 18 characters, because iptables limits names to 28.
+- **Applying** a profile to a host freezes a *snapshot* of its rules for that host. Editing the profile later shows "vN available" on those hosts. Nothing changes on a server until someone clicks **Push** (per host, or *Push to all hosts* on the profile).
+- Every change raises the host's **desired revision**.
+
+### 10.2 Agent cycle (every `agent_poll_seconds`, default 15 s)
+1. **Inspect** with `iptables-save` (counters stripped). Chains matching the ignore regex (Docker, Kubernetes, CNI, fail2ban by default) are left out of change detection.
+2. **Detect** problems:
+   - `managed_tampered`: a `BR_*` chain or jump differs from what the agent applied.
+   - `flushed`: no rules left and every policy is ACCEPT.
+   - `ruleset_changed`: any other outside change, with a diff.
+   - `no_drop`: no catch-all DROP is reachable from INPUT.
+3. **Sync**: POST `/api/agent/sync` with status, events and (when it changed) the full ruleset. The response carries the current settings, plus the desired state when the revision differs.
+4. **Apply** when the revision changed:
+   - Snapshot first.
+   - Re-validate everything: IPs, ports, protocols and chain names. A tampered portal can't inject iptables arguments.
+   - One `iptables-restore --noflush` per table.
+   - Add jumps, then remove chains of profiles that are no longer applied.
+   - On error, roll back to the snapshot and report `apply_failed`.
+5. **Auto-restore**: if INPUT has had no catch-all DROP for `drop_grace_minutes` (default 10), the agent restores the **filter table** from `last_good.rules`, so Docker's nat rules aren't touched, re-applies the managed chains, and reports `auto_restored`. If no snapshot exists and the baseline DROP is enabled, it appends the default DROP instead.
+
+If the portal is unreachable, monitoring and auto-restore keep running locally, and events are queued (up to 500) until the agent can send them.
+
+### 10.3 Baseline (per host)
+```
+INPUT   BR_BASE_TOP_IN   -s <portal IP> ACCEPT · -i lo ACCEPT · RELATED,ESTABLISHED ACCEPT · [icmp ACCEPT]
+        BR_<PROFILE>_IN  ... whitelist profiles, in the order shown on the host page ...
+        (other firewalls' chains, e.g. ISSABEL_INPUT, stay where they are)
+        BR_BASE_END_IN   DROP                        <- always moved back to the LAST position
+OUTPUT  BR_BASE_TOP_OUT  -d <portal IP> -p tcp --dport <portal port> ACCEPT
+```
+
+| Default DROP mode | Behaviour |
+|---|---|
+| **Auto** (default) | Adds the DROP unless **INPUT itself** has a DROP policy or a catch-all `-j DROP`. Drops inside other chains are ignored, because their owner can unhook them, as Issabel can |
+| Always | Always keeps `BR_BASE_END_IN` last |
+| Off | Never adds a DROP. The watchdog still alerts and restores |
+
+- The **portal IP** comes from resolving the portal URL's host name with DNS or `/etc/hosts`. When it changes, the rule updates and a `portal_ip_changed` event is sent.
+- ⚠️ **Lockout**: with the DROP active, NEW SSH sessions are only accepted from whitelisted sources. Open sessions survive through RELATED,ESTABLISHED. The host page warns when no profile allows tcp/22.
+
+### 10.4 Events and emails
+
+| Event | Severity | Emailed |
+|---|---|---|
+| `apply_ok` / `apply_failed` | info / critical | if *Email when profiles are applied* is on (failures always) |
+| `managed_tampered`, `flushed`, `auto_restored`, `baseline_drop_added`, `offline` | critical | yes |
+| `ruleset_changed` | warning | if *Email on ANY iptables change* is on |
+| `no_drop` | warning | yes |
+| `online`, `drop_back`, `managed_restored`, `portal_ip_changed`, `agent_started`, `enrolled` | info | no |
+
+Recipients are the addresses in Settings → *Extra notification emails*, plus every active user whose role has `alerts.receive`. The worker sends queued mail every 20 s and retries up to 10 times.
+
+### 10.5 Security model
+- Agent key: random, stored hashed (SHA-256) in the database. The enrollment token is one-time and expires after 24 hours.
+- TLS: nginx terminates TLS, and agents pin the portal certificate.
+- Sessions: a signed cookie that is HttpOnly, SameSite=Lax, Secure under https, and lasts 8 hours. Every form carries a CSRF token.
+
+## 11. Developer guide: where everything is
+
+### 11.1 Repository map
+
+| Path | Purpose |
+|---|---|
+| `install.sh` | Server installer and upgrader: OS/Docker checks, `.env`, certificate, compose up, install log |
+| `reconfigure.sh` | Change the public URL / port and re-issue the certificate on an installed server |
+| `baaknet-admin.sh` | Wrapper for `docker compose exec portal python -m app.cli ...` (superadmins, passwords) |
+| `uninstall.sh` | Stop the stack. `--purge` deletes data |
+| `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx) |
+| `nginx/https.conf`, `nginx/http.conf` | Reverse-proxy configs, chosen by `BAAKNET_TLS_MODE` |
+| `.env.example` | Every setting the stack reads. The real `.env` lives in `/opt/baaknet` |
+| `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
+| `agent/` | Client-side files the portal serves to hosts (see 11.4) |
+
+### 11.2 Portal backend (`portal/app/`)
+
+| File | Responsibility |
+|---|---|
+| `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz` |
+| `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version) |
+| `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
+| `models.py` | All tables. Core: `User`, `Role`, `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host`, `Profile`, `ProfileRule`, `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent` |
+| `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
+| `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` |
+| `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`), `flash`, `NAV` list |
+| `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
+| `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
+| `core.py` | Settings store and defaults (`SETTING_DEFAULTS`), `audit()`, alert recipients, email outbox and SMTP sending |
+| `core_routes.py` | Dashboard, login allowlist, users (local accounts, passwords, superadmin), roles, settings, test email, account, audit log |
+| `worker.py` | Background loop: offline detection and email sending |
+| `cli.py` | `create-superadmin`, `set-password`, `list-users` |
+
+### 11.3 Module 1: `portal/app/modules/ruddho/`
+
+| File | Responsibility |
+|---|---|
+| `rules.py` | Validates rule input (`validate_rule`), names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
+| `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, delete). `can_edit_profile()` holds the profile ACL logic |
+| `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync`, agent settings, event → email batching |
+
+### 11.4 Agent (`agent/`)
+
+| File | Responsibility |
+|---|---|
+| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `loop()` |
+| `install-agent.sh` | Template served by the portal: installs dependencies, pins the certificate, enrolls, installs the systemd unit |
+| `baakruddho-agent.service` | systemd unit (`Restart=always`) |
+| `uninstall.sh` | Removes the agent, and the `BR_*` chains with `--remove-chains` |
+
+### 11.5 Templates and static files (`portal/app/templates`, `static`)
+- `base.html`: the layout (navbar with বাক SAL, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
+- `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
+- Core pages: `dashboard`, `access`, `users`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
+- `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events), `profiles`, `profile_detail`, `events`, `_macros`.
+- `static/app.js`: copy buttons, the table → chain select, and select-all / filter on the apply list.
+
+### 11.6 Common changes
+- **New permission**: add it to `rbac.PERMISSIONS`, then use `Depends(require("x.y"))` in a route.
+- **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
+- **New column**: add it to `models.py` **and** `migrate.ADDED_COLUMNS`.
+- **New module**: create `portal/app/modules/<name>/` (`routes.py` and maybe `rules.py`), add its permissions, then add `app.include_router(...)` and `NAV.extend([...])` in `main.py`. Put tables in `models.py` with a `<prefix>_` table name.
+- **Agent change**: bump `VERSION` in `baakruddho-agent.py`, keep it standard-library only and Python 3.6-compatible, and upgrade clients as in §9.
+
+### 11.7 Run locally (Linux Mint or any Linux)
+```bash
+cd portal && python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+BAAKNET_LOCAL_ADMIN_PASSWORD=dev uvicorn app.main:app --reload      # SQLite, http://localhost:8000, login admin / dev
+python -m app.cli create-superadmin --email me@example.com          # local superadmin on the dev DB
+```
+To test the agent safely, use a throwaway network namespace: `sudo unshare --net bash`, then run the agent's functions. That keeps your real firewall untouched.
+
+## 12. Logs
+
+**Server (portal)**
+```bash
+cd /opt/baaknet
+sudo docker compose ps                         # container health
+sudo docker compose logs -f portal             # web app (logins, errors, agent syncs)
+sudo docker compose logs -f worker             # emails, offline detection
+sudo docker compose logs -f web                # nginx access / TLS
+sudo docker compose logs --tail=200 db         # MariaDB
+ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log
+```
+In the portal: **Firewall events** (per host and global), **Audit log**, and **Settings → Email delivery** (outbox, status and last error).
+
+**Client host (agent)**
+```bash
+journalctl -u baakruddho-agent -f                       # live log
+journalctl -u baakruddho-agent --since "1 hour ago"
+sudo python3 /opt/baakruddho/baakruddho-agent.py status # local inspection + state (JSON)
+sudo iptables -S ; sudo iptables -nvL --line-numbers    # current rules
+sudo iptables-save | grep -E '^:BR_|BR_'                # only Baak Ruddho chains
+```
+
+## 13. Troubleshooting
+
+| Symptom | Check / fix |
+|---|---|
+| `install.sh`: *Could not get lock /var/lib/apt/lists/lock* | Another package tool is running (Mint `mint-refresh-cache`, unattended-upgrades). The installer waits 10 minutes. If the process is stuck: `ps -o pid,etime,cmd -p <PID>`, then `sudo kill <PID>` |
+| `sudo: ./x.sh: command not found` / *Permission denied* | Exec bit lost (repo pushed from Windows): `chmod +x *.sh agent/*.sh`. Permanent fix in §14 |
+| Port already in use | `sudo ss -ltnp 'sport = :14135'`. Choose another port, or stop the other service |
+| Portal not healthy | `sudo docker compose ps` and `logs portal`. `db` must be *healthy*. Check free disk with `df -h` |
+| Browser warns about the certificate | Expected with self-signed. Use `reconfigure.sh --cert/--key` with a trusted certificate |
+| Google: *redirect_uri_mismatch* | The redirect URI in Google Cloud must equal `BAAKNET_PUBLIC_URL/auth/google/callback` exactly, including the port |
+| "x is not allowed to sign in" | Add the email or domain under Login allowlist, or create a local user |
+| Locked out after failed logins | Wait 10 minutes, or reset with `sudo ./baaknet-admin.sh set-password --email ...` |
+| No emails | Settings → *Send test email*. Look at the outbox error, then check SMTP host/port/TLS and that recipients exist |
+| Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
+| Agent: `CERTIFICATE_VERIFY_FAILED` | The portal certificate changed (`reconfigure.sh`). Re-enroll the agent |
+| Agent can't reach portal | `curl -v --cacert /etc/baakruddho/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
+| Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u baakruddho-agent`. It retries every 5 minutes |
+| `managed_tampered` alerts after another firewall restarts (Issabel, firewalld, ufw reload) | That tool rebuilt iptables and removed `BR_*` chains. Click **Re-apply all** on the host, or enable Settings → *Re-apply Baak Ruddho chains automatically* |
+| Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* |
+| Locked out of SSH after enabling the DROP | Use the console, or a session that is still open: `sudo iptables -D INPUT -j BR_BASE_END_IN`. Whitelist your SSH port in a profile, then Save baseline again |
+| Emergency: remove everything on a client | `sudo /opt/baakruddho/uninstall.sh --remove-chains` |
+
+## 14. Publishing changes from Windows (Git Bash)
+
+```bash
+cd /e/NewDocuments20261019/GitProjects/baaknet
+tar -xzf ~/Downloads/baaknet-<version>.tar.gz --strip-components=1 -C .
+git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh agent/install-agent.sh agent/uninstall.sh agent/baakruddho-agent.py
+git add -A && git commit -m "v<version>" && git push
+```
+`.gitattributes` keeps LF line endings, so the scripts run on Linux. Keep `git config --global core.autocrlf false`.
+
+## 15. Design decisions and assumptions
+
+1. **nginx** is the web-server container, not Apache, because it is lighter as a TLS reverse proxy. The stack is Python (FastAPI) and MariaDB, so it has no PHP.
+2. Profiles only **ACCEPT** traffic. Blocking comes from the baseline DROP or the host's own policy.
+3. **IPv4 only** for now. ip6tables is a candidate for a later version.
+4. Chain names carry a direction suffix, so one profile can cover INPUT and OUTPUT.
+5. The pull model means agents never accept inbound connections.
+6. The UI loads Bootstrap, Bootstrap Icons and Google Fonts from CDNs, so browsers need internet access. Agents don't.
+7. Install paths stay `/opt/baaknet` (server) and `/opt/baakruddho` (agent) across renames, so existing installs upgrade in place.

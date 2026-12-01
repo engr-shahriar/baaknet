@@ -1,4 +1,4 @@
-"""Baak Net Management - application entry point. Modules plug in via routers + NAV entries."""
+"""Baak SAL - application entry point. Modules plug in via routers + NAV entries."""
 from __future__ import annotations
 
 import datetime as dt
