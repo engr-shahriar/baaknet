@@ -20,5 +20,3 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .apply-item { cursor: pointer; margin: 0; }
 .apply-item:hover { background: #f3f7f9; }
 .apply-item:last-child { border-bottom: 0 !important; }
-.brand-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #ff4d55; font-size: 1.35rem; line-height: 1; vertical-align: -2px; }
-.brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }

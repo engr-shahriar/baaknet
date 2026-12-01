@@ -97,7 +97,7 @@ def queue_email(db: Session, subject: str, body: str, to: list[str] | None = Non
     to = to if to is not None else alert_recipients(db)
     if not to:
         return
-    db.add(EmailOutbox(to_addrs=",".join(to), subject=f"[Baak SAL] {subject}"[:255], body=body))
+    db.add(EmailOutbox(to_addrs=",".join(to), subject=f"[Baak Net] {subject}"[:255], body=body))
 
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:

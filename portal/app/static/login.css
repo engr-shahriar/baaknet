@@ -18,34 +18,28 @@ body::before { /* dotted grid */
 }
 .shell { position: relative; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; }
 .card {
-  width: 100%; max-width: 1040px; display: grid; grid-template-columns: 470px 1fr;
+  width: 100%; max-width: 1040px; display: grid; grid-template-columns: 425px 1fr;
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
   box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
 }
 
 /* ---------- left ---------- */
 .brand { background: linear-gradient(180deg, #0c1330 0%, #080d1d 100%); border-right: 1px solid var(--line); padding: 32px; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
-.logo { background: #000; border: 1px solid #2b3350; border-radius: 16px; padding: 24px 12px 16px; }
-/* Logo: বাক + waves are exactly as tall as the 3-line text block on the right */
-.logo-row { display: flex; align-items: stretch; gap: 8px; justify-content: center; }
-.mark { display: flex; align-items: center; gap: 4px; }
-.bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: var(--red); letter-spacing: -1px;
-      font-size: 80px; line-height: 0; height: 100%; }
-.bn { display: flex; align-items: center; transform: translateY(10px); }
-.wave { display: flex; align-items: center; gap: 2px; align-self: stretch; }
+.logo { background: #000; border: 1px solid #2b3350; border-radius: 16px; padding: 26px 22px 18px; }
+.logo-row { display: flex; align-items: center; gap: 6px; }
+.bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; font-size: 46px; line-height: 1; color: var(--red); letter-spacing: -1px; padding: 0 2px; }
+.wave { display: inline-flex; align-items: center; gap: 3px; height: 46px; }
 .wave i { display: block; width: 3px; border-radius: 2px; background: var(--red); animation: pulse 1.6s ease-in-out infinite; }
-.wave i:nth-child(1) { height: 38%; } .wave i:nth-child(2) { height: 72%; animation-delay: .15s; }
-.wave i:nth-child(3) { height: 100%; animation-delay: .3s; } .wave i:nth-child(4) { height: 66%; animation-delay: .45s; }
-.wave i:nth-child(5) { height: 34%; animation-delay: .6s; }
+.wave i:nth-child(1) { height: 30%; } .wave i:nth-child(2) { height: 65%; animation-delay: .15s; }
+.wave i:nth-child(3) { height: 100%; animation-delay: .3s; } .wave i:nth-child(4) { height: 60%; animation-delay: .45s; }
+.wave i:nth-child(5) { height: 35%; animation-delay: .6s; }
+.wave:last-of-type i:nth-child(1) { height: 35%; } .wave:last-of-type i:nth-child(5) { height: 30%; }
 @keyframes pulse { 50% { transform: scaleY(.55); opacity: .75; } }
 @media (prefers-reduced-motion: reduce) { .wave i { animation: none; } }
-.logo-text { display: flex; flex-direction: column; justify-content: center; }
-.logo-title { font-weight: 800; font-size: 26px; line-height: 1; color: #fff; letter-spacing: .5px; }
-.logo-sub { font-family: var(--mono); font-size: 8.5px; letter-spacing: .14em; color: var(--cyan); margin-top: 6px; white-space: nowrap; }
-.logo-by { font-family: var(--mono); font-size: 8px; color: #c9cfdd; margin-top: 5px; white-space: nowrap; }
-.logo-by a { color: #c9cfdd; text-decoration: none; }
-.logo-by a:hover { color: #fff; text-decoration: underline; }
-.ico { width: 10px; height: 10px; vertical-align: -1px; margin-right: 2px; }
+.logo-text { margin-left: 10px; }
+.logo-title { font-weight: 800; font-size: 30px; line-height: 1; color: #fff; }
+.logo-sub { font-family: var(--mono); font-size: 10px; letter-spacing: .22em; white-space: nowrap; color: var(--cyan); margin-top: 6px; }
+.logo-by { font-family: var(--mono); font-size: 9.5px; color: #c9cfdd; margin-top: 4px; }
 .logo-rule { height: 1px; background: #2b3350; margin: 18px 6px 12px; }
 .logo-tag { text-align: center; font-family: "Noto Serif", Georgia, serif; font-size: 14px; color: #e7e7e7; }
 .logo-tag span { color: var(--cyan); }
@@ -100,7 +94,6 @@ footer { margin-top: 26px; font-family: var(--mono); font-size: 12px; color: #a0
   .brand { border-right: 0; border-bottom: 1px solid var(--line); padding: 24px; }
   .signin { padding: 24px; }
   .lands { grid-template-columns: 1fr; }
-  .logo-row { zoom: .86; }
+  .bn { font-size: 38px; } .logo-title { font-size: 25px; } .wave { height: 38px; }
 }
 .brand-foot .chips .hl { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 480px) { .logo-row { zoom: .72; } .brand { padding: 18px; } }
