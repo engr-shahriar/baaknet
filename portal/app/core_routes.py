@@ -364,7 +364,7 @@ async def settings_test_email(request: Request, user: User = Depends(require("se
         flash(request, "No recipients: add notification emails or give a role 'alerts.receive'.", "warning")
         return back("/admin/settings")
     try:
-        smtp_send(db, to, "[Baak Net] Test email", f"Test email sent by {user.email} from {config.public_url}.")
+        smtp_send(db, to, "[Baak SAL] Test email", f"Test email sent by {user.email} from {config.public_url}.")
         flash(request, f"Test email sent to {', '.join(to)}.")
     except Exception as exc:  # noqa: BLE001
         flash(request, f"Sending failed: {exc}", "danger")

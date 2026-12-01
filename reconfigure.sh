@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak Net Management - change the public address of an installed portal
+#  Baak SAL - change the public address of an installed portal
 #
 #  Use it when the portal is reached through a domain / NAT / port-forward, e.g.
 #    LAN 10.1.1.138:14135  <-- DNAT --  voicecloud.bol-online.com:14135
@@ -89,7 +89,7 @@ if [ "$SCHEME" = https ] && [ "$KEEP_CERT" = 0 ]; then
     for x in "${extras[@]}"; do [ -n "$x" ] && SAN="$SAN,$(san_item "$x")"; done
     openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
       -keyout "$INSTALL_DIR/certs/portal.key" -out "$INSTALL_DIR/certs/portal.crt" \
-      -subj "/CN=$DOMAIN/O=Baak Net Management" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+      -subj "/CN=$DOMAIN/O=Baak SAL" -addext "subjectAltName=$SAN" >/dev/null 2>&1
     chmod 644 "$INSTALL_DIR/certs/portal.crt"; chmod 600 "$INSTALL_DIR/certs/portal.key"
     echo "New self-signed certificate for: $SAN"
   fi

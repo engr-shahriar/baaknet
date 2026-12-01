@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Baak Ruddho agent - runs as root on each target host (Python 3.6+ standard library only).
 
-* Pulls its desired whitelist profiles from the Baak Net portal and applies them as
+* Pulls its desired whitelist profiles from the Baak SAL portal and applies them as
   sub-chains (BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>) jumped to from the built-in chains.
 * Watches iptables continuously and reports to the portal when anyone flushes, disables
   or modifies rules (the portal emails the admins).
@@ -306,7 +306,7 @@ def baseline_chains(b):
     if b.get("allow_portal"):
         portal_ips, portal_port = resolve_portal()
         for ip in portal_ips:
-            top.append(["-s", ip, "-m", "comment", "--comment", "Baak Net portal %s" % PORTAL["host"],
+            top.append(["-s", ip, "-m", "comment", "--comment", "Baak SAL portal %s" % PORTAL["host"],
                         "-j", "ACCEPT"])
     if b.get("loopback"):
         top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
@@ -319,7 +319,7 @@ def baseline_chains(b):
     if portal_ips:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
         out.append({"table": "filter", "parent": "OUTPUT", "name": BASE_TOP_OUT, "position": "top",
                     "rules": [["-d", ip, "-p", "tcp", "--dport", str(portal_port), "-m", "comment", "--comment",
-                               "Baak Net portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]})
+                               "Baak SAL portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]})
     mode = b.get("drop_mode", "off")
     if mode in ("auto", "always"):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",

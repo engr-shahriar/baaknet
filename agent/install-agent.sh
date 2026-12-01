@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baak Ruddho agent installer - served by the Baak Net portal with values filled in.
+# Baak Ruddho agent installer - served by the Baak SAL portal with values filled in.
 #   curl -fsSL 'https://PORTAL/agent/install.sh?token=TOKEN' | sudo bash
 set -euo pipefail
 

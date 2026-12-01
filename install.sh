@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak Net Management - server installer
+#  Baak SAL - server installer
 #  Module 1: Baak Ruddho (centralized iptables manager)
 #
 #  * Detects the OS (Debian / Ubuntu / Linux Mint / Pop!_OS ... and RHEL / Rocky /
@@ -53,7 +53,7 @@ SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS
 
 usage() {
 cat <<EOF
-Baak Net Management installer
+Baak SAL installer
 
   sudo ./install.sh [options]
 
@@ -120,11 +120,11 @@ rand() { head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c "${1:-48}
 
 echo -e "${C_B}"
 cat <<'BANNER'
-  ____              _      _   _      _
- | __ )  __ _  __ _| | __ | \ | | ___| |_
- |  _ \ / _` |/ _` | |/ / |  \| |/ _ \ __|   Baak Net Management
- | |_) | (_| | (_| |   <  | |\  |  __/ |_    Module 1: Baak Ruddho
- |____/ \__,_|\__,_|_|\_\ |_| \_|\___|\__|   (centralized iptables manager)
+  ____              _      ____    _    _
+ | __ )  __ _  __ _| | __ / ___|  / \  | |
+ |  _ \ / _` |/ _` | |/ / \___ \ / _ \ | |       Baak SAL - Secure, Access & Log
+ | |_) | (_| | (_| |   <   ___) / ___ \| |___    Module 1: Baak Ruddho
+ |____/ \__,_|\__,_|_|\_\ |____/_/   \_\_____|   (centralized iptables manager)
 BANNER
 echo -e "${C_0}"
 echo "Started : $(date -Is)"
@@ -303,7 +303,7 @@ case "${TLS_MODE_ENV:-$TLS_MODE}" in selfsigned|custom|https) NGINX_MODE="https"
 step "Checking port $PORT"
 if ss -ltnH "( sport = :$PORT )" 2>/dev/null | grep -q .; then
   if [ "$UPGRADE" = 1 ] && docker ps --format '{{.Names}} {{.Ports}}' | grep -q ":$PORT->"; then
-    ok "port $PORT is used by the existing Baak Net stack"
+    ok "port $PORT is used by the existing Baak SAL stack"
   else
     die "Port $PORT is already in use: $(ss -ltnpH "( sport = :$PORT )" | head -1)"
   fi
@@ -370,7 +370,7 @@ EOF
       [ -n "${DEFAULT_IP:-}" ] && [ "$DEFAULT_IP" != "$DOMAIN" ] && SAN="$SAN,IP:$DEFAULT_IP"
       openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
         -keyout "$INSTALL_DIR/certs/portal.key" -out "$INSTALL_DIR/certs/portal.crt" \
-        -subj "/CN=$DOMAIN/O=Baak Net Management" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+        -subj "/CN=$DOMAIN/O=Baak SAL" -addext "subjectAltName=$SAN" >/dev/null 2>&1
       chmod 644 "$INSTALL_DIR/certs/portal.crt"
       ok "self-signed certificate created for $SAN (agents pin it automatically)"
     fi
@@ -418,7 +418,7 @@ fi
 if [ "$SKIP_FIREWALL" = 0 ]; then
   step "Host firewall"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow "$BAAKNET_PORT/tcp" comment 'Baak Net portal' && ok "ufw: allowed $BAAKNET_PORT/tcp"
+    ufw allow "$BAAKNET_PORT/tcp" comment 'Baak SAL portal' && ok "ufw: allowed $BAAKNET_PORT/tcp"
   elif systemctl is-active --quiet firewalld 2>/dev/null; then
     firewall-cmd --permanent --add-port="$BAAKNET_PORT/tcp" && firewall-cmd --reload && ok "firewalld: allowed $BAAKNET_PORT/tcp"
   else
@@ -430,7 +430,7 @@ fi
 chown -R root:root "$INSTALL_DIR"
 echo
 echo -e "${C_G}=====================================================================${C_0}"
-echo -e "${C_G}  Baak Net Management is running${C_0}"
+echo -e "${C_G}  Baak SAL is running${C_0}"
 echo -e "${C_G}=====================================================================${C_0}"
 echo "  Portal URL          : $BAAKNET_PUBLIC_URL"
 echo "  Install directory   : $INSTALL_DIR   (docker compose -f $INSTALL_DIR/docker-compose.yml ps)"
