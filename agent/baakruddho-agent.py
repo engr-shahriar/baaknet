@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.2.1"
+VERSION = "1.3.1"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -342,6 +342,59 @@ def remove_jumps(table, name):
                 ipt(table, *args, check=False)
 
 
+def chain_rules(table):
+    """{chain: ['-A CHAIN ...', ...]} for one table, from iptables -S."""
+    out = {}
+    for line in ipt(table, "-S").stdout.splitlines():
+        if line.startswith("-A "):
+            out.setdefault(line.split()[1], []).append(line.strip())
+    return out
+
+
+def stops_traffic(rules, chain, seen=None):
+    """True if a catch-all DROP/REJECT is reachable inside a (non-managed) user chain."""
+    seen = seen or set()
+    if chain in seen or chain.startswith("BR_"):
+        return False
+    seen.add(chain)
+    for line in rules.get(chain, []):
+        if CATCHALL_RE.match(line):
+            return True
+        m = JUMP_RE.search(line)
+        if m and m.group(1) in rules and stops_traffic(rules, m.group(1), seen):
+            return True
+    return False
+
+
+def drop_point(rules, parent):
+    """1-based position of the first rule in parent that stops traffic, or None."""
+    for i, line in enumerate(rules.get(parent, []), 1):
+        if CATCHALL_RE.match(line):
+            return i
+        m = JUMP_RE.search(line)
+        if m and (m.group(1) == BASE_END or (m.group(1) in rules and stops_traffic(rules, m.group(1)))):
+            return i
+    return None
+
+
+def place_jump(table, parent, name):
+    """Ensure exactly one '-j name' in parent, appended but above the parent's drop point."""
+    rules = chain_rules(table)
+    jump = "-A %s -j %s" % (parent, name)
+    lines = rules.get(parent, [])
+    pos = [i for i, l in enumerate(lines, 1) if l == jump]
+    dp = drop_point(rules, parent)
+    if len(pos) == 1 and (dp is None or pos[0] < dp):
+        return
+    for _ in pos:
+        ipt(table, "-D", parent, "-j", name, check=False)
+    dp = drop_point(chain_rules(table), parent)
+    if dp:
+        ipt(table, "-I", parent, str(dp), "-j", name)
+    else:
+        ipt(table, "-A", parent, "-j", name)
+
+
 def apply_chains(chains):
     """Create/flush+fill managed chains atomically per table, ensure jumps, delete stale chains."""
     filt = parse(iptables_save()).get("filter", {"policies": {}, "rules": []})
@@ -366,12 +419,14 @@ def apply_chains(chains):
         payload.append("COMMIT")
     if payload:
         run(["iptables-restore", "--noflush"], data="\n".join(payload) + "\n")
-    # jumps: first profile ends up first in the parent chain; baseline top goes above all,
-    # baseline default DROP is kept as the very last rule of INPUT
+    # jumps: profiles are APPENDED to the parent chain in portal order (a newly added profile
+    # lands after the existing ones), but always above the first point where the parent stops
+    # traffic (its own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain
+    # that ends in DROP such as a hooked ISSABEL_INPUT) - a jump below that would never be hit.
+    # Baseline top goes above everything; baseline default DROP stays the very last INPUT rule.
     normal = [c for c in chains if c.get("position") not in ("top", "end")]
-    for c in reversed(normal):
-        if ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
-            ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
+    for c in normal:
+        place_jump(c["table"], c["parent"], c["name"])
     for c in chains:
         if c.get("position") == "top" and ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
             ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])

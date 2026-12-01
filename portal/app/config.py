@@ -10,7 +10,7 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "1.3.0"
+        self.version = "1.3.1"
         self.database_url = e("DATABASE_URL", "sqlite:///./baaknet-dev.db")
         self.secret_key = e("BAAKNET_SECRET_KEY", "dev-insecure-change-me")
         self.public_url = e("BAAKNET_PUBLIC_URL", "http://localhost:8000").rstrip("/")

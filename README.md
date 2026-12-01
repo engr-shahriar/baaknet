@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.3.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.3.1 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -48,7 +48,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.3.0** | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
+| **1.3.1** | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
+| 1.3.0 | 2026-12-02 | Renamed the portal **বাক SAL — Secure, Access & Log**. Login logo: বাক and the sound waves are exactly as tall as the 3 text lines; clickable GitHub/LinkedIn line; "Baak — Network Management"; *Centralized FW* links to the repo. Navbar shows বাক SAL. The README is now a full handbook |
 | 1.2.1 | 2026-12-01 | *Auto* default DROP looks only at INPUT itself; drops inside other chains (e.g. an unhooked `ISSABEL_INPUT`) and narrow drops (`-s x -j DROP`) don't count. **Portal unlock rule**: the agent resolves the portal domain and allows it first in INPUT, opens OUTPUT to it, and re-resolves when the IP changes. No more false "no DROP" alert at agent start |
 | 1.2.0 | 2026-12-01 | Per-host **baseline** (`BR_BASE_TOP_IN`: loopback, RELATED,ESTABLISHED, ICMP; `BR_BASE_END_IN`: default DROP kept last; modes Auto/Always/Off). SSH lockout warning. **Apply from the host page** with checkboxes, select-all and a filter. The profile page lists its hosts |
 | 1.1.1 | 2026-12-01 | Agent: DROP/REJECT in sub-chains reached from INPUT counts as protected (Issabel, ufw, fail2ban) |
@@ -110,10 +111,13 @@ Afterwards, create your own superadmin (see [§7](#7-login-local-superadmins-and
 
 ```bash
 cd ~/baaknet
-git pull
+git fetch origin
+git reset --hard origin/main  # the checkout is a copy of GitHub; this also clears chmod-only "local changes"
 chmod +x *.sh agent/*.sh
 sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, rebuilds, keeps data
 ```
+
+`git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New database columns are added automatically at start.
 - The agent program is served by the portal, so after a portal upgrade, upgrade the agents too (see [§9](#9-client-hosts-agent-upgrade)).
@@ -217,6 +221,7 @@ If the portal's address or certificate changed, click **Re-enroll agent** on the
 - A **profile** is an ordered list of ACCEPT rules. Rules are grouped by table and chain, and each group becomes one chain, `BR_<SLUG>_<IN|OUT|FWD|PRE|POST>`. The slug is the profile name in capitals, at most 18 characters, because iptables limits names to 28.
 - **Applying** a profile to a host freezes a *snapshot* of its rules for that host. Editing the profile later shows "vN available" on those hosts. Nothing changes on a server until someone clicks **Push** (per host, or *Push to all hosts* on the profile).
 - Every change raises the host's **desired revision**.
+- **Order in the parent chain** (e.g. INPUT): `BR_BASE_TOP_IN` first, then your own existing rules, then the profile jumps **appended** in the order they were applied (a newly added profile goes after the existing ones), then `BR_BASE_END_IN` (default DROP) last. A profile jump is never placed below a rule that stops traffic (a catch-all DROP/REJECT in INPUT, or a jump into a chain that ends in DROP such as a hooked `ISSABEL_INPUT`); if it is found there, the agent moves it up.
 
 ### 10.2 Agent cycle (every `agent_poll_seconds`, default 15 s)
 1. **Inspect** with `iptables-save` (counters stripped). Chains matching the ignore regex (Docker, Kubernetes, CNI, fail2ban by default) are left out of change detection.
@@ -382,6 +387,8 @@ sudo iptables-save | grep -E '^:BR_|BR_'                # only Baak Ruddho chain
 | No emails | Settings → *Send test email*. Look at the outbox error, then check SMTP host/port/TLS and that recipients exist |
 | Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
 | Agent: `CERTIFICATE_VERIFY_FAILED` | The portal certificate changed (`reconfigure.sh`). Re-enroll the agent |
+| Host has profile chains but no `BR_BASE_TOP_IN` / `BR_BASE_END_IN` (no RELATED,ESTABLISHED, no default DROP) | The agent or the portal is older than 1.2.0. Upgrade the portal (§5), then the agent (§9), and check `python3 /opt/baakruddho/baakruddho-agent.py version`. Then check the Baseline card on the host page |
+| Agent behind NAT | Works: the agent only makes outgoing HTTPS calls to the portal, and the portal never connects to the agent. The host only needs to resolve and reach `BAAKNET_PUBLIC_URL`. The host's IP in the portal is a label; the portal sees the NAT's public IP |
 | Agent can't reach portal | `curl -v --cacert /etc/baakruddho/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
 | Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u baakruddho-agent`. It retries every 5 minutes |
 | `managed_tampered` alerts after another firewall restarts (Issabel, firewalld, ufw reload) | That tool rebuilt iptables and removed `BR_*` chains. Click **Re-apply all** on the host, or enable Settings → *Re-apply Baak Ruddho chains automatically* |
