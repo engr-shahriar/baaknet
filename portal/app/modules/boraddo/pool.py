@@ -1,0 +1,375 @@
+"""Number pool: prefixes, number / value checks and the search.
+
+Only numbers somebody has set have a row (`boraddo_numbers`); every other number of a prefix is Free. A search
+therefore walks the virtual pool (a range or the numbers containing some digits) and merges the stored rows in.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from collections import OrderedDict
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...core import get_setting, set_setting, to_local
+from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, utcnow
+
+STATUSES = ("free", "prebooked", "allotted", "discontinued")
+STATUS_LABELS = {"free": "Free", "prebooked": "Prebooked", "allotted": "Allotted", "discontinued": "Discontinued"}
+STATUS_BADGES = {"free": "text-bg-success", "prebooked": "text-bg-warning", "allotted": "text-bg-primary",
+                 "discontinued": "text-bg-secondary"}
+_STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "prebook": "prebooked", "pre-book": "prebooked",
+                   "booked": "prebooked", "alloted": "allotted", "allot": "allotted", "allocated": "allotted",
+                   "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
+FIELDS = ("status", "client", "status_by", "status_on", "remarks")
+FIELD_LABELS = {"status": "Status", "client": "Client name", "status_by": "By", "status_on": "On", "remarks": "Remarks"}
+FIELD_MAX = {"client": 255, "status_by": 128, "remarks": 2000}
+MAX_SUFFIX = 7          # digits after the prefix: at most 10 million numbers per prefix
+PER_PAGE = (50, 100, 250, 500)
+
+
+class PoolError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Prefix:
+    prefix: str
+    length: int
+    name: str = ""
+
+    @property
+    def suffix_len(self) -> int:
+        return self.length - len(self.prefix)
+
+    @property
+    def size(self) -> int:
+        return 10 ** self.suffix_len
+
+    def number(self, n: int) -> str:
+        return f"{self.prefix}{n:0{self.suffix_len}d}"
+
+    @property
+    def first(self) -> str:
+        return self.number(0)
+
+    @property
+    def last(self) -> str:
+        return self.number(self.size - 1)
+
+    def owns(self, number: str) -> bool:
+        return len(number) == self.length and number.isdigit() and number.startswith(self.prefix)
+
+    def label(self) -> str:
+        return f"{self.prefix}{'X' * self.suffix_len}" + (f" ({self.name})" if self.name else "")
+
+
+# ------------------------------------------------------------------ prefixes (Settings)
+def prefixes(db: Session) -> list[Prefix]:
+    try:
+        raw = json.loads(get_setting(db, "boraddo_prefixes") or "[]")
+    except ValueError:
+        raw = []
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        try:
+            p = Prefix(str(r["prefix"]), int(r["length"]), str(r.get("name", "")))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if p.prefix.isdigit() and 0 < p.suffix_len <= MAX_SUFFIX:
+            out.append(p)
+    return sorted(out, key=lambda p: (p.prefix, p.length))
+
+
+def save_prefixes(db: Session, items: list[Prefix]) -> None:
+    set_setting(db, "boraddo_prefixes", json.dumps([{"prefix": p.prefix, "length": p.length, "name": p.name}
+                                                    for p in sorted(items, key=lambda p: (p.prefix, p.length))]))
+
+
+def check_prefix(prefix: str, length: str | int, existing: list[Prefix]) -> Prefix:
+    prefix = re.sub(r"\s", "", str(prefix or ""))
+    if not prefix.isdigit():
+        raise PoolError("The prefix must be digits only, e.g. 09609.")
+    try:
+        length = int(length)
+    except (TypeError, ValueError):
+        raise PoolError("The number length must be a whole number, e.g. 11.") from None
+    suffix = length - len(prefix)
+    if suffix < 1:
+        raise PoolError(f"A number of {length} digits leaves no subscriber digits after the prefix {prefix}.")
+    if suffix > MAX_SUFFIX:
+        raise PoolError(f"At most {MAX_SUFFIX} subscriber digits after the prefix ({10 ** MAX_SUFFIX:,} numbers). "
+                        f"Use a longer prefix, e.g. {prefix}0 … {prefix}9 as separate prefixes.")
+    for p in existing:
+        if p.length == length and (p.prefix.startswith(prefix) or prefix.startswith(p.prefix)):
+            raise PoolError(f"{prefix} overlaps the existing prefix {p.prefix} (same length {length}).")
+    return Prefix(prefix, length)
+
+
+def prefix_of(pfx: list[Prefix], number: str) -> Prefix | None:
+    best = None
+    for p in pfx:
+        if p.owns(number) and (best is None or len(p.prefix) > len(best.prefix)):
+            best = p
+    return best
+
+
+def clean_number(v: str) -> str:
+    return re.sub(r"[\s\-./()]", "", str(v or "")).lstrip("+")
+
+
+# ------------------------------------------------------------------ values
+def parse_status(v: str) -> str | None:
+    v = re.sub(r"\s+", " ", str(v or "").strip().lower())
+    v = _STATUS_ALIASES.get(v, v)
+    return v if v in STATUSES else None
+
+
+def parse_date(v) -> dt.date | None:
+    """'' -> None; 2026-12-03, 03/12/2026, 03-12-2026, 03.12.2026, 2026/12/03 -> date; else PoolError."""
+    if isinstance(v, dt.date):
+        return v
+    v = str(v or "").strip()
+    if not v:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y/%m/%d", "%d-%b-%Y", "%d %b %Y"):
+        try:
+            return dt.datetime.strptime(v, fmt).date()
+        except ValueError:
+            pass
+    raise PoolError(f"'{v}' is not a date (use YYYY-MM-DD or DD/MM/YYYY)")
+
+
+def today() -> dt.date:
+    return to_local(utcnow())[0].date()
+
+
+def username(email: str) -> str:
+    return (email or "").split("@", 1)[0]
+
+
+def clean_value(field: str, v) -> str:
+    """Normalise one field value as stored in a request ('' allowed = empty). Raises PoolError."""
+    if field == "status":
+        s = parse_status(v)
+        if s is None:
+            raise PoolError(f"unknown status '{v}' (Free, Prebooked, Allotted or Discontinued)")
+        return s
+    if field == "status_on":
+        d = parse_date(v)
+        return d.isoformat() if d else ""
+    return re.sub(r"[\r\n\t]+", " ", str(v or "")).strip()[:FIELD_MAX.get(field, 255)]
+
+
+def values_of(row: BoraddoNumber | None) -> dict:
+    if row is None:
+        return {"status": "free", "client": "", "status_by": "", "status_on": "", "remarks": ""}
+    return {"status": row.status, "client": row.client or "", "status_by": row.status_by or "",
+            "status_on": row.status_on.isoformat() if row.status_on else "", "remarks": row.remarks or ""}
+
+
+def rows_for(db: Session, numbers: list[str]) -> dict[str, BoraddoNumber]:
+    out: dict[str, BoraddoNumber] = {}
+    for i in range(0, len(numbers), 500):
+        for r in db.scalars(select(BoraddoNumber).where(BoraddoNumber.number.in_(numbers[i:i + 500]))):
+            out[r.number] = r
+    return out
+
+
+def locked(db: Session, numbers: list[str]) -> dict[str, int]:
+    """number -> id of the pending request that holds it."""
+    out: dict[str, int] = {}
+    for i in range(0, len(numbers), 500):
+        q = (select(BoraddoRequestItem.number, BoraddoRequestItem.request_id)
+             .join(BoraddoRequest, BoraddoRequest.id == BoraddoRequestItem.request_id)
+             .where(BoraddoRequest.status == "pending", BoraddoRequestItem.number.in_(numbers[i:i + 500])))
+        for num, rid in db.execute(q):
+            out[num] = rid
+    return out
+
+
+# ------------------------------------------------------------------ search
+FILTER_KEYS = ("fn", "fs", "fc", "fb", "fo", "fr")   # number, status, client, by, on, remarks
+
+
+@dataclass
+class Search:
+    prefix: Prefix
+    f1: str = ""
+    f2: str = ""
+    filters: dict | None = None
+
+    def __post_init__(self):
+        self.filters = {k: str((self.filters or {}).get(k, "") or "").strip() for k in FILTER_KEYS}
+        self.crit = self._criterion()
+
+    # --- what the two fields mean
+    def _norm(self, v: str) -> str:
+        d = re.sub(r"\D", "", v or "")
+        p = self.prefix
+        if len(d) == p.length and d.startswith(p.prefix):
+            return d[len(p.prefix):]
+        return d
+
+    def _criterion(self) -> tuple:
+        p = self.prefix
+        if re.search(r"[^\d\s\-./()+]", (self.f1 or "") + (self.f2 or "")):
+            raise PoolError("Search fields take digits only.")
+        a, b = self._norm(self.f1), self._norm(self.f2)
+        if a and b:
+            if len(a) > p.suffix_len or len(b) > p.suffix_len:
+                raise PoolError(f"For a range give the {p.suffix_len} subscriber digits after {p.prefix} "
+                                f"(or full {p.length}-digit numbers) in both fields.")
+            lo, hi = sorted((int(a), int(b)))
+            return ("range", lo, hi)
+        s = a or b
+        if not s:
+            return ("range", 0, p.size - 1)
+        if len(s) > p.length:
+            raise PoolError(f"Numbers of this prefix have {p.length} digits.")
+        if len(s) > p.suffix_len:
+            return ("full", s)
+        return ("contains", s)
+
+    def describe(self) -> str:
+        p, c = self.prefix, self.crit
+        if c[0] == "range":
+            if c[1] == 0 and c[2] == p.size - 1:
+                return f"whole pool {p.first} – {p.last}"
+            return f"range {p.number(c[1])} – {p.number(c[2])}"
+        if c[0] == "contains":
+            return f"numbers with {c[1]} after {p.prefix}"
+        return f"numbers containing {c[1]}"
+
+    def matches(self, number: str) -> bool:
+        p, c = self.prefix, self.crit
+        if not p.owns(number):
+            return False
+        if c[0] == "range":
+            return c[1] <= int(number[len(p.prefix):]) <= c[2]
+        if c[0] == "contains":
+            return c[1] in number[len(p.prefix):]
+        return c[1] in number
+
+    def candidates(self):
+        """Sorted subscriber parts (ints) of the virtual pool part (range object or cached list)."""
+        p, c = self.prefix, self.crit
+        if c[0] == "range":
+            return range(c[1], c[2] + 1)
+        key = (p.prefix, p.length, c)
+        hit = _CACHE.get(key)
+        if hit is not None:
+            _CACHE.move_to_end(key)
+            return hit
+        fmt = f"{{:0{p.suffix_len}d}}".format
+        s = c[1]
+        if c[0] == "contains":
+            out = [n for n in range(p.size) if s in fmt(n)]
+        else:
+            pre = p.prefix
+            out = [n for n in range(p.size) if s in pre + fmt(n)]
+        _CACHE[key] = out
+        while len(_CACHE) > 8:
+            _CACHE.popitem(last=False)
+        return out
+
+    def stored(self, db: Session) -> dict[int, BoraddoNumber]:
+        p, c = self.prefix, self.crit
+        q = select(BoraddoNumber).where(BoraddoNumber.prefix == p.prefix)
+        if c[0] == "range":
+            q = q.where(BoraddoNumber.number >= p.number(c[1]), BoraddoNumber.number <= p.number(c[2]))
+        else:
+            q = q.where(BoraddoNumber.number.like(f"%{c[1]}%"))
+        cut = len(p.prefix)
+        return {int(r.number[cut:]): r for r in db.scalars(q) if self.matches(r.number)}
+
+    # --- column filters
+    @property
+    def free_can_pass(self) -> bool:
+        f = self.filters
+        return f["fs"] in ("", "free") and not (f["fc"] or f["fb"] or f["fo"] or f["fr"])
+
+    def row_passes(self, row: BoraddoNumber) -> bool:
+        f = self.filters
+        if f["fs"] == "booked":
+            if row.status == "free":
+                return False
+        elif f["fs"] and row.status != f["fs"]:
+            return False
+        for key, val in (("fc", row.client), ("fb", row.status_by), ("fr", row.remarks)):
+            if f[key] and f[key].lower() not in (val or "").lower():
+                return False
+        if f["fo"] and f["fo"] not in (row.status_on.isoformat() if row.status_on else ""):
+            return False
+        return True
+
+    def result(self, db: Session):
+        """(sorted sequence of subscriber ints, stored rows by int)."""
+        rows = self.stored(db)
+        fn = re.sub(r"\D", "", self.filters["fn"])
+        p = self.prefix
+        if self.free_can_pass:
+            cand = self.candidates()
+            if not fn and not self.filters["fs"]:
+                return cand, rows
+            out = []
+            for n in cand:
+                r = rows.get(n)
+                if r is not None:
+                    if not self.row_passes(r):
+                        continue
+                if fn and fn not in p.number(n):
+                    continue
+                out.append(n)
+            return out, rows
+        out = sorted(n for n, r in rows.items() if self.row_passes(r) and (not fn or fn in r.number))
+        return out, rows
+
+    def page(self, db: Session, page: int = 1, per: int = 100) -> dict:
+        seq, rows = self.result(db)
+        total = len(seq)
+        pages = max(1, -(-total // per))
+        page = min(max(1, page), pages)
+        part = seq[(page - 1) * per: page * per]
+        p = self.prefix
+        items = [(p.number(n), rows.get(n)) for n in part]
+        nums = [n for n, _ in items]
+        lock = locked(db, nums) if nums else {}
+        # status counts for the searched part of the pool (before the column filters)
+        counts = {s: 0 for s in STATUSES}
+        for r in rows.values():
+            counts[r.status if r.status in counts else "free"] += 1
+        counts["free"] += len(self.candidates()) - len(rows)
+        return {"total": total, "page": page, "pages": pages, "per": per, "items": items, "locked": lock,
+                "counts": counts, "pool": len(self.candidates())}
+
+    def numbers(self, db: Session, limit: int) -> tuple[list[str], int]:
+        """Every number of the result (at most `limit`) and the full count."""
+        seq, _ = self.result(db)
+        p = self.prefix
+        return [p.number(n) for n in seq[:limit]], len(seq)
+
+    def iter_rows(self, db: Session, limit: int):
+        seq, rows = self.result(db)
+        p = self.prefix
+        for n in seq[:limit]:
+            yield p.number(n), rows.get(n)
+
+
+_CACHE: "OrderedDict[tuple, list[int]]" = OrderedDict()
+
+
+def pool_counts(db: Session, p: Prefix) -> dict:
+    """Status counts of a whole prefix (dashboard)."""
+    from sqlalchemy import func
+    counts = {s: 0 for s in STATUSES}
+    stored = 0
+    for status, n in db.execute(select(BoraddoNumber.status, func.count()).where(BoraddoNumber.prefix == p.prefix)
+                                .group_by(BoraddoNumber.status)):
+        counts[status if status in counts else "free"] += n
+        stored += n
+    counts["free"] += p.size - stored
+    return counts

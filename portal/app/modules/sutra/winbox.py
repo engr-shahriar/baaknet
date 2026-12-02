@@ -49,6 +49,21 @@ async def stop(gw_id: str) -> None:
         pass  # the gateway also ends desktops on its own when guacd leaves
 
 
+_STATS: dict = {"at": 0.0, "memory": {}}
+
+
+def memory_of(gw_id: str) -> int:
+    """Resident memory of one WinBox desktop on the gateway (asked at most every 10 s)."""
+    import time
+    if time.time() - _STATS["at"] > 10:
+        _STATS["at"] = time.time()
+        try:
+            _STATS["memory"] = _call("/stats", None, 3).get("memory", {})
+        except WinboxError:
+            _STATS["memory"] = {}
+    return int(_STATS["memory"].get(gw_id, 0))
+
+
 def health() -> dict:
     try:
         return _call("/health", None, 5)

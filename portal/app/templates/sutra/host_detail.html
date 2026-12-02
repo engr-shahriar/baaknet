@@ -45,7 +45,7 @@
 {% for g, scope in grants %}<tr class="{{ '' if scope == 'this host' else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','connect':'text-bg-primary','manage':'text-bg-warning'}[g.level] }}">{{ g.level }}</span></td><td class="small">{{ g.protocols|upper }}</td><td class="small">{{ scope }}</td>
 <td class="text-end">{% if scope == 'this host' %}<form method="post" action="/sutra/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this grant?')">{{ csrf_field() }}<input type="hidden" name="return_to" value="/sutra/hosts/{{ h.id }}"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>{% else %}<span class="small">inherited</span>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="small text-secondary p-3">No grants. Only roles with the global Baak Sutra permissions reach this host.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="5" class="small text-secondary p-3">No grants. Only roles with the global Baakkalap permissions reach this host.</td></tr>{% endfor %}
 </tbody></table></div>
 <form method="post" action="/sutra/access/grants" class="border-top p-3 row g-2">{{ csrf_field() }}
   <input type="hidden" name="return_to" value="/sutra/hosts/{{ h.id }}"><input type="hidden" name="host_choice" value="h{{ h.id }}">

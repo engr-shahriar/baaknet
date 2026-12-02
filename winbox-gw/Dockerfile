@@ -1,4 +1,4 @@
-# Baak Sutra WinBox gateway: WinBox for Linux (downloaded from mikrotik.com at start) on per-session virtual
+# Baakkalap WinBox gateway: WinBox for Linux (downloaded from mikrotik.com at start) on per-session virtual
 # screens (Xvfb + matchbox), shared over VNC (x11vnc) to guacd. See gateway.py.
 FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \

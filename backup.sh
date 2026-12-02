@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  Baak SAL - full server backup: MariaDB dump + .env + certificates + stored
-#  portal backups (+ Baak Sutra session logs with --with-session-logs), in one tar.gz.
+#  portal backups (+ Baakkalap session logs with --with-session-logs), in one tar.gz.
 #  Use restore.sh to restore it.
 #
 #    sudo ./backup.sh                         # -> /var/backups/baaknet/baaksal-server-<ts>.tar.gz

@@ -54,7 +54,7 @@ if "ruddho" in config.modules:
         {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     ])
 
-# ---- Module 2: Baak Sutra (installed when BAAKNET_MODULES contains "sutra")
+# ---- Module 2: Baakkalap (installed when BAAKNET_MODULES contains "sutra")
 if "sutra" in config.modules:
     from .modules.sutra import routes as sutra_routes
     from .modules.sutra.access import nav_hook as _sutra_scoped
@@ -66,6 +66,17 @@ if "sutra" in config.modules:
         {"section": "sutra", "label": "My credentials", "url": "/sutra/credentials", "perm_any": ["sutra.connect", "sutra.scoped"], "icon": "key"},
         {"section": "sutra", "label": "Sessions & logs", "url": "/sutra/sessions", "perm_any": ["sutra.connect", "sutra.scoped", "sutra.sessions.manage", "sutra.logs.view"], "icon": "clock-history"},
         {"section": "sutra", "label": "Host groups & access", "url": "/sutra/access", "perm": "sutra.access.manage", "icon": "diagram-2"},
+    ])
+
+# ---- Module 3: Baak Boraddo (installed when BAAKNET_MODULES contains "boraddo")
+if "boraddo" in config.modules:
+    from .modules.boraddo import routes as boraddo_routes
+    app.include_router(boraddo_routes.router)
+    NAV.extend([
+        {"section": "boraddo", "label": "Search & book", "url": "/boraddo", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "search"},
+        {"section": "boraddo", "label": "Change requests", "url": "/boraddo/requests", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "check2-square"},
+        {"section": "boraddo", "label": "Import / export CSV", "url": "/boraddo/transfer", "perm_any": ["boraddo.view", "boraddo.import"], "icon": "filetype-csv"},
+        {"section": "boraddo", "label": "Prefixes & approvers", "url": "/boraddo/settings", "perm": "boraddo.settings", "icon": "sliders"},
     ])
 
 # ---- Administration (common to every module)
@@ -129,4 +140,4 @@ def favicon():
 def healthz():
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
-    return {"status": "ok", "time": dt.datetime.utcnow().isoformat() + "Z"}
+    return {"status": "ok", "version": config.version, "time": dt.datetime.utcnow().isoformat() + "Z"}

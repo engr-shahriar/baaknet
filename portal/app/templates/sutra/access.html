@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_subject_picker.html" import subject_picker %}
 {% block content %}
-<h1 class="h4 mb-3"><i class="bi bi-diagram-3"></i> Host groups &amp; access <small class="text-secondary fs-6">Baak Sutra</small></h1>
+<h1 class="h4 mb-3"><i class="bi bi-diagram-3"></i> Host groups &amp; access <small class="text-secondary fs-6">Baakkalap</small></h1>
 <div class="alert alert-light border small mb-3"><b>How access works.</b> Role permissions (Administration → Roles) cover <i>all</i> remote hosts:
 <code>sutra.hosts.view</code>, <code>sutra.connect</code>, <code>sutra.hosts.manage</code>. Grants below give a role, user group, domain or single user rights on
 <i>some</i> hosts only: <b>view</b> &lt; <b>connect</b> &lt; <b>manage</b> (connect + edit the host), limited to the ticked protocols.
@@ -39,7 +39,7 @@ Saved logins are never shared: each user's credentials stay private to that user
 <td><span class="badge {{ {'view':'text-bg-secondary','connect':'text-bg-primary','manage':'text-bg-warning'}[g.level] }}">{{ g.level }}</span></td>
 <td class="small">{{ g.protocols|upper }}</td><td class="small">{{ scope }}</td><td class="small text-secondary">{{ g.created_by }}</td>
 <td class="text-end"><form method="post" action="/sutra/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this grant?')">{{ csrf_field() }}<button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form></td></tr>
-{% else %}<tr><td colspan="6" class="small text-secondary p-3">No grants yet. Only roles with the global Baak Sutra permissions can reach hosts.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="6" class="small text-secondary p-3">No grants yet. Only roles with the global Baakkalap permissions can reach hosts.</td></tr>{% endfor %}
 </tbody></table></div>
 <form method="post" action="/sutra/access/grants" class="border-top p-3 row g-2">{{ csrf_field() }}
   <div class="col-md-6">{{ subject_picker() }}</div>

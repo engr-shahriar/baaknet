@@ -59,8 +59,8 @@ BIND="0.0.0.0"
 NON_INTERACTIVE=0
 SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
-MODULES_ARG=""       # all | ruddho | sutra | none (asked on every run when not given)
-WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (asked with Baak Sutra when not given)
+MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo (asked on every run when not given)
+WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (asked with Baakkalap when not given)
 
 usage() {
 cat <<EOF
@@ -79,11 +79,12 @@ Baak SAL installer
   --bind IP                Address to publish the port on (default 0.0.0.0)
   --install-dir DIR        Where the stack lives (default /opt/baaknet)
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
-  --modules WHICH          all | ruddho | sutra | none   (asked on every run when not given)
-                             ruddho = Baak Ruddho (Securing Remote Host, iptables manager)
-                             sutra  = Baak Sutra  (Accessing Remote Host, SSH / RDP / VNC in the browser)
-                             none   = Administration only. Administration is always installed.
-  --winbox yes|no          Baak Sutra: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
+  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo (asked on every run when not given)
+                             ruddho  = Baak Ruddho  (Securing Remote Host, iptables manager)
+                             sutra   = Baakkalap    (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
+                             boraddo = Baak Boraddo (Search, Book, Allot: number pool booking)
+                             none    = Administration only. Administration is always installed.
+  --winbox yes|no          Baakkalap: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
   --skip-firewall          Do not open the port in ufw / firewalld
   -y, --yes                Non-interactive (use flags / defaults, no questions)
   -h, --help               This help
@@ -317,43 +318,61 @@ else
 fi
 
 # ----------------------------------------------------------------- modules (asked on every run)
-normalize_modules() {  # "all" / "1" / "ruddho,sutra" ... -> "ruddho,sutra" | "ruddho" | "sutra" | "" ; "?" when invalid
-  local v; v="$(echo "$1" | tr 'A-Z' 'a-z' | tr -d ' ')"
-  case "$v" in
-    1|all|both|ruddho,sutra|sutra,ruddho) echo "ruddho,sutra";;
-    2|ruddho|baakruddho|module1) echo "ruddho";;
-    3|sutra|baaksutra|module2) echo "sutra";;
-    4|none|admin|administration) echo "";;
-    *) echo "?";;
+normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,boraddo" (any subset, fixed order) | "" ; "?" when invalid
+  local v t r="" s="" b="" bad=""
+  v="$(echo "$1" | tr 'A-Z' 'a-z' | tr ',;+' '   ')"
+  case "$(echo "$v" | tr -d ' ')" in
+    a|all) echo "ruddho,sutra,boraddo"; return;;
+    n|0|none|admin|administration) echo ""; return;;
+    both) echo "ruddho,sutra"; return;;   # 2.x wording
+    "") echo "?"; return;;
   esac
+  for t in $v; do
+    case "$t" in
+      1|ruddho|baakruddho|module1) r=1;;
+      2|sutra|baakkalap|kalap|baaksutra|module2) s=1;;
+      3|boraddo|baakboraddo|module3) b=1;;
+      *) bad=1;;
+    esac
+  done
+  [ -n "$bad" ] && { echo "?"; return; }
+  echo "${r:+ruddho,}${s:+sutra,}${b:+boraddo,}" | sed 's/,$//'
+}
+modules_label() {  # "ruddho,boraddo" -> "Baak Ruddho + Baak Boraddo"
+  local out=""
+  case ",$1," in *,ruddho,*) out="Baak Ruddho";; esac
+  case ",$1," in *,sutra,*) out="${out:+$out + }Baakkalap";; esac
+  case ",$1," in *,boraddo,*) out="${out:+$out + }Baak Boraddo";; esac
+  echo "${out:-none}"
+}
+modules_numbers() {  # "ruddho,boraddo" -> "1,3" (default answer of the question)
+  local out=""
+  case ",$1," in *,ruddho,*) out="1";; esac
+  case ",$1," in *,sutra,*) out="${out:+$out,}2";; esac
+  case ",$1," in *,boraddo,*) out="${out:+$out,}3";; esac
+  echo "${out:-none}"
 }
 step "Modules"
-CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra}"
-case "$CURRENT_MODULES" in ruddho,sutra|sutra,ruddho) DEF_CHOICE=1;; ruddho) DEF_CHOICE=2;; sutra) DEF_CHOICE=3;; *) DEF_CHOICE=4;; esac
+CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo}"
 if [ -n "$MODULES_ARG" ]; then
   MODULES="$(normalize_modules "$MODULES_ARG")"
-  [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | ruddho | sutra | none)"
+  [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | none | ruddho,sutra,boraddo or a part of it)"
 elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
-  MODULES="$(normalize_modules "$DEF_CHOICE")"
+  MODULES="$CURRENT_MODULES"
 else
   echo "  Which modules should this server run? Administration (users, roles, settings, backup, audit) is always installed."
-  echo "    1) All modules: Baak Ruddho + Baak Sutra"
-  echo "    2) Baak Ruddho  - Securing Remote Host (centralized iptables manager with agents)"
-  echo "    3) Baak Sutra   - Accessing Remote Host (SSH / RDP / VNC in the browser, session logs)"
-  echo "    4) None         - Administration only"
+  echo "    1) Baak Ruddho   - Securing Remote Host (centralized iptables manager with agents)"
+  echo "    2) Baakkalap     - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
+  echo "    3) Baak Boraddo  - Search, Book, Allot (number pool booking with approval)"
+  echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current / default: $(modules_label "$CURRENT_MODULES")"
   while :; do
-    MOD_CHOICE=""; ask MOD_CHOICE "Choose 1-4" "$DEF_CHOICE"
+    MOD_CHOICE=""; ask MOD_CHOICE "Modules" "$(modules_numbers "$CURRENT_MODULES")"
     MODULES="$(normalize_modules "$MOD_CHOICE")"
     [ "$MODULES" != "?" ] && break
-    warn "Please answer 1, 2, 3 or 4"
+    warn "Please answer numbers 1-3 (e.g. 1,2,3), all or none"
   done
 fi
-case "$MODULES" in
-  ruddho,sutra) ok "modules: Baak Ruddho + Baak Sutra (+ Administration)";;
-  ruddho) ok "module: Baak Ruddho (+ Administration)";;
-  sutra) ok "module: Baak Sutra (+ Administration)";;
-  *) ok "Administration only (no module)";;
-esac
+if [ -n "$MODULES" ]; then ok "modules: $(modules_label "$MODULES") (+ Administration)"; else ok "Administration only (no module)"; fi
 if [ "$UPGRADE" = 1 ] && [ "$MODULES" != "$CURRENT_MODULES" ]; then
   warn "module choice changed from '${CURRENT_MODULES:-none}' to '${MODULES:-none}': data of a switched-off module stays in the database and comes back when you enable it again"
 fi
@@ -366,7 +385,7 @@ if [[ ",$MODULES," == *,sutra,* ]]; then
   elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
     [ "$WB_DEF" = "y" ] && WINBOX="true"
   else
-    WB_CHOICE=""; ask WB_CHOICE "Baak Sutra: enable the WinBox gateway for MikroTik routers? It downloads WinBox from mikrotik.com (Y/n)" "$WB_DEF"
+    WB_CHOICE=""; ask WB_CHOICE "Baakkalap: enable the WinBox gateway for MikroTik routers? It downloads WinBox from mikrotik.com (Y/n)" "$WB_DEF"
     [[ "$WB_CHOICE" =~ ^[Yy] ]] && WINBOX="true"
   fi
   if [ "$WINBOX" = "true" ]; then ok "WinBox gateway: on"; else ok "WinBox gateway: off"; fi
@@ -400,7 +419,7 @@ if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
 fi
 mkdir -p "$INSTALL_DIR/certs" "$INSTALL_DIR/backups"
 chown 10001:10001 "$INSTALL_DIR/backups"; chmod 750 "$INSTALL_DIR/backups"   # portal/worker run as uid 10001
-mkdir -p "$INSTALL_DIR/sutra-logs"   # Baak Sutra SSH session logs (mounted even when the module is off)
+mkdir -p "$INSTALL_DIR/sutra-logs"   # Baakkalap SSH session logs (mounted even when the module is off)
 chown 10001:10001 "$INSTALL_DIR/sutra-logs"; chmod 750 "$INSTALL_DIR/sutra-logs"
 chmod 750 "$INSTALL_DIR"
 ok "files copied"
@@ -463,6 +482,8 @@ EOF
   fi
 fi
 
+APP_VERSION="$(sed -n 's/^ *self.version = "\(.*\)"/\1/p' "$SRC_DIR/portal/app/config.py" | head -1)"
+set_env BAAKNET_VERSION "${APP_VERSION:-1.0.0}"   # also the image tag: docker compose images shows it
 set_env BAAKNET_MODULES "$MODULES"
 set_env COMPOSE_PROFILES "$COMPOSE_PROFILES"
 set_env BAAKNET_WINBOX "$WINBOX"
@@ -480,7 +501,7 @@ if [ -n "$COMPOSE_PROFILES" ]; then
 else
   step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12)"
   docker compose pull db web
-  # Baak Sutra switched off: stop its RDP / VNC gateway if an earlier run started it
+  # Baakkalap switched off: stop its RDP / VNC gateway if an earlier run started it
   docker compose --profile sutra rm -sf guacd >/dev/null 2>&1 || true
 fi
 if [ "$WINBOX" != "true" ]; then
@@ -553,7 +574,7 @@ echo -e "${C_G}=================================================================
 echo -e "${C_G}  Baak SAL is running${C_0}"
 echo -e "${C_G}=====================================================================${C_0}"
 echo "  Portal URL          : $BAAKNET_PUBLIC_URL"
-echo "  Modules             : $(case "$MODULES" in ruddho,sutra) echo "Baak Ruddho + Baak Sutra";; ruddho) echo "Baak Ruddho";; sutra) echo "Baak Sutra";; *) echo "none";; esac) + Administration   (change: re-run install.sh)"
+echo "  Modules             : $(modules_label "$MODULES") + Administration   (change: re-run install.sh)"
 echo "  Install directory   : $INSTALL_DIR   (docker compose -f $INSTALL_DIR/docker-compose.yml ps)"
 echo "  Superadmin(s)       : ${BAAKNET_SUPERADMIN_EMAILS:-none set}"
 echo "  Google redirect URI : $BAAKNET_PUBLIC_URL/auth/google/callback"

@@ -22,6 +22,7 @@ class Live:
         self.idle_minutes: int | None = None  # per-session override from the console (None = Settings)
         self.log_name = ""
         self.sftp = False
+        self.mem_pid: int | None = None  # guacd process of an RDP / VNC / WinBox session (procmem.py)
         self.handler = None         # SshSession / GuacSession: what a returning browser tab attaches to
         self.started = time.time()
         self.last_input = time.time()
@@ -78,7 +79,7 @@ def many_sessions_alert(user_email: str) -> None:
     """Tell the session administrators (sutra.sessions.manage) when one user has N+ sessions open at once
     (Settings sutra_session_alert, default 10, 0 = off). Once per run: again only after the user went below N."""
     from ...config import config
-    from ...core import audit, fmt_ts, local_time, queue_email
+    from ...core import audit, fmt_ts, local_time, notify_perm, queue_email
     from ...models import User
     from ...rbac import user_permissions
     from sqlalchemy import select
@@ -96,12 +97,13 @@ def many_sessions_alert(user_email: str) -> None:
                      if "@" in u.email and not u.email.endswith("@local") and "sutra.sessions.manage" in user_permissions(u)})
         lines = "\n".join(f"  {fmt_ts(x.started, True)}  {x.protocol.upper():4} {x.host_name}  as {x.login or '-'}"
                           f"  from {x.client_ip or '-'}" for x in mine)
-        title = f"{user_email} has {len(mine)} Baak Sutra sessions open at once"
+        title = f"{user_email} has {len(mine)} Baakkalap sessions open at once"
         body = (f"EVENT: {title} (alert limit {limit})\nWHO: {user_email}\n"
                 f"ACTION: Check the sessions; terminate them on the Sessions page if they are not expected.\n"
                 f"LINK: {config.public_url}/sutra/sessions\n\nTime: {local_time(db)}\n\nOpen sessions (start, protocol, host, login, from):\n{lines}\n")
         if to:
             queue_email(db, f"WARNING: {title}", body, to=to)
+        notify_perm(db, "sutra.sessions.manage", "warning", title, lines, "/sutra/sessions", module="sutra")
         audit(db, "system", "sutra.session.many", user_email, f"{len(mine)} sessions open (limit {limit})", module="sutra")
         db.commit()
 

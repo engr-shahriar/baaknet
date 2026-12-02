@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_subject_picker.html" import subject_picker %}
+{% block content %}
+<h1 class="h4 mb-3"><i class="bi bi-sliders"></i> Baak Boraddo: prefixes &amp; approvers</h1>
+<div class="card mb-3"><div class="card-header">Allowed prefixes (number pools)</div>
+<div class="table-responsive"><table class="table mb-0 align-middle">
+<thead><tr><th>Prefix</th><th>Length</th><th>Pool</th><th>Free</th><th>Prebooked</th><th>Allotted</th><th>Discontinued</th><th></th></tr></thead><tbody>
+{% for p in prefixes %}{% set c = counts[p.prefix ~ '/' ~ p.length] %}
+<tr><td class="font-monospace fw-semibold">{{ p.prefix }}{% if p.name %}<div class="small text-secondary fw-normal font-sans-serif">{{ p.name }}</div>{% endif %}</td>
+  <td>{{ p.length }}</td><td class="small font-monospace">{{ p.first }} – {{ p.last }}<div class="text-secondary">{{ '{:,}'.format(p.size) }} numbers</div></td>
+  {% for st in statuses %}<td><a href="/boraddo?p={{ p.prefix }}/{{ p.length }}&fs={{ st }}" class="badge {{ status_badges[st] }} text-decoration-none">{{ '{:,}'.format(c[st]) }}</a></td>{% endfor %}
+  <td class="text-end"><form method="post" action="/boraddo/settings/prefix" class="d-flex gap-1 justify-content-end">{{ csrf_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ p.prefix }}/{{ p.length }}">
+    {% if c.free < p.size %}<input name="confirm" class="form-control form-control-sm" style="max-width:8em" placeholder="type {{ p.prefix }}">{% endif %}
+    <button class="btn btn-sm btn-outline-danger" title="Remove this prefix"><i class="bi bi-trash"></i></button></form></td></tr>
+{% else %}<tr><td colspan="8" class="text-secondary text-center py-3">No prefix yet. Add your first one below.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card-body border-top">
+<form method="post" action="/boraddo/settings/prefix" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-3"><label class="form-label small">Prefix</label><input name="prefix" class="form-control form-control-sm font-monospace" placeholder="09609" required inputmode="numeric" pattern="[0-9]+"></div>
+  <div class="col-md-2"><label class="form-label small">Number length</label><input name="length" type="number" min="2" max="24" class="form-control form-control-sm" placeholder="11" required></div>
+  <div class="col-md-5"><label class="form-label small">Name (optional)</label><input name="name" class="form-control form-control-sm" maxlength="64" placeholder="e.g. ANS block from BTRC"></div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100"><i class="bi bi-plus-lg"></i> Add prefix</button></div>
+  <div class="col-12 form-text">Example: prefix <code>09609</code> and length <code>11</code> give the pool <code>09609000000</code> – <code>09609999999</code> (1,000,000 subscriber numbers). At most 7 digits after the prefix per pool; use several prefixes for bigger blocks. Every number starts Free; only numbers somebody changes are stored.</div>
+</form></div></div>
+
+<form method="post" action="/boraddo/settings" class="card">{{ csrf_field() }}
+<div class="card-header">Approval</div>
+<div class="card-body row g-3">
+  <div class="col-lg-6"><label class="form-label">Approvers of number changes</label>
+    <textarea name="approvers" class="form-control font-monospace" rows="4" id="approversTa" placeholder="role:Number Approver&#10;email:noc.lead@company.com">{{ approvers }}</textarea>
+    <div class="sp-row d-flex gap-2 mt-2 align-items-start"><div class="flex-grow-1">{{ subject_picker('ap_kind', 'ap_value', required=False) }}</div>
+      <button type="button" class="btn btn-sm btn-outline-primary" data-sp-append="#approversTa"><i class="bi bi-plus-lg"></i> Add</button></div></div>
+  <div class="col-lg-6 small text-secondary">
+    Every change of numbers (bulk change from the search or a CSV import) waits for one of these approvers: one per line,
+    <code>role:&lt;role&gt;</code>, <code>group:&lt;user group&gt;</code>, <code>email:&lt;address&gt;</code> or <code>domain:&lt;domain&gt;</code>.
+    Users holding the permission <code>boraddo.approve</code> can approve too. Approvers get an email with the approval link and a red
+    notification in the bell; after the decision the requester and the approver each get an email and a notification.
+    <div class="form-check mt-3"><input class="form-check-input" type="checkbox" name="self_approve" id="selfap" {% if self_approve %}checked{% endif %}>
+      <label class="form-check-label text-body" for="selfap">An approver may approve their own request</label></div>
+    <label class="form-label text-body mt-3 mb-1" for="mr">Most numbers in one request</label>
+    <input name="max_request" id="mr" type="number" min="1" max="1000000" class="form-control form-control-sm" style="max-width:10em" value="{{ max_request }}">
+  </div>
+</div>
+<div class="card-footer text-end"><button class="btn btn-baak btn-sm">Save</button></div>
+</form>
+{% endblock %}

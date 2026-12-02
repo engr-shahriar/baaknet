@@ -29,11 +29,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 MODULES: dict[str, dict] = {
     # key: shown in the sidebar (collapsible section) and on the role page
     "ruddho": {"title": "Baak Ruddho", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
-    "sutra": {"title": "Baak Sutra", "subtitle": "Accessing Remote Host", "icon": "terminal"},
+    "sutra": {"title": "Baakkalap", "subtitle": "Accessing Remote Host", "icon": "terminal"},
+    "boraddo": {"title": "Baak Boraddo", "subtitle": "Search, Book, Allot", "icon": "telephone-plus"},
     "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},
 }
 
-# Module 2: Baak Sutra
+# Module 2: Baakkalap
 PERMISSIONS.update({
     "sutra.hosts.view": ("sutra", "See ALL remote-access hosts"),
     "sutra.connect": ("sutra", "Connect (SSH / RDP / VNC) to ALL remote-access hosts (others only through access grants)"),
@@ -42,6 +43,15 @@ PERMISSIONS.update({
     "sutra.sessions.manage": ("sutra", "See every active session and terminate any of them"),
     "sutra.sessions.idle": ("sutra", "Change the idle timeout of own sessions from the console tab"),
     "sutra.logs.view": ("sutra", "Read and export every user's session logs (everyone can read their own)"),
+})
+
+# Module 3: Baak Boraddo
+PERMISSIONS.update({
+    "boraddo.view": ("boraddo", "Search the number pool, see status, history and change requests, export CSV"),
+    "boraddo.request": ("boraddo", "Request changes of numbers (book, allot, release, client, remarks; single or bulk)"),
+    "boraddo.import": ("boraddo", "Import numbers from CSV (creates a change request)"),
+    "boraddo.approve": ("boraddo", "Approve / reject any number change request (besides the approvers set in Baak Boraddo settings)"),
+    "boraddo.settings": ("boraddo", "Manage number prefixes, approvers and Baak Boraddo settings"),
 })
 
 
@@ -64,8 +74,12 @@ DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
                        ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.profiles.create",
                         "ruddho.profiles.edit"]),
     "Viewer": ("Read only", ["ruddho.hosts.view", "ruddho.profiles.view", "sutra.hosts.view"]),
-    "Remote Access User": ("Baak Sutra: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect",
+    "Remote Access User": ("Baakkalap: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect",
                                                                                      "sutra.sessions.idle"]),
+    "Number Booking User": ("Baak Boraddo: search numbers and request bookings / allotments",
+                            ["boraddo.view", "boraddo.request", "boraddo.import"]),
+    "Number Approver": ("Baak Boraddo: approve or reject number change requests (default approver role)",
+                        ["boraddo.view", "boraddo.approve"]),
 }
 
 
@@ -85,7 +99,7 @@ def seed_roles(db: Session) -> None:
             db.add(r)
     db.flush()
     from .core import get_setting, set_setting
-    if get_setting(db, "roles_upgraded_v2") != "true":  # v2.0: the built-in Admin role also gets Baak Sutra, once
+    if get_setting(db, "roles_upgraded_v2") != "true":  # v2.0: the built-in Admin role also gets Baakkalap, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "sutra"})
@@ -96,6 +110,11 @@ def seed_roles(db: Session) -> None:
             if r is not None:
                 r.permissions = sorted(set(r.permissions) | {"sutra.sessions.idle"})
         set_setting(db, "roles_upgraded_v21", "true")
+    if get_setting(db, "roles_upgraded_v3") != "true":  # v3.0: the built-in Admin role also gets Baak Boraddo, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "boraddo"})
+        set_setting(db, "roles_upgraded_v3", "true")
     db.commit()
 
 

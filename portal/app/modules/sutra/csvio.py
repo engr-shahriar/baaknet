@@ -1,4 +1,4 @@
-"""CSV import / export of Baak Sutra hosts and host groups (same rules as Baak Ruddho's CSV)."""
+"""CSV import / export of Baakkalap hosts and host groups (same rules as Baak Ruddho's CSV)."""
 from __future__ import annotations
 
 import csv

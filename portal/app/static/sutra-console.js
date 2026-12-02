@@ -1,4 +1,4 @@
-/* Baak Sutra console: tabbed SSH (xterm.js + SFTP) and RDP / VNC (guacamole-common-js) sessions.
+/* Baakkalap console: tabbed SSH (xterm.js + SFTP) and RDP / VNC (guacamole-common-js) sessions.
  * Server side: app/modules/sutra/ssh_ws.py and guac_ws.py. Data from the page: #sutraData (JSON). */
 (() => {
   'use strict';
@@ -114,6 +114,7 @@
     tab.title = `${opts.host.name} (${opts.host.address}) · ${opts.protocol.toUpperCase()}`;
     tab.innerHTML = `<span class="sutra-dot connecting"></span><i class="bi bi-${PROTO_ICON[opts.protocol]}"></i>` +
       `<span class="sutra-tab-name">${esc(opts.host.name)}</span><span class="sutra-tab-proto">${opts.protocol}</span>` +
+      '<span class="sutra-tab-mem" title="Memory this session uses on the Baak SAL server"></span>' +
       `<button type="button" class="sutra-tab-x" title="Close session"><i class="bi bi-x-lg"></i></button>`;
     tabsEl.insertBefore(tab, $('#sutraNew'));
     const pane = document.createElement('div');
@@ -156,6 +157,7 @@
     dot.className = `sutra-dot ${state}`;
     dot.title = text || state;
     s.tab.classList.toggle('ended', state === 'closed' || state === 'error');
+    if (state === 'live') setTimeout(() => refreshMem(), 2000);
   }
   // showHere: the session still runs (it was opened in another browser tab); offer to show it in this one again
   function ended(s, msg, isError, showHere) {
@@ -206,7 +208,7 @@
     s.pane.innerHTML = '<div class="sutra-ssh-main"><div class="sutra-term"></div>' +
       `<aside class="sutra-sftp collapsed ${o.sftp ? '' : 'd-none'}"></aside></div>` +
       '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex align-items-center gap-3">' +
-      '<span class="sb-idle-slot"></span>' +
+      '<span class="sb-mem"></span><span class="sb-idle-slot"></span>' +
       `<button type="button" class="btn btn-link btn-sm p-0 sb-sftp ${o.sftp ? '' : 'd-none'}" title="Show / hide the SFTP file browser"><i class="bi bi-folder2-open"></i> SFTP</button>` +
       '<span class="sb-log"></span></span></div>';
     const term = new Terminal({
@@ -274,6 +276,19 @@
       if (!closedMsg) { const msg = `Connection closed (${ev.code})`; term.writeln(`\r\n\x1b[1;33m[${msg}]\x1b[0m`); ended(s, msg, ev.code !== 1000); }
     };
     term.onData(d => { if (s.state === 'live') send({ t: 'i', d }); });
+    // PuTTY style: selecting text copies it, right click pastes (Ctrl+Shift+V / Ctrl+V still work)
+    const flash = t => { const old = sb.textContent; sb.textContent = t; setTimeout(() => { if (sb.textContent === t) sb.textContent = old; }, 1500); };
+    term.onSelectionChange(() => {
+      const t = term.getSelection(); if (!t) return;
+      copyText(t).then(ok => { if (ok) flash(`Copied ${t.length} character(s)`); });
+    });
+    $('.sutra-term', s.pane).addEventListener('contextmenu', async e => {
+      e.preventDefault();
+      if (s.state !== 'live') return;
+      const t = await readText();
+      if (t) { term.paste(t); flash(`Pasted ${t.length} character(s)`); }
+      term.focus();
+    });
     term.onResize(({ cols, rows }) => send({ t: 'r', cols, rows }));
     s.close = () => {  // closing the tab on purpose ends the session (unless it moved to another browser tab)
       clearInterval(ping);
@@ -283,6 +298,21 @@
     };
     const sftp = makeSftp(s, $('.sutra-sftp', s.pane), send, doFit);
     $('.sb-sftp', s.pane).addEventListener('click', () => sftp.toggle());
+  }
+
+  // ------------------------------------------------------------------ clipboard helpers
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* not allowed: fall back */ }
+    const ta = document.createElement('textarea'), act = document.activeElement;
+    ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove(); if (act && act.focus) act.focus();
+    return ok;
+  }
+  async function readText() {
+    try { if (navigator.clipboard?.readText) return await navigator.clipboard.readText(); } catch (e) { /* denied */ }
+    // the browser does not let the page read the clipboard (plain http, or permission denied): ask once
+    return window.prompt('Your browser does not allow reading the clipboard here. Paste the text (Ctrl+V) and press OK:', '') || '';
   }
 
   // ------------------------------------------------------------------ SFTP panel (rides on the SSH WebSocket)
@@ -443,7 +473,7 @@
     s.pane.tabIndex = 0;
     s.pane.innerHTML = '<div class="sutra-guac"><div class="sutra-guac-display"></div></div>' +
       '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex align-items-center gap-3">' +
-      '<span class="sb-idle-slot"></span>' +
+      '<span class="sb-mem"></span><span class="sb-idle-slot"></span>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-clip" title="Send text to the remote clipboard / see what was copied there"><i class="bi bi-clipboard"></i> Clipboard</button>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-cad" title="Send Ctrl+Alt+Del"><i class="bi bi-keyboard"></i> Ctrl+Alt+Del</button>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-full" title="Full screen"><i class="bi bi-arrows-fullscreen"></i></button></span></div>' +
@@ -543,6 +573,28 @@
 
   // ------------------------------------------------------------------ start
   emptyEl.classList.toggle('d-none', sessions.size > 0);
+  // server memory per tab (and in the status bar), refreshed every 15 s
+  const mb = b => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : `${Math.max(0.1, b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`);
+  async function refreshMem() {
+    if (document.hidden || !sessions.size) return;
+    try {
+      const j = await (await fetch('/sutra/api/sessions?mine=1', { credentials: 'same-origin' })).json();
+      const by = new Map(j.sessions.map(x => [x.id, x]));
+      sessions.forEach(s => {
+        const x = by.get(s.opts.sid), el = s.tab.querySelector('.sutra-tab-mem');
+        if (!x || !x.mem || s.state !== 'live') { el.textContent = ''; return; }
+        el.textContent = mb(x.mem);
+        const title = `Memory on the Baak SAL server: ${mb(x.mem)} (${x.mem_note})`;
+        el.title = title;
+        const sbm = s.pane.querySelector('.sb-mem');
+        if (sbm) { sbm.innerHTML = `<i class="bi bi-memory"></i> ${mb(x.mem)}`; sbm.title = title; }
+      });
+    } catch (e) { /* offline */ }
+  }
+  setInterval(refreshMem, 15000);
+  setTimeout(refreshMem, 4000);
+  document.addEventListener('visibilitychange', refreshMem);
+
   // sessions still running from an earlier visit (or another browser tab) come back as tabs
   fetch('/sutra/api/sessions?mine=1', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : { sessions: [] })).then(j => {
     if (typeof j.can_idle === 'boolean') D.can_idle = j.can_idle;
@@ -553,5 +605,5 @@
     if (j.sessions.length && current !== null) activate(current);
   }).catch(() => {});
   if (D.open_host && hostById(D.open_host)) openDialog(D.open_host, D.open_protocol || undefined);
-  else if (!D.hosts.length) emptyEl.querySelector('.small').textContent = 'No hosts you may connect to yet. Ask an administrator for Baak Sutra access.';
+  else if (!D.hosts.length) emptyEl.querySelector('.small').textContent = 'No hosts you may connect to yet. Ask an administrator for Baakkalap access.';
 })();

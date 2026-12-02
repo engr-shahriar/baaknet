@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import config
-from .models import AuditLog, EmailOutbox, Setting, User, utcnow
+from .models import AuditLog, EmailOutbox, Notification, Setting, User, utcnow
 from .rbac import user_permissions
 
 SETTING_DEFAULTS: dict[str, str] = {
@@ -57,13 +57,18 @@ SETTING_DEFAULTS: dict[str, str] = {
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
     "auto_backup_last": "",
-    # Baak Sutra (remote access)
+    # Baakkalap (remote access)
     "sutra_idle_minutes": "15",          # close SSH / RDP / VNC sessions after N minutes without input (0 = never)
     "sutra_log_default": "true",         # "keep a session log" ticked by default for new SSH sessions
     "sutra_log_force": "false",          # always log SSH sessions (users cannot untick)
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
     "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
+    # Baak Boraddo (number pool)
+    "boraddo_prefixes": "[]",           # JSON [{"prefix": "09609", "length": 11, "name": ""}]
+    "boraddo_approvers": "role:Number Approver",  # who approves number changes (role:/group:/email:/domain: lines)
+    "boraddo_self_approve": "false",     # may an approver approve their own request
+    "boraddo_max_request": "10000",      # most numbers in one change request
     "sutra_sftp_max_mb": "200",          # largest file moved through the SFTP browser            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 
@@ -175,6 +180,36 @@ def alert_recipients(db: Session) -> list[str]:
             if "@" in u.email and not u.email.endswith("@local") and "alerts.receive" in user_permissions(u):
                 rcpts.add(u.email.lower())
     return sorted(rcpts)
+
+
+SEVERITIES = ("critical", "approval", "warning", "info", "success")
+
+
+def notify(db: Session, emails, severity: str, title: str, body: str = "", link: str = "", module: str = "core") -> int:
+    """Bell notification for these users (by email; unknown or inactive addresses are skipped)."""
+    want = {e.strip().lower() for e in emails if e and "@" in e}
+    if not want:
+        return 0
+    sev = severity.lower() if severity.lower() in SEVERITIES else "info"
+    if link.startswith(config.public_url):
+        link = link[len(config.public_url):] or "/"
+    n = 0
+    for u in db.scalars(select(User).where(User.is_active.is_(True))):
+        if u.email.lower() in want:
+            db.add(Notification(user_id=u.id, severity=sev, title=title[:255], body=body[:4000], link=link[:255],
+                                module=module[:16]))
+            n += 1
+    return n
+
+
+def users_with(db: Session, perm: str) -> list[str]:
+    """Emails of active users holding a permission (superadmins hold all)."""
+    return [u.email for u in db.scalars(select(User).where(User.is_active.is_(True))) if perm in user_permissions(u)]
+
+
+def notify_perm(db: Session, perm: str, severity: str, title: str, body: str = "", link: str = "",
+                module: str = "core") -> int:
+    return notify(db, users_with(db, perm), severity, title, body, link, module)
 
 
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True) -> None:
@@ -455,3 +490,5 @@ def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
                    if e.type in ACTION_HINTS), "")
     queue_host_mail(db, host, worst, title, actor=actors[-1] if actors else "-", action=action,
                     events="\n".join(blocks))
+    notify_perm(db, "alerts.receive", worst, f"{host.name}: {title}", "\n".join(blocks)[:1000],
+                f"/ruddho/hosts/{host.id}", module="ruddho")

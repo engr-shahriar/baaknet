@@ -76,3 +76,37 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   try { inp.value = sessionStorage.getItem('filter:' + location.pathname) || ''; } catch (e) { /* ignore */ }
   inp.addEventListener('input', run); run();
 });
+
+// Notifications bell: unread count + latest items, refreshed every 30 s; colours by severity (see app.css .sev-*).
+(function () {
+  const btn = document.getElementById('bellBtn'); if (!btn) return;
+  const count = document.getElementById('bellCount'), list = document.getElementById('bellList');
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || document.querySelector('input[name="csrf_token"]')?.value || '';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ICON = { critical: 'exclamation-octagon-fill', approval: 'person-check-fill', warning: 'exclamation-triangle-fill', info: 'info-circle-fill', success: 'check-circle-fill' };
+  let last = -1;
+  async function load() {
+    try {
+      const r = await fetch('/api/notifications', { credentials: 'same-origin' }); if (!r.ok) return;
+      const j = await r.json();
+      count.textContent = j.unread > 99 ? '99+' : j.unread; count.classList.toggle('d-none', !j.unread);
+      btn.classList.toggle('bell-ring', j.unread > last && last >= 0); last = j.unread;
+      list.innerHTML = j.items.length ? j.items.map(n =>
+        `<a class="bell-item${n.read ? '' : ' unread'}" href="${esc(n.link || '/notifications')}" data-id="${n.id}">` +
+        `<span class="t sev-${esc(n.severity)}"><i class="bi bi-${ICON[n.severity] || 'bell'}"></i> ${esc(n.title)}</span>` +
+        `<span class="m">${esc(n.at)} · ${esc(n.severity)}${n.module && n.module !== 'core' ? ' · ' + esc(n.module) : ''}</span></a>`).join('')
+        : '<div class="small text-secondary p-3">No notifications.</div>';
+    } catch (e) { /* offline */ }
+  }
+  async function markRead(id) {
+    const fd = new FormData(); fd.append('csrf_token', csrf); if (id) fd.append('id', id);
+    await fetch('/notifications/read', { method: 'POST', body: fd, credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => {});
+  }
+  list.addEventListener('click', async e => {
+    const a = e.target.closest('.bell-item'); if (!a) return;
+    e.preventDefault(); await markRead(a.dataset.id); location.href = a.getAttribute('href');
+  });
+  document.getElementById('bellReadAll').addEventListener('click', async () => { await markRead(); load(); });
+  btn.addEventListener('show.bs.dropdown', load);
+  load(); setInterval(load, 30000);
+})();

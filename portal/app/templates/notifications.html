@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-bell"></i> Notifications</h1>
+  <div class="d-flex gap-2">
+    <div class="btn-group btn-group-sm">{% for s in ['', 'critical', 'approval', 'warning', 'info', 'success'] %}<a class="btn btn-outline-secondary{% if s == severity %} active{% endif %}" href="?severity={{ s }}">{{ s or 'all' }}</a>{% endfor %}</div>
+    {{ post_button('/notifications/read', 'Mark all read', 'btn-outline-secondary btn-sm', None, 'check2-all') }}
+  </div>
+</div>
+<div class="card"><div class="list-group list-group-flush">
+{% for n in items %}
+  <a class="list-group-item list-group-item-action{% if not n.read_at %} bell-item unread{% endif %}" href="{{ n.link or '#' }}">
+    <div class="d-flex gap-2"><span class="fw-semibold sev-{{ n.severity }}">{{ n.title }}</span><span class="ms-auto small text-secondary text-nowrap">{{ n.created_at|ts(True) }}</span></div>
+    <div class="small text-secondary">{{ n.severity }}{% if n.module != 'core' %} · {{ n.module }}{% endif %}{% if n.body %} · {{ n.body[:300] }}{% endif %}</div></a>
+{% else %}<div class="list-group-item small text-secondary">No notifications{% if severity %} of this kind{% endif %}.</div>{% endfor %}
+</div></div>
+<div class="d-flex justify-content-between mt-2 small">{% if page > 1 %}<a href="?severity={{ severity }}&page={{ page - 1 }}">← newer</a>{% else %}<span></span>{% endif %}{% if more %}<a href="?severity={{ severity }}&page={{ page + 1 }}">older →</a>{% endif %}</div>
+{% endblock %}

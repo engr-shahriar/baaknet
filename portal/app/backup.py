@@ -28,7 +28,7 @@ from .config import config
 from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
                      ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
-SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "events", "audit"]
+SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "boraddo", "events", "audit"]
 SECTION_LABELS = {
     "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
     "roles": "Roles and their permissions",
@@ -38,8 +38,10 @@ SECTION_LABELS = {
     "hosts": "Hosts with baseline, applied policies (snapshots, order, enabled) and agent identity",
     "groups": "Host groups and their members",
     "grants": "Scoped access grants",
-    "sutra": "Baak Sutra: remote hosts (with trusted SSH host keys), host groups and access grants. "
+    "sutra": "Baakkalap: remote hosts (with trusted SSH host keys), host groups and access grants. "
              "Users' saved credentials and session logs are never in a backup",
+    "boraddo": "Baak Boraddo: stored numbers (every number that is not plainly Free) and all change requests with "
+               "their numbers. Prefixes and approvers are in Settings",
     "events": "Firewall events (can be large)",
     "audit": "Audit log (can be large)",
 }
@@ -154,6 +156,19 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                         "ref": (gname if g.host_scope == "group" else hname).get(g.host_ref) if g.host_ref else None,
                         "level": g.level, "protocols": g.protocols, "created_by": g.created_by}
                        for g in db.scalars(select(SutraGrant).order_by(SutraGrant.id))],
+        }
+    if "boraddo" in sections:
+        from .models import BoraddoNumber, BoraddoRequest
+        out["boraddo"] = {
+            "numbers": [{"number": r.number, "prefix": r.prefix, "status": r.status, "client": r.client,
+                         "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks,
+                         "updated_at": _ts(r.updated_at), "updated_by": r.updated_by}
+                        for r in db.scalars(select(BoraddoNumber).order_by(BoraddoNumber.number))],
+            "requests": [{**{k: _ts(getattr(q, k)) for k in ("created_at", "requested_by", "source", "status", "fields_json",
+                                                             "requested_fields_json", "note", "count", "first_number",
+                                                             "last_number", "decided_by", "decided_at", "decision_note")},
+                          "items": [[i.number, i.values_json, i.before_json, i.after_json] for i in q.items]}
+                         for q in db.scalars(select(BoraddoRequest).order_by(BoraddoRequest.id))],
         }
     if "events" in sections:
         stmt = select(HostEvent).order_by(HostEvent.id)
@@ -534,6 +549,9 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
     if "sutra" in sections:
         _restore_sutra(db, data.get("sutra") or {}, replace, actor, rep)
 
+    if "boraddo" in sections:
+        _restore_boraddo(db, data.get("boraddo") or {}, replace, rep)
+
     if "events" in sections:
         c = d = 0
         if replace:
@@ -571,7 +589,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
 
 
 def _restore_sutra(db: Session, data: dict, replace: bool, actor: User, rep: Report) -> None:
-    """Baak Sutra hosts, host groups and grants (matched by names). Credentials / sessions are untouched."""
+    """Baakkalap hosts, host groups and grants (matched by names). Credentials / sessions are untouched."""
     from .models import SutraGrant, SutraHost, SutraHostGroup
     d = 0
     if replace:
@@ -636,3 +654,53 @@ def _restore_sutra(db: Session, data: dict, replace: bool, actor: User, rep: Rep
         c += 1
     db.flush()
     rep.add("sutra grants", c, 0, d, sk)
+
+
+def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> None:
+    """Numbers (matched by number) and change requests (matched by requester + time; merge never duplicates)."""
+    from .models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem
+    d = 0
+    if replace:
+        d = len(db.scalars(select(BoraddoNumber.id)).all())
+        db.execute(delete(BoraddoRequestItem))
+        db.execute(delete(BoraddoRequest))
+        db.execute(delete(BoraddoNumber))
+        db.flush()
+    have = {r.number: r for r in db.scalars(select(BoraddoNumber))}
+    c = u = 0
+    for r in data.get("numbers") or []:
+        num = str(r.get("number", ""))
+        if not num:
+            continue
+        row = have.get(num)
+        if row is None:
+            row = BoraddoNumber(number=num, prefix=r.get("prefix") or num[:5])
+            db.add(row)
+            have[num] = row
+            c += 1
+        else:
+            u += 1
+        row.status, row.client, row.status_by = r.get("status", "free"), r.get("client", ""), r.get("status_by", "")
+        row.remarks, row.updated_by = r.get("remarks", ""), r.get("updated_by", "")
+        on = r.get("status_on")
+        row.status_on = dt.date.fromisoformat(on[:10]) if on else None
+        row.updated_at = _dt(r.get("updated_at")) or utcnow()
+    db.flush()
+    rep.add("boraddo numbers", c, u, d)
+    seen = {(q.requested_by, _ts(q.created_at)) for q in db.scalars(select(BoraddoRequest))}
+    c = sk = 0
+    for r in data.get("requests") or []:
+        if (r.get("requested_by"), r.get("created_at")) in seen:
+            sk += 1
+            continue
+        q = BoraddoRequest(created_at=_dt(r.get("created_at")) or utcnow(), decided_at=_dt(r.get("decided_at")),
+                           **{k: r.get(k) for k in ("requested_by", "source", "status", "fields_json",
+                                                    "requested_fields_json", "note", "count", "first_number",
+                                                    "last_number", "decided_by", "decision_note") if r.get(k) is not None})
+        for num, vals, before, after in r.get("items") or []:
+            q.items.append(BoraddoRequestItem(number=num, values_json=vals or "{}", before_json=before or "{}",
+                                              after_json=after or ""))
+        db.add(q)
+        c += 1
+    db.flush()
+    rep.add("boraddo requests", c, 0, 0, sk)

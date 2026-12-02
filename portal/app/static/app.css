@@ -60,7 +60,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
 [data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }
 
-/* ---------- Baak Sutra console: session tabs, terminal, SFTP, remote desktop ---------- */
+/* ---------- Baakkalap console: session tabs, terminal, SFTP, remote desktop ---------- */
 .sutra-console { display: flex; flex-direction: column; height: calc(100vh - 56px - 3.2rem); min-height: 460px; }
 .sutra-tabbar { display: flex; align-items: flex-end; gap: .25rem; overflow-x: auto; border-bottom: 3px solid var(--baak); padding: 0 .25rem; flex: 0 0 auto; }
 .sutra-tab { display: flex; align-items: center; gap: .4rem; padding: .4rem .55rem .4rem .7rem; cursor: pointer; white-space: nowrap; user-select: none;
@@ -116,6 +116,8 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .sftp-row .sz { flex: 0 0 4.2rem; text-align: right; }
 .sftp-row .tm { flex: 0 0 4.6rem; text-align: right; color: var(--bs-secondary-color); font-size: .75rem; white-space: nowrap; }
 .sftp-row:hover .sz, .sftp-row:hover .tm { display: none; }
+.sutra-tab-mem { font-size: .68rem; opacity: .8; margin-left: .3rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sutra-tab-mem:empty { display: none; }
 .sutra-statusbar select.sb-idle { background: transparent; color: #9ecbff; border: 1px solid #30363d; border-radius: 4px; font-size: .74rem; padding: 0 .2rem; }
 .sutra-statusbar select.sb-idle option { color: #000; }
 .sutra-sftp.drop { outline: 3px dashed var(--baak); outline-offset: -6px; }
@@ -136,3 +138,25 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .sutra-clip { position: absolute; right: .6rem; bottom: 2rem; width: min(420px, 90%); background: var(--bs-body-bg); padding: .5rem; border-radius: .4rem; border: 1px solid var(--line); z-index: 6; }
 .sf-proto.active { background: var(--baak); color: #fff; border-color: var(--baak); }
 @media (max-width: 767px) { .sutra-sftp { flex-basis: 220px; } .sutra-console { height: calc(100vh - 140px); } }
+
+/* notifications bell: text colour by severity (critical / approval red, warning amber, info blue, success green) */
+.bell-menu { width: 380px; max-width: 92vw; }
+.bell-list { max-height: 60vh; overflow: auto; }
+.bell-item { display: block; padding: .5rem .9rem; border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; font-size: .84rem; }
+.bell-item:hover { background: var(--list-hover); }
+.bell-item.unread { background: color-mix(in srgb, var(--baak) 7%, transparent); }
+.bell-item .t { font-weight: 600; display: block; }
+.bell-item .m { color: var(--bs-secondary-color); font-size: .74rem; }
+.sev-critical, .sev-approval { color: #dc3545 !important; }
+.sev-warning { color: #c77700 !important; }
+.sev-info { color: #0d6efd !important; }
+.sev-success { color: #198754 !important; }
+[data-bs-theme="dark"] .sev-critical, [data-bs-theme="dark"] .sev-approval { color: #ff6b76 !important; }
+[data-bs-theme="dark"] .sev-warning { color: #ffb84d !important; }
+[data-bs-theme="dark"] .sev-info { color: #6ea8fe !important; }
+[data-bs-theme="dark"] .sev-success { color: #5dd39e !important; }
+.about-logo { display: inline-flex; }
+.about-by a { text-decoration: none; margin-right: .25rem; }
+.about-by .ico { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
+@keyframes bellring { 0%,100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+.bell-ring .bi-bell { display: inline-block; animation: bellring .9s ease-in-out 2; }

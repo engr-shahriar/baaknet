@@ -37,8 +37,12 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
     if module_enabled("sutra"):
         from .modules.sutra.access import dashboard_summary
         sutra = dashboard_summary(user, db)
+    boraddo = None
+    if module_enabled("boraddo"):
+        from .modules.boraddo.routes import dashboard_summary as boraddo_summary
+        boraddo = boraddo_summary(user, db)
     return render(request, "dashboard.html", {
-        "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES, "sutra": sutra,
+        "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES, "sutra": sutra, "boraddo": boraddo,
         "editing": request.query_params.get("edit") == "1",
         "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
         "all_hosts": db.scalars(select(Host).order_by(Host.name)).all(),
@@ -255,6 +259,54 @@ async def account_password(request: Request, user: User = Depends(current_user),
     return back("/account")
 
 
+# ------------------------------------------------------------------ notifications (bell)
+def _note_json(n) -> dict:
+    from .core import fmt_ts
+    return {"id": n.id, "severity": n.severity, "module": n.module, "title": n.title, "body": n.body[:300],
+            "link": n.link, "at": fmt_ts(n.created_at, True), "read": n.read_at is not None}
+
+
+@router.get("/api/notifications")
+def notifications_json(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from sqlalchemy import func, select
+    from .models import Notification
+    unread = db.scalar(select(func.count()).select_from(Notification)
+                       .where(Notification.user_id == user.id, Notification.read_at.is_(None))) or 0
+    rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
+                      .order_by(Notification.id.desc()).limit(15)).all()
+    return {"unread": unread, "items": [_note_json(n) for n in rows]}
+
+
+@router.post("/notifications/read")
+async def notifications_read(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Mark one (id) or all of the user's notifications read. Answers JSON for fetch(), else goes back."""
+    from sqlalchemy import update
+    from .models import Notification, utcnow
+    data = await form_data(request)
+    stmt = update(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))
+    if str(data.get("id", "")).isdigit():
+        stmt = stmt.where(Notification.id == int(data["id"]))
+    db.execute(stmt.values(read_at=utcnow()))
+    db.commit()
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return back("/notifications")
+
+
+@router.get("/notifications")
+def notifications_page(request: Request, severity: str = "", page: int = 1, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    from sqlalchemy import select
+    from .models import Notification
+    stmt = select(Notification).where(Notification.user_id == user.id)
+    if severity:
+        stmt = stmt.where(Notification.severity == severity)
+    page = max(page, 1)
+    rows = db.scalars(stmt.order_by(Notification.id.desc()).offset((page - 1) * 100).limit(101)).all()
+    return render(request, "notifications.html", {"items": rows[:100], "more": len(rows) > 100, "page": page,
+                                                  "severity": severity})
+
+
 THEMES = ("system", "light", "dark", "midnight")
 
 
@@ -407,7 +459,7 @@ def role_edit_page(request: Request, rid: int, user: User = Depends(require("rol
                    db: Session = Depends(get_db)):
     role = db.get(Role, rid) if rid else None
     groups: dict[str, list] = {}
-    for mod in ("ruddho", "sutra", "admin"):  # one card per installed module, Administration last
+    for mod in ("ruddho", "sutra", "boraddo", "admin"):  # one card per installed module, Administration last
         items = [(k, d) for k, (m, d) in enabled_permissions().items() if m == mod]
         if items:
             groups[mod] = items
@@ -505,7 +557,7 @@ SETTINGS_FORM = [
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
         ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
     ]),
-    ("Baak Sutra: remote sessions", [
+    ("Baakkalap: remote sessions", [
         ("sutra_idle_minutes", "Close SSH / RDP / VNC sessions after this many minutes without keyboard or mouse input (0 = never)", "number"),
         ("sutra_log_default", "Tick \"keep a session log\" by default for new SSH sessions", "bool"),
         ("sutra_log_force", "Always log SSH sessions (users cannot switch the log off)", "bool"),
@@ -531,7 +583,7 @@ SETTINGS_FORM = [
 ]
 
 
-SECTION_MODULE = {"Agent monitoring": "ruddho", "Baak Sutra: remote sessions": "sutra"}
+SECTION_MODULE = {"Agent monitoring": "ruddho", "Baakkalap: remote sessions": "sutra"}
 
 
 def settings_form() -> list:

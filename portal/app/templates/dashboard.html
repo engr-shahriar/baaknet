@@ -11,7 +11,7 @@
 </div>
 {% if sutra %}
 <div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-terminal"></i> Baak Sutra <span class="small text-secondary">· remote access ({{ sutra.scope }})</span></span>
+  <span><i class="bi bi-terminal"></i> Baakkalap <span class="small text-secondary">· remote access ({{ sutra.scope }})</span></span>
   <a class="btn btn-baak btn-sm" href="/sutra/console"><i class="bi bi-plus-lg"></i> New session</a></div>
 <div class="card-body"><div class="row g-2">{% for label, value, cls, icon, url in sutra.boxes %}
   <div class="col-6 col-md-4 col-xl"><a href="{{ url }}" class="text-decoration-none"><div class="border rounded p-2 h-100 border-{{ cls }}-subtle">
@@ -20,9 +20,21 @@
 {% if sutra.live %}<table class="table table-sm mt-3 mb-0"><tbody>{% for x in sutra.live %}<tr><td class="small">{{ x.user_email }}</td><td>{{ x.host_name }}</td><td class="small">{{ x.protocol|upper }} {{ x.login }}</td><td class="small text-secondary">since {{ x.started|ts }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 </div></div>
 {% endif %}
+{% if boraddo %}
+<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-telephone-plus"></i> Baak Boraddo <span class="small text-secondary">· number pool</span></span>
+  <span class="d-flex gap-2">{% if boraddo.pending %}<a class="btn btn-sm {{ 'btn-danger' if boraddo.approver else 'btn-outline-secondary' }}" href="/boraddo/requests"><i class="bi bi-hourglass-split"></i> {{ boraddo.pending }} pending{% if boraddo.mine %} ({{ boraddo.mine }} yours){% endif %}</a>{% endif %}
+  <a class="btn btn-baak btn-sm" href="/boraddo"><i class="bi bi-search"></i> Search &amp; book</a></span></div>
+<div class="card-body">{% if not boraddo.pools %}<span class="text-secondary small">No prefix set yet{% if 'boraddo.settings' in perms %}: <a href="/boraddo/settings">add one</a>{% endif %}.</span>{% endif %}
+{% for p, c in boraddo.pools %}<div class="mb-2"><div class="small fw-semibold">{{ p.label() }} <span class="text-secondary fw-normal">· {{ '{:,}'.format(p.size) }} numbers</span></div>
+<div class="row g-2">{% for st, cls, icon in [('free','success','circle'),('prebooked','warning','bookmark'),('allotted','primary','person-check'),('discontinued','secondary','slash-circle')] %}
+  <div class="col-6 col-md-3"><a href="/boraddo?p={{ p.prefix }}/{{ p.length }}&fs={{ st }}" class="text-decoration-none"><div class="border rounded p-2 h-100 border-{{ cls }}-subtle">
+    <div class="small text-secondary"><i class="bi bi-{{ icon }} text-{{ cls }}"></i> {{ st|capitalize }}</div><div class="fs-5 fw-semibold text-body">{{ '{:,}'.format(c[st]) }}</div></div></a></div>
+{% endfor %}</div></div>{% endfor %}</div></div>
+{% endif %}
 {% if not has_module %}
-{% if not config.modules %}<div class="alert alert-light border"><i class="bi bi-info-circle"></i> This server runs <b>Administration only</b>: no module is installed. Re-run <code>sudo ./install.sh</code> and choose Baak Ruddho and / or Baak Sutra to add one.</div>
-{% elif not sutra %}<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>{% endif %}
+{% if not config.modules %}<div class="alert alert-light border"><i class="bi bi-info-circle"></i> This server runs <b>Administration only</b>: no module is installed. Re-run <code>sudo ./install.sh</code> and choose Baak Ruddho, Baakkalap and / or Baak Boraddo to add one.</div>
+{% elif not sutra and not boraddo %}<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>{% endif %}
 {% else %}
 {% if editing %}
 <div class="card mb-3 border-primary"><div class="card-header">Add a widget</div><div class="card-body">

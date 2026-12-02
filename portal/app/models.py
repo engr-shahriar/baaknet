@@ -144,6 +144,20 @@ class AuditLog(Base):
     ip: Mapped[str] = mapped_column(String(64), default="")
 
 
+class Notification(Base):
+    """Bell in the top bar: one row per user and event. severity: critical | approval | warning | info | success."""
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    severity: Mapped[str] = mapped_column(String(16), default="info")
+    module: Mapped[str] = mapped_column(String(16), default="core")
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(255), default="")
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class EmailOutbox(Base):
     __tablename__ = "email_outbox"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -377,7 +391,7 @@ class ChangeRequest(Base):
         return self.status in ("draft", "pending")
 
 
-# --------------------------------------------------------------------------- module 2: Baak Sutra
+# --------------------------------------------------------------------------- module 2: Baakkalap
 sutra_group_members = Table(
     "sutra_host_group_members", Base.metadata,
     Column("group_id", ForeignKey("sutra_host_groups.id", ondelete="CASCADE"), primary_key=True),
@@ -467,3 +481,68 @@ class SutraSession(Base):
     end_reason: Mapped[str] = mapped_column(String(255), default="")
     log_file: Mapped[str] = mapped_column(String(255), default="")      # file name in the session log folder
     log_bytes: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# --------------------------------------------------------------------------- module 3: Baak Boraddo
+class BoraddoNumber(Base):
+    """A subscriber number someone has set at least once. Numbers without a row are plainly Free."""
+    __tablename__ = "boraddo_numbers"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    number: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    prefix: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="free", index=True)  # free|prebooked|allotted|discontinued
+    client: Mapped[str] = mapped_column(String(255), default="")
+    status_by: Mapped[str] = mapped_column(String(128), default="")     # "by": user name of the status change
+    status_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # "on": date of the status
+    remarks: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(255), default="")   # "<requester> (approved by <approver>)"
+
+
+class BoraddoRequest(Base):
+    """A change of one or many numbers, waiting for an approver (pending) or decided."""
+    __tablename__ = "boraddo_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    requested_by: Mapped[str] = mapped_column(String(255), index=True)
+    source: Mapped[str] = mapped_column(String(16), default="change")    # change | import
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|approved|rejected|cancelled
+    # Values for every number of the request: {"status": .., "client": .., "status_by": .., "status_on": .., "remarks": ..}
+    # (only the fields being changed). Import requests also carry per-number values in their items.
+    fields_json: Mapped[str] = mapped_column(Text, default="{}")
+    requested_fields_json: Mapped[str] = mapped_column(Text, default="{}")  # as the requester sent them
+    note: Mapped[str] = mapped_column(Text, default="")
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    first_number: Mapped[str] = mapped_column(String(24), default="")
+    last_number: Mapped[str] = mapped_column(String(24), default="")
+    decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    items = relationship("BoraddoRequestItem", back_populates="request", cascade="all, delete-orphan",
+                         order_by="BoraddoRequestItem.number")
+
+    @property
+    def fields(self) -> dict:
+        try:
+            return json.loads(self.fields_json or "{}")
+        except ValueError:
+            return {}
+
+    @property
+    def requested_fields(self) -> dict:
+        try:
+            return json.loads(self.requested_fields_json or "{}")
+        except ValueError:
+            return {}
+
+
+class BoraddoRequestItem(Base):
+    """One number of a request: its own values (import), the state before and the state after approval."""
+    __tablename__ = "boraddo_request_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("boraddo_requests.id", ondelete="CASCADE"), index=True)
+    number: Mapped[str] = mapped_column(String(24), index=True)
+    values_json: Mapped[str] = mapped_column(Text, default="{}")   # per-number values (import rows)
+    before_json: Mapped[str] = mapped_column(Text, default="{}")
+    after_json: Mapped[str] = mapped_column(Text, default="")      # set when approved
+    request = relationship("BoraddoRequest", back_populates="items")

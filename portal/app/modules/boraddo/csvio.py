@@ -1,0 +1,120 @@
+"""CSV export of numbers and CSV import (which becomes a change request)."""
+from __future__ import annotations
+
+import csv
+import io
+import re
+
+from sqlalchemy.orm import Session
+
+from ...core import get_int
+from .pool import FIELDS, STATUS_LABELS, PoolError, clean_number, clean_value, locked, prefix_of, prefixes, rows_for, values_of
+
+HEADER = ["number", "status", "client", "by", "on", "remarks"]
+_COLUMN = {"number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
+           "client": "client", "client name": "client", "by": "status_by", "status by": "status_by", "user": "status_by",
+           "on": "status_on", "date": "status_on", "status date": "status_on", "date of status": "status_on",
+           "remarks": "remarks", "remark": "remarks", "note": "remarks"}
+CLEAR = "-"   # a cell with only "-" empties that field; an empty cell keeps it
+
+
+def export_rows(rows) -> str:
+    """rows: iterable of (number, BoraddoNumber | None)."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(HEADER + ["updated_by"])
+    for num, r in rows:
+        v = values_of(r)
+        w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["client"], v["status_by"], v["status_on"],
+                    v["remarks"], r.updated_by if r is not None else ""])
+    return "﻿" + buf.getvalue()   # BOM: Excel opens UTF-8 (Bangla client names) correctly
+
+
+def template() -> str:
+    return "﻿" + ",".join(HEADER) + "\n09609000100,Allotted,Example Ltd,,2026-12-03,contract 42\n" \
+                                         "09609000200-09609000209,Prebooked,Example Ltd,,,reserved for project X\n"
+
+
+def parse_import(db: Session, raw: bytes) -> dict:
+    """-> {"per_number": {number: {field: value}}, "errors": [..], "unchanged": n, "locked": {..}, "columns": [..]}"""
+    text = raw.decode("utf-8-sig", errors="replace")
+    sample = text[:4096]
+    delim = ";" if sample.count(";") > sample.count(",") else ","
+    reader = csv.reader(io.StringIO(text), delimiter=delim)
+    rows = list(reader)
+    out = {"per_number": {}, "errors": [], "unchanged": 0, "locked": {}, "columns": []}
+    if not rows:
+        out["errors"].append("The file is empty.")
+        return out
+    head = [re.sub(r"\s+", " ", h.strip().lower()) for h in rows[0]]
+    cols = {i: _COLUMN[h] for i, h in enumerate(head) if h in _COLUMN}
+    if "number" not in cols.values():
+        out["errors"].append("The first line must be a header with a 'number' column, e.g. "
+                             "number,status,client,by,on,remarks (download the template).")
+        return out
+    out["columns"] = [f for f in FIELDS if f in cols.values()]
+    unknown = [rows[0][i] for i, h in enumerate(head) if h and h not in _COLUMN and h != "updated_by"]
+    if unknown:
+        out["errors"].append(f"Ignored unknown column(s): {', '.join(unknown)}")
+    pfx = prefixes(db)
+    limit = max(1, get_int(db, "boraddo_max_request", 10000))
+    wanted: dict[str, dict] = {}
+    for ln, row in enumerate(rows[1:], start=2):
+        if not any(c.strip() for c in row):
+            continue
+        cells = {f: (row[i] if i < len(row) else "") for i, f in cols.items()}
+        raw_num = cells.pop("number", "").strip()
+        try:
+            nums = _expand(raw_num, pfx)
+            vals = {}
+            for f, v in cells.items():
+                v = v.strip()
+                if v == "":
+                    continue
+                vals[f] = "" if v == CLEAR and f != "status" else clean_value(f, v)
+        except PoolError as e:
+            out["errors"].append(f"line {ln}: {e}")
+            continue
+        if not vals:
+            out["errors"].append(f"line {ln}: {raw_num}: no value to change")
+            continue
+        for n in nums:
+            if n in wanted:
+                out["errors"].append(f"line {ln}: {n} is listed twice (first value kept)")
+                continue
+            wanted[n] = vals
+        if len(wanted) > limit:
+            out["errors"].append(f"More than {limit:,} numbers: split the file (Baak Boraddo settings → most numbers "
+                                 f"per request).")
+            return out
+    current = rows_for(db, list(wanted))
+    for n, vals in wanted.items():
+        cur = values_of(current.get(n))
+        if all(cur.get(k) == v for k, v in vals.items()):
+            out["unchanged"] += 1
+            continue
+        out["per_number"][n] = vals
+    out["locked"] = locked(db, list(out["per_number"]))
+    return out
+
+
+def _expand(raw: str, pfx) -> list[str]:
+    """'09609000100' or a range '09609000100-09609000199' (also '09609000100 - 199')."""
+    m = re.match(r"^\s*([\d\s]+?)\s*(?:-|–|to)\s*([\d\s]+)\s*$", raw)
+    if m and len(clean_number(m.group(1))) > 0 and len(clean_number(m.group(2))) > 0 and "-" not in clean_number(raw):
+        a, b = clean_number(m.group(1)), clean_number(m.group(2))
+        if len(b) < len(a):
+            b = a[:len(a) - len(b)] + b
+        p = prefix_of(pfx, a)
+        if p is None or not p.owns(b):
+            raise PoolError(f"{raw}: not a range inside one allowed prefix")
+        lo, hi = sorted((int(a[len(p.prefix):]), int(b[len(p.prefix):])))
+        if hi - lo >= 100000:
+            raise PoolError(f"{raw}: ranges up to 100,000 numbers per line")
+        return [p.number(n) for n in range(lo, hi + 1)]
+    n = clean_number(raw)
+    if not n:
+        raise PoolError("no number")
+    if prefix_of(pfx, n) is None:
+        raise PoolError(f"{raw} is not a number of an allowed prefix")
+    return [n]

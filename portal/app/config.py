@@ -10,10 +10,10 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "2.3.0"
-        # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baak Sutra. Administration is always on.
+        self.version = "3.0.0"
+        # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo. Administration is always on.
         self.modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
-                        if m.strip().lower() in ("ruddho", "sutra")}
+                        if m.strip().lower() in ("ruddho", "sutra", "boraddo")}
         self.guacd_host = e("GUACD_HOST", "guacd")
         self.guacd_port = int(e("GUACD_PORT", "4822") or 4822)
         # WinBox gateway (MikroTik): http://winbox:8080 in the stack; on only when install.sh enabled it

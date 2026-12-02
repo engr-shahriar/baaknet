@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+{% set req_badge = {'pending': 'text-bg-danger', 'approved': 'text-bg-success', 'rejected': 'text-bg-secondary', 'cancelled': 'bg-body-secondary text-body border'} %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-check2-square"></i> Number change requests</h1>
+  <a class="btn btn-baak btn-sm" href="/boraddo"><i class="bi bi-search"></i> Search &amp; book</a>
+</div>
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'pending' }}" href="?tab=pending">Pending {% if pending %}<span class="badge text-bg-danger">{{ pending }}</span>{% endif %}</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'mine' }}" href="?tab=mine">My requests</a></li>
+  <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'all' }}" href="?tab=all">All</a></li>
+</ul>
+{% if approver and tab == 'pending' and pending %}<div class="small text-secondary mb-2"><i class="bi bi-person-check"></i> You are an approver: open a request to check, edit and approve or reject it.</div>{% endif %}
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<thead><tr><th>#</th><th>Requested</th><th>By</th><th>Numbers</th><th>Change</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in reqs %}
+<tr>
+  <td><a class="fw-semibold" href="/boraddo/requests/{{ r.id }}">#{{ r.id }}</a>{% if r.source == 'import' %} <span class="badge bg-body-secondary text-body border">CSV</span>{% endif %}</td>
+  <td class="small text-nowrap">{{ r.created_at|ts(true) }}</td>
+  <td class="small">{{ r.requested_by }}</td>
+  <td class="small font-monospace">{{ r.count }} · {{ r.first_number }}{% if r.count > 1 %} … {{ r.last_number }}{% endif %}</td>
+  <td class="small">{{ fields_text(r.fields) if r.fields else ('per number (CSV)' if r.source == 'import' else '') }}{% if r.note %}<div class="text-secondary">{{ r.note }}</div>{% endif %}</td>
+  <td><span class="badge {{ req_badge.get(r.status, 'text-bg-light') }}">{{ r.status }}</span>{% if r.decided_by %}<div class="small text-secondary">{{ r.decided_by }}</div>{% endif %}</td>
+  <td class="text-end">{% if can_decide(r) %}<a class="btn btn-sm btn-danger" href="/boraddo/requests/{{ r.id }}">Review</a>{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No requests here.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

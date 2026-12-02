@@ -1,4 +1,4 @@
-"""Baak Sutra pages, JSON helpers and the two WebSocket endpoints (SSH, Guacamole)."""
+"""Baakkalap pages, JSON helpers and the two WebSocket endpoints (SSH, Guacamole)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -46,7 +46,7 @@ def log_action(db: Session, request: Request, user: User, action: str, target: s
 def _acc(user: User, db: Session) -> SutraAccess:
     acc = SutraAccess(user, db)
     if not acc.can_see_module():
-        raise PermissionDenied("Missing permission: sutra.hosts.view / sutra.connect (or a Baak Sutra access grant)")
+        raise PermissionDenied("Missing permission: sutra.hosts.view / sutra.connect (or a Baakkalap access grant)")
     return acc
 
 
@@ -380,7 +380,7 @@ async def grant_delete(gid: int, request: Request, user: User = Depends(require(
 def _connect_ok(user: User, db: Session) -> SutraAccess:
     acc = _acc(user, db)
     if "sutra.connect" not in acc.perms and not any(LEVELS.get(g.level, 0) >= 2 for g in acc.grants):
-        raise PermissionDenied("Missing permission: sutra.connect (or a Baak Sutra grant with connect)")
+        raise PermissionDenied("Missing permission: sutra.connect (or a Baakkalap grant with connect)")
     return acc
 
 
@@ -601,6 +601,7 @@ def sessions_page(request: Request, q: str = "", user: User = Depends(current_us
         "keep_days": get_int(db, "sutra_log_keep_days", 90), "keep_count": get_int(db, "sutra_log_keep_count", 2000),
         "log_exists": {s.log_file: bool(logs.path_of(s.log_file)) for s in history if s.log_file},
         "many": _many(live, get_int(db, "sutra_session_alert", 10)) if manage else [],
+        "mem": {x.id: _session_mem(x) for x in live},
     })
 
 
@@ -612,6 +613,21 @@ def _many(live: list, limit: int) -> list[tuple[str, int]]:
     for x in live:
         counts[x.user_email] = counts.get(x.user_email, 0) + 1
     return sorted(((u, n) for u, n in counts.items() if n >= limit), key=lambda t: -t[1])
+
+
+def _session_mem(x) -> dict:
+    """Server memory of one live session for its console tab: {"mem": bytes, "mem_note": how it was measured}."""
+    from . import procmem
+    if x.protocol == "ssh":
+        ring = len(getattr(x.handler, "ring", b"") or b"")
+        return {"mem": procmem.SSH_BASE + ring, "mem_note": "estimate: SSH runs inside the portal process"}
+    b = procmem.rss(x.mem_pid)
+    note = "guacd connection process" if b else "guacd process not visible to the portal"
+    if x.protocol == "winbox":
+        from .winbox import memory_of
+        wb = memory_of(getattr(x.handler, "gw_id", ""))
+        b, note = b + wb, note + " + WinBox desktop on the gateway"
+    return {"mem": b, "mem_note": note}
 
 
 IDLE_CHOICES = (5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480)
@@ -631,6 +647,7 @@ def sessions_json(mine: int = 0, user: User = Depends(current_user)):
         return {"can_idle": _can_idle(user), "sessions": [
             {"id": x.id, "host_id": x.host_id, "host": x.host_name, "protocol": x.protocol, "login": x.login,
              "log": x.log_name, "sftp": bool(getattr(x.handler, "want_sftp", False)), "attached": x.attached,
+             **_session_mem(x),
              "idle_minutes": idle_limit(x), "started": x.started} for x in rows]}
     manage, _ = _session_scope(user)
     rows = [x for x in LIVE.values() if manage or x.user_email == user.email]

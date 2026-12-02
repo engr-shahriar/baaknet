@@ -91,7 +91,7 @@ _last_rotate = 0.0
 
 
 def rotate_sutra_logs(db) -> None:
-    """Baak Sutra: delete old SSH session logs (Settings: keep days / keep count), once an hour."""
+    """Baakkalap: delete old SSH session logs (Settings: keep days / keep count), once an hour."""
     global _last_rotate
     if time.time() - _last_rotate < 3600:
         return
@@ -99,7 +99,21 @@ def rotate_sutra_logs(db) -> None:
     from .modules.sutra import logs as sutra_logs
     n = sutra_logs.rotate(get_int(db, "sutra_log_keep_days", 90), get_int(db, "sutra_log_keep_count", 2000))
     if n:
-        log.info("rotated %d old Baak Sutra session log(s)", n)
+        log.info("rotated %d old Baakkalap session log(s)", n)
+
+
+def prune_notifications(db) -> None:
+    """Bell: drop notifications older than 90 days (hourly together with log rotation)."""
+    import datetime as dt
+
+    from sqlalchemy import delete
+
+    from .models import Notification, utcnow
+    db.execute(delete(Notification).where(Notification.created_at < utcnow() - dt.timedelta(days=90)))
+    db.commit()
+
+
+_last_prune = 0.0
 
 
 def main() -> None:
@@ -115,6 +129,10 @@ def main() -> None:
                 if "sutra" in config.modules:
                     rotate_sutra_logs(db)
                 auto_backup(db)
+                global _last_prune
+                if time.time() - _last_prune > 3600:
+                    _last_prune = time.time()
+                    prune_notifications(db)
                 n = process_outbox(db)
                 if n:
                     log.info("sent %d email(s)", n)

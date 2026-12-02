@@ -5,16 +5,17 @@
   <span class="small text-secondary">Idle timeout {{ idle }} min · logs kept {{ keep_days }} days, at most {{ keep_count }} files</span>
 </div>
 
-{% for u, n in many %}<div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> <b>{{ u }}</b> has <b>{{ n }}</b> sessions open at once (alert limit in Settings → Baak Sutra). The session administrators were emailed.</div>{% endfor %}
+{% for u, n in many %}<div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> <b>{{ u }}</b> has <b>{{ n }}</b> sessions open at once (alert limit in Settings → Baakkalap). The session administrators were emailed.</div>{% endfor %}
 <div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
   <span><i class="bi bi-broadcast"></i> Active sessions <span class="badge text-bg-success" id="liveCount">{{ live|length }}</span>{% if not manage %} <span class="small text-secondary">(yours)</span>{% endif %}</span>
   <a href="/sutra/sessions" class="small"><i class="bi bi-arrow-clockwise"></i> refresh</a></div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>User</th><th>Host</th><th>Protocol / login</th><th>Started</th><th>Idle</th><th></th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>User</th><th>Host</th><th>Protocol / login</th><th>Started</th><th>Idle</th><th title="Memory the session uses on this server">Server RAM</th><th></th></tr></thead><tbody>
 {% for x in live %}<tr><td class="small">{{ x.user_email }}</td><td>{{ x.host_name }}</td><td class="small">{{ x.protocol|upper }} {{ x.login }}</td>
 <td class="small">{{ x.started|ts }}</td><td class="small">{{ ((now - x.last_input) // 60)|int }} min{% if x.idle_minutes %} <span class="text-secondary">(limit {{ x.idle_minutes }})</span>{% endif %}
   <div>{% if x.attached %}<span class="badge text-bg-success">on screen</span>{% else %}<span class="badge text-bg-secondary" title="No browser tab shows it right now; it keeps running until the idle timeout">in background</span>{% endif %}</div></td>
+<td class="small text-nowrap" title="{{ mem[x.id].mem_note }}">{% if mem[x.id].mem %}{{ (mem[x.id].mem / 1048576)|round(1) }} MB{% else %}–{% endif %}</td>
 <td class="text-end">{{ post_button('/sutra/sessions/%s/terminate' % x.id, 'Terminate', 'btn-outline-danger btn-sm', 'Terminate this session now? The user is disconnected.', 'x-octagon') }}</td></tr>
-{% else %}<tr><td colspan="6" class="small text-secondary p-3">No active sessions.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="7" class="small text-secondary p-3">No active sessions.</td></tr>{% endfor %}
 </tbody></table></div></div>
 
 <form method="get" class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>

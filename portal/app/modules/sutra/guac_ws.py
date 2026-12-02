@@ -18,7 +18,7 @@ from fastapi import WebSocket
 from ...config import config
 from ...core import display_tz
 from ...models import SutraHost, User
-from . import winbox
+from . import procmem, winbox
 from .live import Live, idle_watch
 
 log = logging.getLogger("baaknet.sutra.guac")
@@ -184,6 +184,7 @@ async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t:
     t = {k: v for k, v in t.items() if k not in ("password", "vnc_password")}  # a rejoin needs no password
     live = Live(user.email, host, protocol, t.get("username", ""), client_ip, sid=t.get("sid", ""))
     live.closing = asyncio.get_running_loop().create_future()
+    live.mem_pid = procmem.claim_guacd()  # guacd's process for this connection (server memory in the tab)
     sess = GuacSession(live, host, protocol, t, chan, conn_id)
     sess.gw_id = gw_id
     live.handler = sess
@@ -270,6 +271,7 @@ class GuacSession:
                 pass
             if self.gw_id:
                 asyncio.create_task(winbox.stop(self.gw_id))
+            procmem.release(live.mem_pid)
             live.finish(status, reason)
             self.ended = live.reason or reason
             ws, self.ws = self.ws, None

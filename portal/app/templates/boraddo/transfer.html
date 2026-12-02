@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4 mb-3"><i class="bi bi-filetype-csv"></i> Numbers: import / export CSV</h1>
+<div class="row g-3">
+<div class="col-lg-5"><div class="card h-100"><div class="card-header"><i class="bi bi-download"></i> Export</div><div class="card-body small">
+  <p><a class="btn btn-outline-secondary btn-sm" href="/boraddo/export.csv?scope=booked"><i class="bi bi-download"></i> Every number that is not Free</a>{% if booked is not none %} <span class="text-secondary">({{ '{:,}'.format(booked) }})</span>{% endif %}</p>
+  {% for p in prefixes %}<p class="mb-1"><a href="/boraddo/export.csv?p={{ p.prefix }}/{{ p.length }}&fs=booked">{{ p.label() }}: not Free</a> · <a href="/boraddo/export.csv?p={{ p.prefix }}/{{ p.length }}" title="{{ '{:,}'.format(p.size) }} rows">whole pool</a></p>{% endfor %}
+  <p class="text-secondary mt-2">Any search can be exported with <i>Export this search</i> on the Search page (its filters included). Columns: <code>number, status, client, by, on, remarks, updated_by</code>. UTF-8 with BOM, opens in Excel / LibreOffice.</p>
+</div></div></div>
+<div class="col-lg-7"><div class="card h-100"><div class="card-header"><i class="bi bi-upload"></i> Import</div><div class="card-body">
+{% if can_import %}
+<form method="post" action="/boraddo/import" enctype="multipart/form-data" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-7"><label class="form-label small">CSV file</label><input type="file" name="file" accept=".csv,text/csv" class="form-control form-control-sm" required></div>
+  <div class="col-md-5"><div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run (check only)</label></div></div>
+  <div class="col-md-9"><input name="note" class="form-control form-control-sm" placeholder="Note to the approver (optional)"></div>
+  <div class="col-md-3"><button class="btn btn-baak btn-sm w-100">Import</button></div>
+</form>
+<div class="form-text mt-2">
+  The import becomes <b>one change request</b> for the approvers; nothing changes before approval. Header line required:
+  <code>number</code> plus any of <code>status, client, by, on, remarks</code> (only the columns present are changed).
+  An empty cell keeps the current value, a cell with only <code>-</code> clears it. <code>number</code> can be a range like
+  <code>09609000100-09609000199</code>. Status: Free, Prebooked, Allotted, Discontinued. Dates: YYYY-MM-DD or DD/MM/YYYY.
+  At most {{ '{:,}'.format(max_request) }} numbers per file. Unchanged rows are skipped. <a href="/boraddo/template.csv">Download a template</a>.
+</div>
+{% else %}<p class="text-secondary small mb-0">Importing needs the permission <code>boraddo.import</code>.</p>{% endif %}
+</div></div></div>
+</div>
+
+{% if report %}
+<div class="card mt-3 {{ 'border-warning' if report.errors or report.locked else 'border-success' }}"><div class="card-header">
+  {{ 'Dry run' if dry else 'Import' }}: {{ fname }} — <b>{{ '{:,}'.format(report.per_number|length) }}</b> number(s) to change, {{ '{:,}'.format(report.unchanged) }} unchanged{% if report.columns %}, columns {% for c in report.columns %}{{ field_labels[c] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</div>
+<div class="card-body small">
+  {% if blocked %}<div class="alert alert-danger py-2">Not sent: some numbers are already in a pending request. Wait for those decisions (or remove the numbers) and import again.</div>{% endif %}
+  {% if report.locked %}<p class="text-danger mb-1"><i class="bi bi-lock"></i> {{ report.locked|length }} number(s) already in a pending request: {% for n, r in report.locked.items() %}{% if loop.index <= 10 %}{{ n }} (<a href="/boraddo/requests/{{ r }}">#{{ r }}</a>) {% endif %}{% endfor %}{% if report.locked|length > 10 %}…{% endif %}</p>{% endif %}
+  {% if report.errors %}<p class="mb-1 fw-semibold">{{ report.errors|length }} problem(s), those lines are skipped:</p><ul class="mb-2">{% for e in report.errors[:50] %}<li>{{ e }}</li>{% endfor %}{% if report.errors|length > 50 %}<li>…</li>{% endif %}</ul>{% endif %}
+  {% if sample %}<table class="table table-sm mb-0"><thead><tr><th>Number</th>{% for k in fields %}<th>{{ field_labels[k] }}</th>{% endfor %}</tr></thead><tbody>
+  {% for n, vals in sample %}<tr><td class="font-monospace">{{ n }}</td>{% for k in fields %}<td>{% if k in vals %}{% if k == 'status' %}<span class="badge {{ status_badges[vals[k]] }}">{{ status_labels[vals[k]] }}</span>{% else %}{{ vals[k] or '(clear)' }}{% endif %}{% else %}<span class="text-secondary">keep</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}
+  {% if report.per_number|length > sample|length %}<tr><td colspan="6" class="text-secondary">… {{ report.per_number|length - sample|length }} more</td></tr>{% endif %}
+  </tbody></table>{% endif %}
+  {% if dry and report.per_number and not report.locked %}<p class="mt-2 mb-0">Looks good? Untick <i>Dry run</i> and import again to send it for approval.</p>{% endif %}
+</div></div>
+{% endif %}
+{% endblock %}

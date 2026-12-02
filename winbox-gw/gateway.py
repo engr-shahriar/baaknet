@@ -1,4 +1,4 @@
-"""Baak Sutra WinBox gateway.
+"""Baakkalap WinBox gateway.
 
 MikroTik WinBox is a desktop program with its own protocol (TCP 8291), so a browser cannot run it. This small
 service runs WinBox for Linux on a private virtual screen per session (Xvfb + matchbox window manager, which
@@ -7,6 +7,7 @@ portal shows WinBox in a browser tab exactly like a VNC session.
 
 API (HTTP on the compose backend network only; every call needs the header X-Token = BAAKNET_WINBOX_TOKEN):
   GET  /health                -> {"ok", "winbox": version or "", "error", "sessions"}
+  GET  /stats                 -> {"memory": {id: bytes}}       (resident memory of each desktop)
   POST /start {address, port, username, password, width, height}
                               -> {"id", "port", "password"}   (VNC port and one-time VNC password)
   POST /stop  {id}            -> {"ok"}
@@ -267,6 +268,29 @@ def reaper() -> None:
                 stop(sid)
 
 
+def memory() -> dict[str, int]:
+    """Resident memory (bytes) per session: every process in the session's process groups."""
+    groups: dict[int, str] = {}
+    for sid, s in list(SESSIONS.items()):
+        for p in s["procs"]:
+            groups[p.pid] = sid  # start_new_session: pgid = pid of each started program
+    out = {sid: 0 for sid in SESSIONS}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat") as f:
+                data = f.read()
+            pgrp = int(data[data.rindex(")") + 2:].split()[2])
+            if pgrp in groups:
+                with open(f"/proc/{d}/status") as f:
+                    kb = next((int(l.split()[1]) for l in f if l.startswith("VmRSS:")), 0)
+                out[groups[pgrp]] = out.get(groups[pgrp], 0) + kb * 1024
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 # ------------------------------------------------------------------ HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "BaakWinBoxGateway/1"
@@ -289,6 +313,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        if self.path == "/stats":
+            if self._auth():
+                self._reply(200, {"memory": memory()})
+            return
         if self.path == "/health":
             ok = bool(STATE["exe"]) and not STATE["error"]
             return self._reply(200, {"ok": ok, "winbox": STATE["version"], "error": STATE["error"],

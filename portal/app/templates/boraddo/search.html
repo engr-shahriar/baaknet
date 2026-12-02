@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-telephone-plus"></i> Search, Book, Allot</h1>
+  <div class="d-flex flex-wrap gap-2">
+    {% if s %}<a class="btn btn-outline-secondary btn-sm" href="/boraddo/export.csv?{{ qs() }}" title="All numbers of this search and filters (up to 1,000,000)"><i class="bi bi-download"></i> Export this search</a>{% endif %}
+    <a class="btn btn-outline-secondary btn-sm" href="/boraddo/requests"><i class="bi bi-check2-square"></i> Change requests</a>
+  </div>
+</div>
+{% if not prefixes %}
+<div class="alert alert-light border"><i class="bi bi-info-circle"></i> No number prefix is set yet.
+  {% if 'boraddo.settings' in perms %}Add your allowed prefix (e.g. <code>09609</code>, number length 11) under <a href="/boraddo/settings">Prefixes &amp; approvers</a>.{% else %}Ask an administrator to add the allowed prefix(es).{% endif %}</div>
+{% else %}
+<form method="get" action="/boraddo" id="sform" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3"><label class="form-label small mb-1">Prefix</label>
+      <select name="p" class="form-select">{% for p in prefixes %}<option value="{{ p.prefix }}/{{ p.length }}" {% if s and s.prefix == p %}selected{% endif %}>{{ p.label() }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><label class="form-label small mb-1">Field 1 <span class="text-secondary">(from, or digits to find)</span></label>
+      <input name="f1" class="form-control font-monospace" value="{{ s.f1 if s else '' }}" placeholder="e.g. 111000" inputmode="numeric" autocomplete="off"></div>
+    <div class="col-md-3"><label class="form-label small mb-1">Field 2 <span class="text-secondary">(to)</span></label>
+      <input name="f2" class="form-control font-monospace" value="{{ s.f2 if s else '' }}" placeholder="e.g. 111999" inputmode="numeric" autocomplete="off"></div>
+    <div class="col-md-3 d-flex gap-2"><button class="btn btn-baak flex-grow-1"><i class="bi bi-search"></i> Search</button>
+      <a class="btn btn-outline-secondary" href="/boraddo" title="Clear">Clear</a></div>
+  </div>
+  <div class="form-text">Both fields: every number from field 1 to field 2. One field: numbers whose subscriber digits contain it (whole or partial match). Type the digits after the prefix or full numbers.</div>
+  <input type="hidden" name="per" value="{{ res.per if res else 100 }}">
+</form>
+{% if error %}<div class="alert alert-warning py-2">{{ error }}</div>{% endif %}
+{% if res %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
+  <span class="text-secondary">{{ s.describe() }}: {{ '{:,}'.format(res.pool) }} numbers —</span>
+  {% for st in statuses %}<a class="badge {{ status_badges[st] }} text-decoration-none {% if s.filters.fs and s.filters.fs != st %}opacity-50{% endif %}" href="/boraddo?{{ qs(fs=st, page='') }}">{{ status_labels[st] }} {{ '{:,}'.format(res.counts[st]) }}</a>{% endfor %}
+  {% if s.filters.values()|select|list %}<span class="ms-2">Filtered: <b>{{ '{:,}'.format(res.total) }}</b> <a href="/boraddo?{{ qs(fn='', fs='', fc='', fb='', fo='', fr='', page='') }}">clear filters</a></span>{% endif %}
+</div>
+<form method="post" action="/boraddo/requests" id="bulk">{{ csrf_field() }}
+<input type="hidden" name="return_qs" value="{{ qs(page=res.page) }}">
+<input type="hidden" name="all" value="0" id="allFlag">
+<input type="hidden" name="p" value="{{ s.prefix.prefix }}/{{ s.prefix.length }}"><input type="hidden" name="f1" value="{{ s.f1 }}"><input type="hidden" name="f2" value="{{ s.f2 }}">
+{% for k, v in s.filters.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-table" id="numTable">
+<thead>
+<tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
+  <th>Number</th><th>Status</th><th>Client name</th><th>By</th><th>On</th><th>Remarks</th></tr>
+<tr class="bor-filters"><th></th>
+  <th><input form="sform" name="fn" class="form-control form-control-sm font-monospace" value="{{ s.filters.fn }}" placeholder="filter"></th>
+  <th><select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">
+    <option value="">all</option>{% for st in statuses %}<option value="{{ st }}" {% if s.filters.fs == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}
+    <option value="booked" {% if s.filters.fs == 'booked' %}selected{% endif %}>not Free</option></select></th>
+  <th><input form="sform" name="fc" class="form-control form-control-sm" value="{{ s.filters.fc }}" placeholder="filter"></th>
+  <th><input form="sform" name="fb" class="form-control form-control-sm" value="{{ s.filters.fb }}" placeholder="filter"></th>
+  <th><input form="sform" name="fo" class="form-control form-control-sm" value="{{ s.filters.fo }}" placeholder="YYYY-MM"></th>
+  <th><input form="sform" name="fr" class="form-control form-control-sm" value="{{ s.filters.fr }}" placeholder="filter"></th></tr>
+</thead><tbody>
+{% for num, r in res['items'] %}{% set lk = res.locked.get(num) %}
+<tr{% if lk %} class="bor-locked"{% endif %}>
+  <td>{% if can_request %}<input class="form-check-input bor-sel" type="checkbox" name="numbers" value="{{ num }}" {% if lk %}disabled title="In pending request #{{ lk }}"{% endif %}>{% endif %}</td>
+  <td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a>{% if lk %} <a href="/boraddo/requests/{{ lk }}" class="badge text-bg-danger text-decoration-none" title="Waiting for approval"><i class="bi bi-lock"></i> #{{ lk }}</a>{% endif %}</td>
+  {% set st = r.status if r else 'free' %}
+  <td><span class="badge {{ status_badges[st] }}">{{ status_labels[st] }}</span></td>
+  <td>{{ r.client if r else '' }}</td>
+  <td class="small">{{ r.status_by if r else '' }}</td>
+  <td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
+  <td class="small">{{ r.remarks if r else '' }}</td>
+</tr>
+{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+  <div class="d-flex align-items-center gap-2 small">
+    {% if res.page > 1 %}<a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=1, per=res.per) }}">«</a><a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=res.page - 1, per=res.per) }}">‹ Prev</a>{% endif %}
+    <span>Page {{ res.page }} of {{ '{:,}'.format(res.pages) }} · {{ '{:,}'.format(res.total) }} number(s)</span>
+    {% if res.page < res.pages %}<a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=res.page + 1, per=res.per) }}">Next ›</a><a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=res.pages, per=res.per) }}">»</a>{% endif %}
+    <select class="form-select form-select-sm w-auto" onchange="location.href='/boraddo?{{ qs(page=1) }}&per='+this.value">{% for n in per_page %}<option value="{{ n }}" {% if n == res.per %}selected{% endif %}>{{ n }} / page</option>{% endfor %}</select>
+  </div>
+  {% if can_request %}
+  <div class="d-flex align-items-center gap-2 bor-actions">
+    <span class="small" id="selInfo">Nothing selected</span>
+    {% if res.total > res['items']|length %}<button type="button" class="btn btn-sm btn-outline-secondary" id="selAll" data-total="{{ res.total }}" {% if res.total > max_request %}disabled title="At most {{ '{:,}'.format(max_request) }} numbers per request: narrow the search"{% endif %}>Select all {{ '{:,}'.format(res.total) }} results</button>{% endif %}
+    <button type="button" class="btn btn-sm btn-baak" id="changeBtn" disabled data-bs-toggle="modal" data-bs-target="#changeModal"><i class="bi bi-pencil-square"></i> Change selected…</button>
+  </div>
+  {% endif %}
+</div>
+{% if can_request %}
+<div class="modal fade" id="changeModal" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-pencil-square"></i> Change <span id="chgCount">0</span> number(s)</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <p class="small text-secondary">Tick the fields to change; untouched fields keep each number's own value. The change waits for an approver (email with an approval link and a notification) and is saved only after approval. The approver may adjust the values.</p>
+    <div class="row g-2 align-items-center bor-field">
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="set_status"><label class="form-check-label" for="set_status">Status</label></div></div>
+      <div class="col-md-9"><select name="status" class="form-select form-select-sm" data-set="set_status">{% for st in statuses %}<option value="{{ st }}" {% if st == 'prebooked' %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="set_client"><label class="form-check-label" for="set_client">Client name</label></div></div>
+      <div class="col-md-9"><input name="client" class="form-control form-control-sm" maxlength="255" data-set="set_client" placeholder="empty + ticked = clear the client"></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="set_status_by"><label class="form-check-label" for="set_status_by">By</label></div></div>
+      <div class="col-md-9"><input name="status_by" class="form-control form-control-sm" maxlength="128" data-set="set_status_by" placeholder="automatic: your user name ({{ user.email.split('@')[0] }}) when the status changes"></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="set_status_on"><label class="form-check-label" for="set_status_on">On (date of status)</label></div></div>
+      <div class="col-md-9"><input name="status_on" type="date" class="form-control form-control-sm" data-set="set_status_on" value="{{ today }}"><div class="form-text">Not ticked: the approval date when the status changes.</div></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_remarks" id="set_remarks"><label class="form-check-label" for="set_remarks">Remarks</label></div></div>
+      <div class="col-md-9"><textarea name="remarks" rows="2" class="form-control form-control-sm" data-set="set_remarks"></textarea></div>
+      <div class="col-md-3 small text-secondary">Note to the approver</div>
+      <div class="col-md-9"><input name="note" class="form-control form-control-sm" maxlength="2000" placeholder="optional: order / ticket number, reason"></div>
+    </div>
+  </div>
+  <div class="modal-footer"><span class="text-danger small me-auto d-none" id="chgWarn">Tick at least one field to change.</span><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+    <button class="btn btn-baak"><i class="bi bi-send"></i> Send for approval</button></div>
+</div></div></div>
+{% endif %}
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById('bulk'); if (!form) return;
+  const boxes = () => [...form.querySelectorAll('.bor-sel:not(:disabled)')];
+  const info = document.getElementById('selInfo'), btn = document.getElementById('changeBtn');
+  const all = document.getElementById('allFlag'), selAll = document.getElementById('selAll'), page = document.getElementById('selPage');
+  function count() { return all.value === '1' ? +selAll.dataset.total : boxes().filter(b => b.checked).length; }
+  function refresh() {
+    const n = count();
+    if (info) info.textContent = n ? (all.value === '1' ? `All ${n.toLocaleString()} results selected` : `${n} selected`) : 'Nothing selected';
+    if (btn) btn.disabled = !n;
+    const c = document.getElementById('chgCount'); if (c) c.textContent = n.toLocaleString();
+    if (selAll) selAll.textContent = all.value === '1' ? 'Only this page' : `Select all ${(+selAll.dataset.total).toLocaleString()} results`;
+  }
+  form.addEventListener('change', e => { if (e.target.classList.contains('bor-sel')) { all.value = '0'; refresh(); } });
+  if (page) page.addEventListener('change', () => { boxes().forEach(b => b.checked = page.checked); all.value = '0'; refresh(); });
+  if (selAll) selAll.addEventListener('click', () => {
+    const on = all.value !== '1'; all.value = on ? '1' : '0'; boxes().forEach(b => b.checked = on); if (page) page.checked = on; refresh();
+  });
+  // typing into a field ticks its box
+  form.querySelectorAll('[data-set]').forEach(el => el.addEventListener('input', () => { document.getElementById(el.dataset.set).checked = true; }));
+  form.addEventListener('submit', e => {
+    if (!form.querySelector('[name^="set_"]:checked')) { e.preventDefault(); document.getElementById('chgWarn').classList.remove('d-none'); }
+  });
+  refresh();
+})();
+</script>
+{% endblock %}

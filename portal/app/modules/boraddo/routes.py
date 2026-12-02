@@ -1,0 +1,392 @@
+"""Baak Boraddo pages: search & book, change requests (approve / reject), number history, import / export,
+settings."""
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ...core import audit, get_bool, get_int, get_setting, set_setting
+from ...db import get_db
+from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, User, utcnow
+from ...rbac import user_permissions
+from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
+from . import changes, csvio
+from .pool import (FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
+                   Search, check_prefix, clean_number, clean_value, locked, pool_counts, prefix_of, prefixes,
+                   save_prefixes, today, values_of)
+
+router = APIRouter(prefix="/boraddo")
+EXPORT_MAX = 1_000_000
+
+
+def back(url: str) -> RedirectResponse:
+    return RedirectResponse(url, 303)
+
+
+def _view(user: User = Depends(current_user)) -> User:
+    p = user_permissions(user)
+    if not p & {"boraddo.view", "boraddo.approve", "boraddo.settings"}:
+        raise PermissionDenied("Missing permission: boraddo.view")
+    return user
+
+
+def _ctx(extra: dict) -> dict:
+    return {"status_labels": STATUS_LABELS, "status_badges": STATUS_BADGES, "statuses": STATUSES,
+            "field_labels": FIELD_LABELS, "fields": FIELDS, **extra}
+
+
+def _search_from(params, pfx) -> tuple[Search | None, str]:
+    """Build the search from query / form parameters. Returns (search, error)."""
+    if not pfx:
+        return None, ""
+    want = str(params.get("p", "") or "")
+    p = next((x for x in pfx if f"{x.prefix}/{x.length}" == want or x.prefix == want), pfx[0])
+    filters = {k: params.get(k, "") for k in FILTER_KEYS}
+    try:
+        return Search(p, str(params.get("f1", "") or ""), str(params.get("f2", "") or ""), filters), ""
+    except PoolError as e:
+        return Search(p, "", "", {}), str(e)
+
+
+def _query_string(s: Search, **over) -> str:
+    from urllib.parse import urlencode
+    q = {"p": f"{s.prefix.prefix}/{s.prefix.length}", "f1": s.f1, "f2": s.f2, **s.filters, **over}
+    return urlencode({k: v for k, v in q.items() if v not in ("", None)})
+
+
+def read_fields(data: dict) -> dict:
+    """Bulk-change form: the ticked fields only ('set_<field>' = on). Raises PoolError."""
+    out = {}
+    for f in FIELDS:
+        if data.get(f"set_{f}") == "on":
+            try:
+                out[f] = clean_value(f, data.get(f, ""))
+            except PoolError as e:
+                raise PoolError(f"{FIELD_LABELS[f]}: {e}") from None
+    return out
+
+
+# ================================================================== search & book
+@router.get("")
+def search_page(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    pfx = prefixes(db)
+    s, err = _search_from(request.query_params, pfx)
+    res = None
+    if s is not None:
+        try:
+            per = int(request.query_params.get("per", "100"))
+        except ValueError:
+            per = 100
+        per = per if per in PER_PAGE else 100
+        try:
+            page = int(request.query_params.get("page", "1"))
+        except ValueError:
+            page = 1
+        res = s.page(db, page, per)
+    perms = user_permissions(user)
+    return render(request, "boraddo/search.html", _ctx({
+        "prefixes": pfx, "s": s, "res": res, "error": err, "per_page": PER_PAGE,
+        "qs": (lambda **o: _query_string(s, **o)) if s else None,
+        "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
+        "today": today().isoformat(),
+    }))
+
+
+@router.post("/requests")
+async def request_create(request: Request, user: User = Depends(require("boraddo.request")),
+                         db: Session = Depends(get_db)):
+    data = await form_data(request)
+    pfx = prefixes(db)
+    ret = "/boraddo?" + str(data.get("return_qs", ""))
+    try:
+        fields = read_fields(data)
+        if data.get("all") == "1":
+            s, err = _search_from(data, pfx)
+            if s is None or err:
+                raise PoolError(err or "No prefix configured.")
+            limit = get_int(db, "boraddo_max_request", 10000)
+            numbers, total = s.numbers(db, limit + 1)
+            if total > limit:
+                raise PoolError(f"The search has {total:,} numbers: at most {limit:,} per request. Narrow the search.")
+        else:
+            nums = data.get("numbers", [])
+            numbers = [clean_number(n) for n in (nums if isinstance(nums, list) else [nums]) if n]
+        req = changes.create(db, user, numbers, fields, str(data.get("note", "")))
+    except (PoolError, changes.RequestError) as e:
+        db.rollback()
+        flash(request, str(e), "danger")
+        return back(ret)
+    db.commit()
+    flash(request, f"Request #{req.id} sent for approval ({req.count} number(s)). The approvers got an email and a "
+                   "notification.")
+    return back(f"/boraddo/requests/{req.id}")
+
+
+# ================================================================== requests
+@router.get("/requests")
+def requests_page(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    tab = request.query_params.get("tab", "")
+    approver = changes.is_approver(db, user)
+    if tab not in ("pending", "mine", "all"):
+        tab = "pending"
+    q = select(BoraddoRequest).order_by(BoraddoRequest.id.desc())
+    if tab == "pending":
+        q = q.where(BoraddoRequest.status == "pending")
+    elif tab == "mine":
+        q = q.where(BoraddoRequest.requested_by == user.email)
+    reqs = db.scalars(q.limit(300)).all()
+    pending = db.scalar(select(func.count()).select_from(BoraddoRequest).where(BoraddoRequest.status == "pending")) or 0
+    return render(request, "boraddo/requests.html", _ctx({
+        "reqs": reqs, "tab": tab, "approver": approver, "pending": pending, "summary": changes.summary,
+        "fields_text": changes.fields_text,
+        "can_decide": lambda r: changes.can_decide(db, user, r),
+    }))
+
+
+def _req(db: Session, rid: int) -> BoraddoRequest:
+    req = db.get(BoraddoRequest, rid)
+    if req is None:
+        raise PermissionDenied("Request not found.")
+    return req
+
+
+@router.get("/requests/{rid}")
+def request_page(rid: int, request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    req = _req(db, rid)
+    rows = changes.preview(db, req, 1000)
+    import_vals = req.source == "import"
+    return render(request, "boraddo/request.html", _ctx({
+        "req": req, "rows": rows, "summary": changes.summary(req), "can_decide": changes.can_decide(db, user, req),
+        "is_approver": changes.is_approver(db, user), "self_approve": get_bool(db, "boraddo_self_approve"),
+        "approvers": changes.approver_emails(db, req) if req.status == "pending" else [],
+        "fields_text": changes.fields_text, "import_vals": import_vals,
+        "edited": req.fields != req.requested_fields,
+    }))
+
+
+@router.get("/requests/{rid}/items.csv")
+def request_csv(rid: int, user: User = Depends(_view), db: Session = Depends(get_db)):
+    import csv
+    import io
+    req = _req(db, rid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["number"] + [f"before_{f}" for f in FIELDS] + [f"after_{f}" for f in FIELDS])
+    for num, b, a, _ in changes.preview(db, req, 10 ** 7):
+        w.writerow([num] + [b.get(f, "") for f in FIELDS] + [a.get(f, "") for f in FIELDS])
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="baaksal-boraddo-request-{req.id}.csv"'})
+
+
+@router.post("/requests/{rid}/decide")
+async def request_decide(rid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    data = await form_data(request)
+    req = _req(db, rid)
+    action = data.get("action", "")
+    try:
+        if action == "cancel":
+            if req.requested_by.lower() != user.email.lower() and not changes.is_approver(db, user):
+                raise PermissionDenied("Only the requester (or an approver) can cancel a request.")
+            changes.reject(db, req, user, str(data.get("note", "")), status="cancelled")
+            msg = f"Request #{req.id} cancelled."
+        else:
+            if not changes.can_decide(db, user, req):
+                raise PermissionDenied("You cannot decide this request (not an approver, already decided, or your own "
+                                       "request while self-approval is off).")
+            if action == "approve":
+                fields = read_fields(data) if data.get("edit") == "1" else None
+                n = changes.approve(db, req, user, fields, str(data.get("note", "")))
+                msg = f"Request #{req.id} approved: {n} number(s) changed. The requester was notified."
+            elif action == "reject":
+                changes.reject(db, req, user, str(data.get("note", "")))
+                msg = f"Request #{req.id} rejected. The requester was notified."
+            else:
+                raise PermissionDenied("Unknown action.")
+    except (PoolError, changes.RequestError) as e:
+        db.rollback()
+        flash(request, str(e), "danger")
+        return back(f"/boraddo/requests/{rid}")
+    db.commit()
+    flash(request, msg)
+    return back(f"/boraddo/requests/{rid}")
+
+
+# ================================================================== one number
+@router.get("/numbers/{number}")
+def number_page(number: str, request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    number = clean_number(number)
+    p = prefix_of(prefixes(db), number)
+    row = db.scalar(select(BoraddoNumber).where(BoraddoNumber.number == number))
+    if p is None and row is None:
+        raise PermissionDenied("Not a number of an allowed prefix.")
+    hist = db.execute(select(BoraddoRequestItem, BoraddoRequest)
+                      .join(BoraddoRequest, BoraddoRequest.id == BoraddoRequestItem.request_id)
+                      .where(BoraddoRequestItem.number == number)
+                      .order_by(BoraddoRequest.id.desc()).limit(200)).all()
+    history = []
+    for it, req in hist:
+        b = json.loads(it.before_json or "{}")
+        a = json.loads(it.after_json or "{}") if req.status == "approved" else \
+            changes.compute_after(b, changes.item_values(req, it), req.requested_by, "(approval date)")
+        history.append((req, b, a))
+    return render(request, "boraddo/number.html", _ctx({
+        "number": number, "prefix": p, "row": row, "v": values_of(row), "history": history,
+        "lock": locked(db, [number]).get(number), "can_request": "boraddo.request" in user_permissions(user),
+    }))
+
+
+# ================================================================== import / export
+@router.get("/export.csv")
+def export_csv(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    pfx = prefixes(db)
+    scope = request.query_params.get("scope", "")
+    if scope == "booked":   # every stored number that is not Free, all prefixes
+        rows = db.scalars(select(BoraddoNumber).where(BoraddoNumber.status != "free").order_by(BoraddoNumber.number))
+        body = csvio.export_rows((r.number, r) for r in rows)
+        name = "booked"
+    else:
+        s, err = _search_from(request.query_params, pfx)
+        if s is None or err:
+            raise PermissionDenied(err or "No prefix configured yet.")
+        body = csvio.export_rows(s.iter_rows(db, EXPORT_MAX))
+        name = s.prefix.prefix
+    audit(db, user.email, "boraddo.export", name, module="boraddo", ip=client_ip(request))
+    db.commit()
+    return Response(body, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="baaksal-boraddo-{name}-{utcnow():%Y%m%d-%H%M}.csv"'})
+
+
+@router.get("/template.csv")
+def template_csv(user: User = Depends(_view)):
+    return Response(csvio.template(), media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="baaksal-boraddo-import-template.csv"'})
+
+
+@router.get("/transfer")
+def transfer_page(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    return render(request, "boraddo/transfer.html", _ctx({
+        "prefixes": prefixes(db), "report": None, "can_import": "boraddo.import" in user_permissions(user),
+        "max_request": get_int(db, "boraddo_max_request", 10000),
+        "booked": db.scalar(select(func.count()).select_from(BoraddoNumber).where(BoraddoNumber.status != "free")) or 0,
+    }))
+
+
+@router.post("/import")
+async def import_csv(request: Request, user: User = Depends(require("boraddo.import")), db: Session = Depends(get_db)):
+    data, files = await form_with_files(request)
+    if "file" not in files:
+        flash(request, "Choose a CSV file.", "warning")
+        return back("/boraddo/transfer")
+    fname, raw = files["file"]
+    rep = csvio.parse_import(db, raw)
+    dry = data.get("dry_run") == "on"
+    ctx = _ctx({"prefixes": prefixes(db), "can_import": True, "report": rep, "dry": dry, "fname": fname,
+                "max_request": get_int(db, "boraddo_max_request", 10000), "booked": None,
+                "sample": list(rep["per_number"].items())[:200]})
+    if dry or not rep["per_number"] or rep["locked"]:
+        if not dry and rep["locked"]:
+            ctx["blocked"] = True
+        return render(request, "boraddo/transfer.html", ctx)
+    try:
+        req = changes.create(db, user, list(rep["per_number"]), {}, str(data.get("note", "")) or f"CSV import {fname}",
+                             source="import", per_number=rep["per_number"])
+    except changes.RequestError as e:
+        db.rollback()
+        flash(request, str(e), "danger")
+        return render(request, "boraddo/transfer.html", ctx)
+    db.commit()
+    flash(request, f"Import sent for approval as request #{req.id} ({req.count} number(s), {rep['unchanged']} unchanged "
+                   f"skipped" + (f", {len(rep['errors'])} line problem(s) skipped" if rep['errors'] else "") + ").")
+    return back(f"/boraddo/requests/{req.id}")
+
+
+# ================================================================== settings
+@router.get("/settings")
+def settings_page(request: Request, user: User = Depends(require("boraddo.settings")), db: Session = Depends(get_db)):
+    pfx = prefixes(db)
+    return render(request, "boraddo/settings.html", _ctx({
+        "prefixes": pfx, "counts": {f"{p.prefix}/{p.length}": pool_counts(db, p) for p in pfx},
+        "approvers": get_setting(db, "boraddo_approvers"), "self_approve": get_bool(db, "boraddo_self_approve"),
+        "max_request": get_int(db, "boraddo_max_request", 10000),
+    }))
+
+
+@router.post("/settings/prefix")
+async def settings_prefix(request: Request, user: User = Depends(require("boraddo.settings")),
+                          db: Session = Depends(get_db)):
+    data = await form_data(request)
+    pfx = prefixes(db)
+    if data.get("action") == "delete":
+        key = str(data.get("key", ""))
+        p = next((x for x in pfx if f"{x.prefix}/{x.length}" == key), None)
+        if p is not None:
+            used = db.scalar(select(func.count()).select_from(BoraddoNumber).where(
+                BoraddoNumber.prefix == p.prefix, func.length(BoraddoNumber.number) == p.length)) or 0
+            if used and data.get("confirm") != p.prefix:
+                flash(request, f"{p.prefix} has {used} stored number(s). Type the prefix to confirm removal "
+                               "(the stored numbers stay in the database and come back if you add the prefix again).",
+                      "warning")
+                return back("/boraddo/settings")
+            save_prefixes(db, [x for x in pfx if x != p])
+            audit(db, user.email, "boraddo.prefix.delete", p.prefix, f"length {p.length}", module="boraddo",
+                  ip=client_ip(request))
+            db.commit()
+            flash(request, f"Prefix {p.prefix} removed.")
+        return back("/boraddo/settings")
+    try:
+        p = check_prefix(data.get("prefix", ""), data.get("length", ""), pfx)
+    except PoolError as e:
+        flash(request, str(e), "danger")
+        return back("/boraddo/settings")
+    from .pool import Prefix
+    p = Prefix(p.prefix, p.length, str(data.get("name", "")).strip()[:64])
+    save_prefixes(db, pfx + [p])
+    audit(db, user.email, "boraddo.prefix.add", p.prefix, f"length {p.length}, {p.size:,} numbers", module="boraddo",
+          ip=client_ip(request))
+    db.commit()
+    flash(request, f"Prefix {p.prefix} added: {p.first} – {p.last} ({p.size:,} numbers).")
+    return back("/boraddo/settings")
+
+
+@router.post("/settings")
+async def settings_save(request: Request, user: User = Depends(require("boraddo.settings")),
+                        db: Session = Depends(get_db)):
+    data = await form_data(request)
+    lines, bad = [], []
+    for line in str(data.get("approvers", "")).replace("\r", "").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        kind, _, value = line.partition(":")
+        if kind.strip().lower() in ("role", "group", "email", "domain") and value.strip():
+            lines.append(f"{kind.strip().lower()}:{value.strip()}")
+        else:
+            bad.append(line)
+    set_setting(db, "boraddo_approvers", "\n".join(dict.fromkeys(lines)))
+    set_setting(db, "boraddo_self_approve", "true" if data.get("self_approve") == "on" else "false")
+    mr = str(data.get("max_request", "")).strip()
+    if mr.isdigit() and 1 <= int(mr) <= 1_000_000:
+        set_setting(db, "boraddo_max_request", mr)
+    audit(db, user.email, "boraddo.settings", "", "; ".join(lines), module="boraddo", ip=client_ip(request))
+    db.commit()
+    if bad:
+        flash(request, "Ignored line(s) that are not role:/group:/email:/domain:: " + ", ".join(bad), "warning")
+    flash(request, "Baak Boraddo settings saved.")
+    return back("/boraddo/settings")
+
+
+# ================================================================== dashboard card
+def dashboard_summary(user: User, db: Session) -> dict | None:
+    perms = user_permissions(user)
+    if not perms & {"boraddo.view", "boraddo.approve", "boraddo.settings"}:
+        return None
+    pfx = prefixes(db)
+    pools = [(p, pool_counts(db, p)) for p in pfx]
+    pending = db.scalar(select(func.count()).select_from(BoraddoRequest).where(BoraddoRequest.status == "pending")) or 0
+    mine = db.scalar(select(func.count()).select_from(BoraddoRequest).where(
+        BoraddoRequest.status == "pending", BoraddoRequest.requested_by == user.email)) or 0
+    return {"pools": pools, "pending": pending, "mine": mine, "approver": changes.is_approver(db, user)}

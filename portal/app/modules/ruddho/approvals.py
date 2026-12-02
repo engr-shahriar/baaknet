@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import alert_recipients, audit, fmt_ts, subject_matches_user, get_bool, get_int, queue_host_mail
+from ...core import alert_recipients, audit, fmt_ts, subject_matches_user, get_bool, get_int, notify, queue_host_mail
 from ...db import get_db
 from ...models import ChangeRequest, Host, HostProfile, Profile, User, utcnow
 from ...rbac import user_permissions
@@ -232,6 +232,8 @@ def submit(db: Session, req: ChangeRequest, by: str) -> list[str]:
                    + ", ".join(f"{a['kind']}:{a['value']}" for a in req.approvers))
     audit(db, by, "approval.submit", host.name, f"request #{req.id} to {', '.join(to) or 'nobody'}",
           module="ruddho")
+    notify(db, to, "approval", f"Approval needed #{req.id}: {req.requested_by} requests {summary(req)} on {host.name}",
+           link=f"/ruddho/approvals/{req.id}", module="ruddho")
     return to
 
 
@@ -247,6 +249,8 @@ def approve(db: Session, req: ChangeRequest, user: User, note: str) -> None:
                     desired=build_desired(host),
                     events=changes_block(req) + f"\n\nRequested by {req.requested_by}, approved by {user.email}"
                            + (f"\nNote: {note}" if note else ""))
+    notify(db, [req.requested_by, user.email], "success", f"Approved #{req.id}: {summary(req)} on {host.name}",
+           note, f"/ruddho/approvals/{req.id}", module="ruddho")
 
 
 def reject(db: Session, req: ChangeRequest, user: User, note: str, status: str = "rejected") -> None:
@@ -267,6 +271,8 @@ def reject(db: Session, req: ChangeRequest, user: User, note: str, status: str =
                         desired=build_desired(host),
                         events=changes_block(req) + f"\n\nRequested by {req.requested_by}, {status} by {user.email}"
                                + (f"\nNote: {note}" if note else ""))
+        notify(db, [req.requested_by], "warning", f"{word.capitalize()} #{req.id}: {summary(req)} on {host.name}",
+               note, f"/ruddho/approvals/{req.id}", module="ruddho")
 
 
 def auto_submit(db: Session) -> int:

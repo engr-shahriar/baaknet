@@ -144,7 +144,7 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
             await _send(ws, t="status", msg=f"Warning: no session log, the log folder is not writable ({exc.strerror})")
         if logf:
             local, label = to_local(utcnow())
-            logf.write(f"# Baak Sutra session log\n# host: {host.name} ({host.address}:{host.ssh_port})\n"
+            logf.write(f"# Baakkalap session log\n# host: {host.name} ({host.address}:{host.ssh_port})\n"
                        f"# user: {user.email} as {cred['username']}  from {client_ip}\n"
                        f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
             live.set_log(log_name)

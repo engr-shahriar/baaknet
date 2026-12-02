@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+{% set req_badge = {'pending': 'text-bg-danger', 'approved': 'text-bg-success', 'rejected': 'text-bg-secondary', 'cancelled': 'bg-body-secondary text-body border'} %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0 font-monospace"><i class="bi bi-telephone"></i> {{ number }} <span class="badge {{ status_badges[v.status] }}">{{ status_labels[v.status] }}</span>
+    {% if lock %}<a class="badge text-bg-danger text-decoration-none" href="/boraddo/requests/{{ lock }}"><i class="bi bi-lock"></i> pending #{{ lock }}</a>{% endif %}</h1>
+  {% if prefix %}<a class="btn btn-outline-secondary btn-sm" href="/boraddo?p={{ prefix.prefix }}/{{ prefix.length }}&f1={{ number }}"><i class="bi bi-search"></i> Show in search{% if can_request and not lock %} to change it{% endif %}</a>{% endif %}
+</div>
+<div class="card mb-3"><div class="card-body"><dl class="row mb-0">
+  {% for k in fields if k != 'status' %}<dt class="col-sm-3">{{ field_labels[k] }}</dt><dd class="col-sm-9">{{ v[k] or '—' }}</dd>{% endfor %}
+  <dt class="col-sm-3">Prefix</dt><dd class="col-sm-9">{{ prefix.label() if prefix else 'not an allowed prefix any more' }}</dd>
+  {% if row %}<dt class="col-sm-3">Last change</dt><dd class="col-sm-9 small">{{ row.updated_by }} · {{ row.updated_at|ts }}</dd>{% endif %}
+</dl></div></div>
+<h2 class="h6">History</h2>
+<div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<thead><tr><th>Request</th><th>When</th><th>Requested by</th><th>Decision</th><th>Change</th></tr></thead><tbody>
+{% for req, b, a in history %}
+<tr><td><a href="/boraddo/requests/{{ req.id }}">#{{ req.id }}</a></td>
+  <td class="small text-nowrap">{{ req.created_at|ts(true) }}</td><td class="small">{{ req.requested_by }}</td>
+  <td><span class="badge {{ req_badge.get(req.status) }}">{{ req.status }}</span>{% if req.decided_by %}<div class="small text-secondary">{{ req.decided_by }} · {{ req.decided_at|ts(true) }}</div>{% endif %}</td>
+  <td class="small">{% for k in fields if b.get(k) != a.get(k) %}<div><span class="text-secondary">{{ field_labels[k] }}:</span> {% if k == 'status' %}{{ status_labels.get(b[k]) }} → <b>{{ status_labels.get(a[k]) }}</b>{% else %}<span class="text-decoration-line-through text-secondary">{{ b[k] }}</span> <b>{{ a[k] or '(empty)' }}</b>{% endif %}</div>{% else %}<span class="text-secondary">no change</span>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="5" class="text-center text-secondary py-3">No change requests for this number yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}
