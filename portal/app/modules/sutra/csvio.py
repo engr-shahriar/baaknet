@@ -15,7 +15,8 @@ COLUMNS = {
     "hosts": ["name", "address", "protocol", "ssh_port", "rdp_port", "vnc_port", "rdp_security", "description", "groups"],
     "groups": ["name", "description", "hosts"],
 }
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+NAME_RE = re.compile(r"^[^\W_][\w\u0980-\u09ff .()\[\]@#+,:/&'-]{0,63}$")  # starts with a letter or digit (any language); max 64
+NAME_RULE = "starts with a letter or digit; then letters, digits, space and . _ - ( ) [ ] @ # + , : / & ' (max 64; not ; or |)"
 ADDR_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,253})$")
 SECURITY = ("any", "nla", "tls", "rdp")
 
@@ -91,7 +92,7 @@ def import_csv(text: str, mode: str, user: User, db: Session, can_groups: bool) 
         name = r.get("name", "")
         if not NAME_RE.match(name):
             rep.skipped += 1
-            rep.msg(i, f"invalid name '{name}'")
+            rep.msg(i, f"invalid name '{name}': " + (f"{len(name)} characters, max 64" if len(name) > 64 else NAME_RULE))
             continue
         if kind == "groups":
             if not can_groups:

@@ -512,6 +512,7 @@ SETTINGS_FORM = [
         ("sutra_log_keep_days", "Delete session logs older than (days, 0 = keep)", "number"),
         ("sutra_log_keep_count", "Keep at most this many session logs, oldest deleted first (0 = no limit)", "number"),
         ("sutra_sftp_max_mb", "Largest file moved through the SFTP browser (MB)", "number"),
+        ("sutra_session_alert", "Email the session administrators (permission sutra.sessions.manage) when one user has this many sessions open at once (0 = off)", "number"),
     ]),
     ("Backups", [
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),

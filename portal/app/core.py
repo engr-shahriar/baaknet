@@ -63,6 +63,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sutra_log_force": "false",          # always log SSH sessions (users cannot untick)
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
+    "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
     "sutra_sftp_max_mb": "200",          # largest file moved through the SFTP browser            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 

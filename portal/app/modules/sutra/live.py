@@ -17,6 +17,7 @@ class Live:
         self.id = sid or str(uuid.uuid4())
         self.user_email, self.host_name, self.protocol, self.login = user_email, host.name, protocol, login
         self.host_id = host.id
+        self.client_ip = client_ip
         self.attached = False       # a browser tab shows it right now (else it runs on, detached, until idle)
         self.idle_minutes: int | None = None  # per-session override from the console (None = Settings)
         self.log_name = ""
@@ -32,6 +33,11 @@ class Live:
                                 address=host.address, protocol=protocol, login=login[:128], client_ip=client_ip[:64]))
             db.commit()
         LIVE[self.id] = self
+        try:
+            many_sessions_alert(user_email)
+        except Exception:  # noqa: BLE001 - an alert must never stop a session
+            import logging
+            logging.getLogger("baaknet").exception("many-sessions alert failed")
 
     def touch(self) -> None:
         self.last_input = time.time()
@@ -63,6 +69,41 @@ class Live:
                 if log_bytes:
                     s.log_bytes = log_bytes
                 db.commit()
+
+
+ALERTED: set[str] = set()  # users already reported for the current run of many sessions
+
+
+def many_sessions_alert(user_email: str) -> None:
+    """Tell the session administrators (sutra.sessions.manage) when one user has N+ sessions open at once
+    (Settings sutra_session_alert, default 10, 0 = off). Once per run: again only after the user went below N."""
+    from ...config import config
+    from ...core import audit, fmt_ts, local_time, queue_email
+    from ...models import User
+    from ...rbac import user_permissions
+    from sqlalchemy import select
+    mine = sorted((x for x in LIVE.values() if x.user_email == user_email), key=lambda x: x.started)
+    with SessionLocal() as db:
+        limit = get_int(db, "sutra_session_alert", 10)
+        if limit <= 0 or len(mine) < limit:
+            if len(mine) < max(limit, 1):
+                ALERTED.discard(user_email)
+            return
+        if user_email in ALERTED:
+            return
+        ALERTED.add(user_email)
+        to = sorted({u.email.lower() for u in db.scalars(select(User).where(User.is_active.is_(True)))
+                     if "@" in u.email and not u.email.endswith("@local") and "sutra.sessions.manage" in user_permissions(u)})
+        lines = "\n".join(f"  {fmt_ts(x.started, True)}  {x.protocol.upper():4} {x.host_name}  as {x.login or '-'}"
+                          f"  from {x.client_ip or '-'}" for x in mine)
+        title = f"{user_email} has {len(mine)} Baak Sutra sessions open at once"
+        body = (f"EVENT: {title} (alert limit {limit})\nWHO: {user_email}\n"
+                f"ACTION: Check the sessions; terminate them on the Sessions page if they are not expected.\n"
+                f"LINK: {config.public_url}/sutra/sessions\n\nTime: {local_time(db)}\n\nOpen sessions (start, protocol, host, login, from):\n{lines}\n")
+        if to:
+            queue_email(db, f"WARNING: {title}", body, to=to)
+        audit(db, "system", "sutra.session.many", user_email, f"{len(mine)} sessions open (limit {limit})", module="sutra")
+        db.commit()
 
 
 def idle_limit(live: Live) -> int:

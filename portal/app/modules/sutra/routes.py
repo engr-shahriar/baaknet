@@ -25,7 +25,8 @@ from .csvio import SECURITY, export_csv, import_csv, valid_address
 from .live import LIVE
 
 router = APIRouter(prefix="/sutra")
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+NAME_RE = re.compile(r"^[^\W_][\w\u0980-\u09ff .()\[\]@#+,:/&'-]{0,63}$")  # starts with a letter or digit (any language); max 64
+NAME_RULE = "starts with a letter or digit; then letters, digits, space and . _ - ( ) [ ] @ # + , : / & ' (max 64; not ; or |)"
 USER_RE = re.compile(r"^[^\s:]{1,128}$")
 
 
@@ -76,7 +77,7 @@ def hosts_page(request: Request, user: User = Depends(current_user), db: Session
 def _host_values(data: dict) -> dict:
     name, addr = str(data.get("name", "")).strip(), str(data.get("address", "")).strip()
     if not NAME_RE.match(name):
-        raise ValueError("Host name: letters, digits, space, dot, dash, underscore (max 64).")
+        raise ValueError(f"Host name: {NAME_RULE}.")
     if not valid_address(addr):
         raise ValueError("Address: an IP address or a DNS name.")
     proto = str(data.get("protocol", "ssh"))
@@ -288,7 +289,7 @@ async def group_save(request: Request, user: User = Depends(require("sutra.acces
     gid = int(data["group_id"]) if str(data.get("group_id", "")).isdigit() else None
     name = str(data.get("name", "")).strip()
     if not NAME_RE.match(name):
-        flash(request, "Group name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        flash(request, f"Group name: {NAME_RULE}.", "danger")
         return back("/sutra/access")
     clash = db.scalar(select(SutraHostGroup).where(func.lower(SutraHostGroup.name) == name.lower(),
                                                    SutraHostGroup.id != (gid or 0)))
@@ -591,7 +592,18 @@ def sessions_page(request: Request, q: str = "", user: User = Depends(current_us
         "now": dt.datetime.now().timestamp(), "idle": get_int(db, "sutra_idle_minutes", 15),
         "keep_days": get_int(db, "sutra_log_keep_days", 90), "keep_count": get_int(db, "sutra_log_keep_count", 2000),
         "log_exists": {s.log_file: bool(logs.path_of(s.log_file)) for s in history if s.log_file},
+        "many": _many(live, get_int(db, "sutra_session_alert", 10)) if manage else [],
     })
+
+
+def _many(live: list, limit: int) -> list[tuple[str, int]]:
+    """Users with `limit` or more sessions open at once (the alert limit in Settings)."""
+    if limit <= 0:
+        return []
+    counts: dict[str, int] = {}
+    for x in live:
+        counts[x.user_email] = counts.get(x.user_email, 0) + 1
+    return sorted(((u, n) for u, n in counts.items() if n >= limit), key=lambda t: -t[1])
 
 
 IDLE_CHOICES = (5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480)

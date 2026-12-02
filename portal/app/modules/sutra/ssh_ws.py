@@ -187,20 +187,34 @@ class SshSession:
             data = await self.proc.stdout.read(65536)
             if not data:
                 return "remote shell exited"
-            self.ring += data
-            if len(self.ring) > RING:
-                del self.ring[:len(self.ring) - RING]
-            if self.logf:
-                self.logf.write(data)
-                self.log_bytes += len(data)
-            ws = self.ws
-            if ws is not None:
-                try:
-                    await ws.send_bytes(data)
-                except Exception:  # noqa: BLE001 - tab gone: keep running detached
-                    if self.ws is ws:
-                        self.ws = None
-                        self.live.attached = False
+            await self._emit(data)
+
+    async def _emit(self, data: bytes) -> None:
+        """Shell output (or a portal notice) to the replay buffer, the log and the attached tab."""
+        self.ring += data
+        if len(self.ring) > RING:
+            del self.ring[:len(self.ring) - RING]
+        if self.logf:
+            self.logf.write(data)
+            self.log_bytes += len(data)
+        ws = self.ws
+        if ws is not None:
+            try:
+                await ws.send_bytes(data)
+            except Exception:  # noqa: BLE001 - tab gone: keep running detached
+                if self.ws is ws:
+                    self.ws = None
+                    self.live.attached = False
+
+    async def _logout(self, out_task: asyncio.Task, why: str) -> None:
+        """Before the portal closes the connection (idle timeout, terminate, tab closed): log out of the shell
+        properly with "exit", so the host records a normal logout; give it a few seconds, then cut."""
+        await self._emit(f"\r\n\x1b[1;33m[Baak SAL: {why}. Logging out with \"exit\".]\x1b[0m\r\n".encode())
+        try:
+            self.proc.stdin.write(b"\x03\x15exit\r")  # Ctrl+C (stop a running command), clear the line, exit
+            await asyncio.wait_for(asyncio.shield(out_task), 4)
+        except Exception:  # noqa: BLE001 - timeout or already gone: the connection is closed below
+            pass
 
     async def run(self) -> None:
         live = self.live
@@ -211,6 +225,8 @@ class SshSession:
             first = next(iter(done))
             if first is live.closing:
                 status, reason = live.status, live.reason
+                if not tasks[0].done():
+                    await self._logout(tasks[0], reason)
             elif not first.cancelled() and first.exception() is None and isinstance(first.result(), str):
                 reason = first.result()
             elif not first.cancelled() and first.exception() is not None:

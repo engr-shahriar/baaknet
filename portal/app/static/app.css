@@ -39,6 +39,23 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .apply-item { cursor: pointer; margin: 0; }
 .apply-item:hover { background: var(--list-hover); }
 .apply-item:last-child { border-bottom: 0 !important; }
+/* top-left logo: a small copy of the login logo (black box, red বাক between pulsing waves, SAL + tagline) */
+.nb-logo { display: inline-flex; align-items: stretch; gap: 4px; background: #000; border: 1px solid #2b3350; border-radius: 9px;
+  padding: 4px 10px 4px 8px; margin-right: 1rem; height: 40px; text-decoration: none; }
+.nb-wave { display: flex; align-items: center; gap: 1.5px; }
+.nb-wave i { display: block; width: 2px; border-radius: 1px; background: #e5262f; animation: nbpulse 1.6s ease-in-out infinite; }
+.nb-wave i:nth-child(1) { height: 38%; } .nb-wave i:nth-child(2) { height: 72%; animation-delay: .15s; }
+.nb-wave i:nth-child(3) { height: 100%; animation-delay: .3s; } .nb-wave i:nth-child(4) { height: 66%; animation-delay: .45s; }
+.nb-wave i:nth-child(5) { height: 34%; animation-delay: .6s; }
+@keyframes nbpulse { 50% { transform: scaleY(.55); opacity: .75; } }
+@media (prefers-reduced-motion: reduce) { .nb-wave i { animation: none; } }
+.nb-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #e5262f; font-size: 27px; line-height: 1;
+  letter-spacing: -.5px; display: flex; align-items: center; transform: translateY(3px); }
+.nb-text { display: flex; flex-direction: column; justify-content: center; margin-left: 6px; }
+.nb-title { font-weight: 800; font-size: 18px; line-height: 1; color: #fff; letter-spacing: .5px; }
+.nb-sub { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 7.5px; letter-spacing: .12em;
+  color: #34b3d8; margin-top: 4px; white-space: nowrap; line-height: 1; }
+.navbar .nb-logo:hover { border-color: #34b3d8; }
 .brand-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #ff4d55; font-size: 1.35rem; line-height: 1; vertical-align: -2px; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
 [data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }
@@ -76,6 +93,9 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .sutra-statusbar .btn-link { color: #9ecbff; text-decoration: none; font-size: .76rem; }
 .sutra-ended { position: absolute; left: 50%; bottom: 2.2rem; transform: translateX(-50%); background: rgba(22,27,34,.95); color: #f0f6fc;
   border: 1px solid #30363d; border-radius: .5rem; padding: .5rem .8rem; display: flex; gap: .5rem; align-items: center; z-index: 5; font-size: .88rem; max-width: 95%; }
+.sf-chosen { display: flex; align-items: center; gap: .5rem; padding: .45rem .6rem; border: 2px solid var(--baak); border-radius: .4rem;
+  background: color-mix(in srgb, var(--baak) 10%, transparent); font-weight: 600; }
+#sfHost option:checked { background: var(--baak) linear-gradient(0deg, var(--baak) 0%, var(--baak) 100%); color: #fff; }
 .sutra-sftp { flex: 0 0 380px; display: flex; flex-direction: column; background: var(--bs-body-bg); color: var(--bs-body-color); border-left: 1px solid var(--line); min-height: 0; }
 .sutra-sftp { position: relative; flex-direction: row; min-width: 0; overflow: hidden; transition: flex-basis .15s; }
 .sutra-sftp.collapsed { flex-basis: 26px; }

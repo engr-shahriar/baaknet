@@ -36,6 +36,8 @@
     });
     if (sel && [...sf.host.options].some(o => o.value === String(sel))) sf.host.value = String(sel);
     else if (sf.host.options.length === 1) sf.host.selectedIndex = 0;
+    const opt = sf.host.selectedOptions[0];
+    if (opt) opt.scrollIntoView({ block: 'nearest' });  // a long list: keep the chosen host in view
     renderProtos();
   }
   function protocol() { const r = sf.protos.querySelector('input:checked'); return r ? r.value : ''; }
@@ -66,6 +68,12 @@
   sf.protos.addEventListener('change', syncFields);
   sf.cred.addEventListener('change', syncFields);
 
+  // hostId given (Hosts page button, Reconnect): that host is shown as chosen; "Change host" opens the list
+  function showPicker(on) {
+    $('#sfPicker').classList.toggle('d-none', !on);
+    $('#sfChosen').classList.toggle('d-none', on);
+    if (!on) { const h = hostById(sf.host.value); $('.sf-chosen-name', modalEl).textContent = h ? `${h.name} — ${h.address}${h.description ? ' · ' + h.description : ''}` : ''; }
+  }
   function openDialog(hostId, proto, credId) {
     sf.err.classList.add('d-none');
     sf.filter.value = '';
@@ -73,9 +81,14 @@
     if (credId !== undefined) sf.cred.value = String(credId);
     fillHosts(hostId || '');
     if (proto) renderProtos(proto);
+    showPicker(!(hostId && hostById(hostId) && sf.host.value === String(hostId)));
     modal.show();
   }
-  modalEl.addEventListener('shown.bs.modal', () => (sf.host.value ? (sf.cred.value !== '0' ? $('#sfGo') : sf.user) : sf.filter).focus());
+  $('#sfChange').addEventListener('click', () => { showPicker(true); sf.filter.focus(); fillHosts(); });
+  modalEl.addEventListener('shown.bs.modal', () => {
+    (sf.host.value ? (sf.cred.value !== '0' ? $('#sfGo') : sf.user) : sf.filter).focus();
+    const opt = sf.host.selectedOptions[0]; if (opt) opt.scrollIntoView({ block: 'nearest' });
+  });
   document.querySelectorAll('#sutraNew, [data-sutra-new]').forEach(b => b.addEventListener('click', () => openDialog()));
 
   $('#sutraForm').addEventListener('submit', ev => {

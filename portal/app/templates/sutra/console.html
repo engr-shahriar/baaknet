@@ -21,8 +21,10 @@
   <div class="modal-header"><h5 class="modal-title"><i class="bi bi-box-arrow-in-right"></i> New session</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body row g-2">
     <div class="col-md-8"><label class="form-label small">Host</label>
-      <input class="form-control form-control-sm mb-1" id="sfHostFilter" placeholder="Filter hosts…">
-      <select class="form-select form-select-sm" id="sfHost" size="6" required></select></div>
+      <div class="sf-chosen d-none" id="sfChosen"><i class="bi bi-hdd-network"></i> <span class="sf-chosen-name"></span>
+        <button type="button" class="btn btn-link btn-sm p-0 ms-auto" id="sfChange">Change host</button></div>
+      <div id="sfPicker"><input class="form-control form-control-sm mb-1" id="sfHostFilter" placeholder="Filter hosts…">
+      <select class="form-select form-select-sm" id="sfHost" size="6" required></select></div></div>
     <div class="col-md-4"><label class="form-label small">Protocol</label>
       <div id="sfProtos" class="d-flex flex-column gap-1"></div></div>
     <div class="col-md-6"><label class="form-label small">Login</label>

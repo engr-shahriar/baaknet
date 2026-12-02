@@ -5,6 +5,7 @@
   <span class="small text-secondary">Idle timeout {{ idle }} min · logs kept {{ keep_days }} days, at most {{ keep_count }} files</span>
 </div>
 
+{% for u, n in many %}<div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> <b>{{ u }}</b> has <b>{{ n }}</b> sessions open at once (alert limit in Settings → Baak Sutra). The session administrators were emailed.</div>{% endfor %}
 <div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
   <span><i class="bi bi-broadcast"></i> Active sessions <span class="badge text-bg-success" id="liveCount">{{ live|length }}</span>{% if not manage %} <span class="small text-secondary">(yours)</span>{% endif %}</span>
   <a href="/sutra/sessions" class="small"><i class="bi bi-arrow-clockwise"></i> refresh</a></div>
