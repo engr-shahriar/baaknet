@@ -5,7 +5,7 @@
 <div class="sutra-console" id="sutraConsole">
   <div class="sutra-tabbar" id="sutraTabs" role="tablist">
     <button class="sutra-tab-new" id="sutraNew" type="button" title="New session (Alt+N)"><i class="bi bi-plus-lg"></i> New session</button>
-    <span class="ms-auto small text-secondary d-none d-md-inline pe-2 align-self-center" title="Sessions close after this many minutes without keyboard or mouse input">idle timeout {{ idle }} min</span>
+    <span class="ms-auto small text-secondary d-none d-md-inline pe-2 align-self-center" title="Sessions close after this many minutes without keyboard or mouse input. Leaving this page keeps them running until then.">idle timeout {{ idle }} min · sessions keep running when you leave this page</span>
   </div>
   <div class="sutra-panes" id="sutraPanes">
     <div class="sutra-empty" id="sutraEmpty">
@@ -35,14 +35,17 @@
       <textarea class="form-control form-control-sm font-monospace mt-1" id="sfKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
       <input type="password" class="form-control form-control-sm mt-1" id="sfPassphrase" placeholder="Key passphrase (if any)" autocomplete="new-password"></details></div>
     <div class="col-12 sf-ssh d-flex flex-wrap gap-3">
-      <div class="form-check"><input class="form-check-input" type="checkbox" id="sfSftp" checked><label class="form-check-label small" for="sfSftp"><i class="bi bi-folder2-open"></i> SFTP file browser</label></div>
-      <div class="form-check"><input class="form-check-input" type="checkbox" id="sfLog" {{ 'checked' if log_default }} {{ 'disabled' if log_force }}><label class="form-check-label small" for="sfLog"><i class="bi bi-journal-text"></i> Keep a session log{% if log_force %} (required by the administrator){% endif %}</label></div>
+      <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="sfSftp" checked><label class="form-check-label small" for="sfSftp"><i class="bi bi-folder2-open"></i> SFTP file browser <span class="text-secondary">(opens collapsed at the right edge)</span></label></div>
     </div>
+    <div class="col-12 sf-ssh"><div class="border rounded px-2 py-1 d-flex align-items-center gap-2">
+      <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" id="sfLog" {{ 'checked' if log_default }} {{ 'disabled' if log_force }}>
+        <label class="form-check-label small fw-semibold" for="sfLog"><i class="bi bi-journal-text"></i> Record a session log for this session</label></div>
+      <span class="small text-secondary ms-auto">{% if log_force %}Required by the administrator{% else %}Your choice, for this session only{% endif %}</span></div></div>
     <div class="col-12 small text-danger d-none" id="sfErr"></div>
   </div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak" id="sfGo"><i class="bi bi-plug"></i> Connect</button></div>
 </form></div></div>
-<script type="application/json" id="sutraData">{{ {"hosts": hosts, "creds": creds, "open_host": open_host, "open_protocol": open_protocol, "csrf": csrf, "idle": idle, "log_force": log_force}|tojson }}</script>
+<script type="application/json" id="sutraData">{{ {"hosts": hosts, "creds": creds, "open_host": open_host, "open_protocol": open_protocol, "csrf": csrf, "idle": idle, "log_force": log_force, "can_idle": can_idle, "idle_choices": idle_choices}|tojson }}</script>
 {% endblock %}
 {% block scripts %}
 <script src="/static/vendor/xterm-5.5.0.js"></script>

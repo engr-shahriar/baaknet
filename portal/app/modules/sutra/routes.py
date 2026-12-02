@@ -5,6 +5,7 @@ import datetime as dt
 import io
 import os
 import re
+import uuid
 import zipfile
 
 from fastapi import APIRouter, Depends, Request, WebSocket
@@ -454,6 +455,7 @@ def console(request: Request, host: int = 0, protocol: str = "", user: User = De
         "log_default": get_bool(db, "sutra_log_default") or get_bool(db, "sutra_log_force"),
         "log_force": get_bool(db, "sutra_log_force"),
         "idle": get_int(db, "sutra_idle_minutes", 15),
+        "can_idle": _can_idle(user), "idle_choices": IDLE_CHOICES,
     })
 
 
@@ -478,9 +480,10 @@ async def guac_ticket(request: Request, user: User = Depends(current_user), db: 
         domain = domain or c.domain
         if c.kind == "password":
             password = vault.open_(user.id, user.email, c.secret_enc)
+    sid = str(uuid.uuid4())  # the console knows its session id up front (idle timeout, showing it again)
     t = new_ticket({"user_id": user.id, "host_id": h.id, "protocol": protocol, "username": username,
-                    "password": password, "domain": domain})
-    return {"ticket": t}
+                    "password": password, "domain": domain, "sid": sid})
+    return {"ticket": t, "session": sid}
 
 
 def _ws_user(ws: WebSocket) -> User | None:
@@ -505,12 +508,15 @@ def _ws_ip(ws: WebSocket) -> str:
 
 
 @router.websocket("/ws/ssh")
-async def ws_ssh(ws: WebSocket, host: int = 0):
-    from .ssh_ws import run_ssh
+async def ws_ssh(ws: WebSocket, host: int = 0, attach: str = ""):
+    from .ssh_ws import attach_ssh, run_ssh
     user = _ws_user(ws)
     await ws.accept()
     if user is None:
         await ws.close(4401)
+        return
+    if attach:  # the console came back: show the user's own running session again
+        await attach_ssh(ws, user, attach)
         return
     with SessionLocal() as db:
         u = db.get(User, user.id)
@@ -527,10 +533,18 @@ async def ws_ssh(ws: WebSocket, host: int = 0):
 
 
 @router.websocket("/ws/guac")
-async def ws_guac(ws: WebSocket, ticket: str = "", width: int = 1280, height: int = 720, dpi: int = 96):
-    from .guac_ws import run_guac, take_ticket
+async def ws_guac(ws: WebSocket, ticket: str = "", width: int = 1280, height: int = 720, dpi: int = 96,
+                  attach: str = ""):
+    from .guac_ws import attach_guac, run_guac, take_ticket
     user = _ws_user(ws)
     await ws.accept(subprotocol="guacamole")
+    if attach:
+        if user is None:
+            await ws.close(code=1008, reason="769")
+            return
+        await attach_guac(ws, user, attach, {"width": min(max(width, 320), 7680),
+                                             "height": min(max(height, 200), 4320), "dpi": min(max(dpi, 48), 300)})
+        return
     t = take_ticket(ticket)
     if user is None or t is None or t["user_id"] != user.id:
         await ws.close(code=1008, reason="769")  # CLIENT_UNAUTHORIZED
@@ -580,8 +594,24 @@ def sessions_page(request: Request, q: str = "", user: User = Depends(current_us
     })
 
 
+IDLE_CHOICES = (5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480)
+
+
+def _can_idle(user: User) -> bool:
+    perms = user_permissions(user)
+    return "sutra.sessions.idle" in perms or "sutra.sessions.manage" in perms
+
+
 @router.get("/api/sessions")
-def sessions_json(user: User = Depends(current_user)):
+def sessions_json(mine: int = 0, user: User = Depends(current_user)):
+    from .live import idle_limit
+    if mine:  # the console's own tabs: every live session of this user, to show again
+        rows = sorted((x for x in LIVE.values() if x.user_email == user.email and not (x.closing is not None and x.closing.done())),
+                      key=lambda x: x.started)
+        return {"can_idle": _can_idle(user), "sessions": [
+            {"id": x.id, "host_id": x.host_id, "host": x.host_name, "protocol": x.protocol, "login": x.login,
+             "log": x.log_name, "sftp": bool(getattr(x.handler, "want_sftp", False)), "attached": x.attached,
+             "idle_minutes": idle_limit(x), "started": x.started} for x in rows]}
     manage, _ = _session_scope(user)
     rows = [x for x in LIVE.values() if manage or x.user_email == user.email]
     return {"count": len(rows), "sessions": [{"id": x.id, "user": x.user_email, "host": x.host_name,
@@ -605,6 +635,29 @@ async def session_terminate(sid: str, request: Request, user: User = Depends(cur
     db.commit()
     flash(request, f"Session of {lv.user_email} on {lv.host_name} terminated.")
     return back("/sutra/sessions")
+
+
+@router.post("/sessions/{sid}/idle")
+async def session_idle(sid: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Change the idle timeout of one live session (until it ends; the global setting stays)."""
+    data = await form_data(request)
+    lv = LIVE.get(sid)
+    if lv is None:
+        return JSONResponse({"error": "that session has ended"}, 404)
+    manage, _ = _session_scope(user)
+    if not (manage or (lv.user_email == user.email and _can_idle(user))):
+        return JSONResponse({"error": "missing permission: sutra.sessions.idle"}, 403)
+    try:
+        minutes = int(data.get("minutes", 0))
+    except ValueError:
+        minutes = 0
+    if minutes not in IDLE_CHOICES:
+        return JSONResponse({"error": "choose one of " + ", ".join(map(str, IDLE_CHOICES)) + " minutes"}, 400)
+    lv.idle_minutes = minutes
+    lv.touch()
+    log_action(db, request, user, "sutra.session.idle", lv.host_name, f"{lv.user_email} {lv.protocol} {sid} -> {minutes} min")
+    db.commit()
+    return {"ok": True, "idle_minutes": minutes}
 
 
 def _log_allowed(db: Session, user: User, name: str) -> SutraSession | None:

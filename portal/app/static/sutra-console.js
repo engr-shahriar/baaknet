@@ -129,7 +129,8 @@
   function closeTab(id) {
     const s = sessions.get(id);
     if (!s) return;
-    if (s.state === 'live' && !confirm(`Close the ${s.opts.protocol.toUpperCase()} session to ${s.opts.host.name}?`)) return;
+    if (s.state === 'live' && !confirm(`End the ${s.opts.protocol.toUpperCase()} session to ${s.opts.host.name}?\n\n` +
+      '(Leaving this page does not end it: the session keeps running until the idle timeout, and comes back here.)')) return;
     try { s.close(); } catch (e) { /* already gone */ }
     const order = [...sessions.keys()], i = order.indexOf(id);
     s.tab.remove(); s.pane.remove(); sessions.delete(id);
@@ -143,28 +144,56 @@
     dot.title = text || state;
     s.tab.classList.toggle('ended', state === 'closed' || state === 'error');
   }
-  function ended(s, msg, isError) {
+  // showHere: the session still runs (it was opened in another browser tab); offer to show it in this one again
+  function ended(s, msg, isError, showHere) {
     setState(s, isError ? 'error' : 'closed', msg);
     if (s.pane.querySelector('.sutra-ended')) return;
     const o = s.opts;
     const div = document.createElement('div');
     div.className = 'sutra-ended';
     div.innerHTML = `<i class="bi bi-${isError ? 'exclamation-octagon text-danger' : 'plug'}"></i> <span>${esc(msg)}</span> ` +
-      '<button type="button" class="btn btn-sm btn-light">Reconnect…</button> <button type="button" class="btn btn-sm btn-outline-light">Close tab</button>';
-    div.querySelector('.btn-light').addEventListener('click', () => openDialog(o.host.id, o.protocol, o.cred));
+      `<button type="button" class="btn btn-sm btn-light">${showHere ? 'Show it here' : 'Reconnect…'}</button> <button type="button" class="btn btn-sm btn-outline-light">Close tab</button>`;
+    div.querySelector('.btn-light').addEventListener('click', () => {
+      if (!showHere) return openDialog(o.host.id, o.protocol, o.cred);
+      s.forget = true; closeTab(s.id); reattach({ ...o, attach: o.sid });
+    });
     div.querySelector('.btn-outline-light').addEventListener('click', () => closeTab(s.id));
     s.pane.appendChild(div);
   }
-  window.addEventListener('beforeunload', e => {
-    if ([...sessions.values()].some(s => s.state === 'live')) { e.preventDefault(); e.returnValue = ''; }
-  });
+  // Leaving the page does not end sessions: they run on (detached) until the idle timeout and come back on return.
+  let leaving = false;
+  window.addEventListener('pagehide', () => { leaving = true; });
+  window.addEventListener('beforeunload', () => { leaving = true; });
+
+  // idle-timeout picker in a tab's status bar (only with permission sutra.sessions.idle)
+  function idlePicker(s, slot) {
+    if (!D.can_idle) { slot.innerHTML = `<span title="Idle timeout of this session">idle ${s.opts.idle || D.idle} min</span>`; return; }
+    const cur = Number(s.opts.idle || D.idle);
+    const choices = [...new Set([...D.idle_choices, cur])].sort((a, b) => a - b);
+    slot.innerHTML = '<label class="d-inline-flex align-items-center gap-1" title="Idle timeout of this session only (until it ends)">' +
+      '<i class="bi bi-hourglass-split"></i><select class="sb-idle">' +
+      choices.map(m => `<option value="${m}"${m === cur ? ' selected' : ''}>idle ${m} min</option>`).join('') + '</select></label>';
+    const sel = slot.querySelector('select');
+    sel.addEventListener('change', async () => {
+      if (!s.opts.sid) return;
+      const fd = new FormData(); fd.append('csrf_token', D.csrf); fd.append('minutes', sel.value);
+      try {
+        const r = await fetch(`/sutra/sessions/${encodeURIComponent(s.opts.sid)}/idle`, { method: 'POST', body: fd, credentials: 'same-origin' });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || r.status);
+        s.opts.idle = j.idle_minutes; sel.title = `Idle timeout set to ${j.idle_minutes} min`;
+      } catch (e) { sel.value = String(s.opts.idle || D.idle); alert(`Could not change the idle timeout: ${e.message}`); }
+    });
+  }
+  const reattach = o => (o.protocol === 'ssh' ? openSsh : openGuac)(o);
 
   // ------------------------------------------------------------------ SSH
   function openSsh(o) {
     const s = newTab(o);
     s.pane.innerHTML = '<div class="sutra-ssh-main"><div class="sutra-term"></div>' +
-      `<aside class="sutra-sftp ${o.sftp ? '' : 'd-none'}"></aside></div>` +
-      '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex gap-2">' +
+      `<aside class="sutra-sftp collapsed ${o.sftp ? '' : 'd-none'}"></aside></div>` +
+      '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex align-items-center gap-3">' +
+      '<span class="sb-idle-slot"></span>' +
       `<button type="button" class="btn btn-link btn-sm p-0 sb-sftp ${o.sftp ? '' : 'd-none'}" title="Show / hide the SFTP file browser"><i class="bi bi-folder2-open"></i> SFTP</button>` +
       '<span class="sb-log"></span></span></div>';
     const term = new Terminal({
@@ -184,14 +213,16 @@
     s.onShow = () => { doFit(); term.focus(); };
     new ResizeObserver(() => doFit()).observe($('.sutra-term', s.pane));
 
-    const ws = new WebSocket(`${wsBase}/sutra/ws/ssh?host=${o.host.id}`);
+    const ws = new WebSocket(o.attach ? `${wsBase}/sutra/ws/ssh?attach=${encodeURIComponent(o.attach)}` : `${wsBase}/sutra/ws/ssh?host=${o.host.id}`);
     ws.binaryType = 'arraybuffer';
     const send = m => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
     let ping = null, closedMsg = null;
     ws.onopen = () => {
-      send({ t: 'auth', cred: o.cred, username: o.username, password: o.password, key: o.key, passphrase: o.passphrase,
-        log: o.log, sftp: o.sftp, cols: term.cols, rows: term.rows });
-      o.password = o.key = o.passphrase = '';  // forget typed secrets in this page
+      if (!o.attach) {
+        send({ t: 'auth', cred: o.cred, username: o.username, password: o.password, key: o.key, passphrase: o.passphrase,
+          log: o.log, sftp: o.sftp, cols: term.cols, rows: term.rows });
+        o.password = o.key = o.passphrase = '';  // forget typed secrets in this page
+      }
       ping = setInterval(() => send({ t: 'p' }), 25000);
     };
     ws.onmessage = ev => {
@@ -200,14 +231,25 @@
       if (m.t === 'status') {
         if (m.msg === 'connected') {
           setState(s, 'live', 'connected');
-          sb.textContent = `${o.username || (credById(o.cred) || {}).username || ''}@${o.host.address} · SSH · xterm-256color`;
+          o.sid = m.session;
+          if (m.address) o.host = { ...o.host, address: m.address, name: m.host || o.host.name };
+          sb.textContent = `${m.login || o.username || (credById(o.cred) || {}).username || ''}@${o.host.address} · SSH · xterm-256color`;
           $('.sb-log', s.pane).innerHTML = m.log ? `<i class="bi bi-journal-text"></i> logging to ${esc(m.log)}` : '<span class="text-secondary">no session log</span>';
-          if (m.sftp && o.sftp) sftp.start();
+          idlePicker(s, $('.sb-idle-slot', s.pane));
+          o.sftp = !!m.sftp;
+          $('.sutra-sftp', s.pane).classList.toggle('d-none', !o.sftp);
+          $('.sb-sftp', s.pane).classList.toggle('d-none', !o.sftp);
+          if (o.sftp) sftp.start();
+          if (m.again) { doFit(); send({ t: 'r', cols: term.cols, rows: term.rows }); }
           term.focus();
         } else { sb.textContent = m.msg; term.writeln(`\x1b[2m${m.msg}\x1b[0m`); }
       } else if (m.t === 'error') {
         closedMsg = m.msg; term.writeln(`\r\n\x1b[1;31m${m.msg}\x1b[0m`); sb.textContent = m.msg; ended(s, m.msg, true);
       } else if (m.t === 'closed') {
+        if (m.status === 'moved') {  // the same session is now shown in another browser tab; it keeps running there
+          closedMsg = 'This session is now shown in another browser tab';
+          sb.textContent = closedMsg; setState(s, 'closed', closedMsg); ended(s, closedMsg, false, true); return;
+        }
         closedMsg = `Session ${m.status === 'idle' || m.status === 'killed' ? m.status + ': ' : 'ended: '}${m.msg}`;
         term.writeln(`\r\n\x1b[1;33m[${closedMsg}]\x1b[0m`); sb.textContent = closedMsg;
         ended(s, closedMsg, m.status === 'killed' || m.status === 'failed');
@@ -215,18 +257,24 @@
     };
     ws.onclose = ev => {
       clearInterval(ping);
+      if (leaving || s.forget) return;  // page is going away: the session keeps running on the server
       if (!closedMsg) { const msg = `Connection closed (${ev.code})`; term.writeln(`\r\n\x1b[1;33m[${msg}]\x1b[0m`); ended(s, msg, ev.code !== 1000); }
     };
     term.onData(d => { if (s.state === 'live') send({ t: 'i', d }); });
     term.onResize(({ cols, rows }) => send({ t: 'r', cols, rows }));
-    s.close = () => { clearInterval(ping); try { ws.close(); } catch (e) { /* gone */ } term.dispose(); };
+    s.close = () => {  // closing the tab on purpose ends the session (unless it moved to another browser tab)
+      clearInterval(ping);
+      if (!s.forget) send({ t: 'close' });
+      try { ws.close(); } catch (e) { /* gone */ }
+      term.dispose();
+    };
     const sftp = makeSftp(s, $('.sutra-sftp', s.pane), send, doFit);
-    $('.sb-sftp', s.pane).addEventListener('click', () => { $('.sutra-sftp', s.pane).classList.toggle('d-none'); doFit(); });
+    $('.sb-sftp', s.pane).addEventListener('click', () => sftp.toggle());
   }
 
   // ------------------------------------------------------------------ SFTP panel (rides on the SSH WebSocket)
   function makeSftp(s, el, send, refit) {
-    let path = '', rid = 0, started = false;
+    let path = '', rid = 0, started = false, items = [], sortBy = 'name', sortDir = 1;
     const waiting = new Map();
     const req = (op, extra = {}) => new Promise((resolve, reject) => {
       const id = ++rid;
@@ -236,33 +284,50 @@
     const join = (a, b) => (b.startsWith('/') ? b : (a.endsWith('/') ? a : a + '/') + b);
     const parent = p => (p === '/' ? '/' : p.replace(/\/[^/]+\/?$/, '') || '/');
     const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-    el.innerHTML = '<div class="sftp-head"><div class="d-flex align-items-center gap-1"><i class="bi bi-folder2-open"></i><b class="small">SFTP</b>' +
+    const when = t => { const d = new Date(t * 1000), now = new Date();
+      return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : d.toLocaleDateString([], { year: d.getFullYear() === now.getFullYear() ? undefined : '2-digit', month: 'short', day: 'numeric' }); };
+    // collapsed by default: a slim handle at the right edge; the listing starts on first open
+    el.innerHTML = '<button type="button" class="sftp-handle" title="Show / hide the SFTP file browser"><i class="bi bi-chevron-double-left"></i><span>SFTP</span></button>' +
+      '<div class="sftp-body"><div class="sftp-head"><div class="d-flex align-items-center gap-1"><i class="bi bi-folder2-open"></i><b class="small">SFTP</b>' +
       '<span class="ms-auto btn-group btn-group-sm">' +
       '<button type="button" class="btn btn-outline-secondary" data-a="up" title="Parent folder"><i class="bi bi-arrow-up"></i></button>' +
       '<button type="button" class="btn btn-outline-secondary" data-a="home" title="Home folder"><i class="bi bi-house"></i></button>' +
       '<button type="button" class="btn btn-outline-secondary" data-a="refresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>' +
       '<button type="button" class="btn btn-outline-secondary" data-a="mkdir" title="New folder"><i class="bi bi-folder-plus"></i></button>' +
       '<button type="button" class="btn btn-outline-secondary" data-a="upload" title="Upload files (or drop them here)"><i class="bi bi-upload"></i></button>' +
-      '<button type="button" class="btn btn-outline-secondary" data-a="hide" title="Hide"><i class="bi bi-x-lg"></i></button></span></div>' +
+      '<button type="button" class="btn btn-outline-secondary" data-a="hide" title="Collapse to the right edge"><i class="bi bi-chevron-double-right"></i></button></span></div>' +
       '<input class="form-control form-control-sm mt-1 font-monospace sftp-path" spellcheck="false"></div>' +
+      '<div class="sftp-cols"><button type="button" data-sort="name" class="c-nm">Name</button><button type="button" data-sort="size" class="c-sz">Size</button>' +
+      '<button type="button" data-sort="mtime" class="c-tm">Modified</button></div>' +
       '<div class="sftp-list"><div class="small text-secondary p-2">Waiting for the SSH login…</div></div>' +
-      '<div class="sftp-status small text-secondary"></div><input type="file" multiple class="d-none">';
+      '<div class="sftp-status small text-secondary"></div><input type="file" multiple class="d-none"></div>';
     const list = $('.sftp-list', el), pathIn = $('.sftp-path', el), status = $('.sftp-status', el), fileIn = $('input[type=file]', el);
     const say = (t, bad) => { status.textContent = t; status.classList.toggle('text-danger', !!bad); };
 
+    function render() {  // folders first, then the chosen column (click again to reverse)
+      const key = { name: it => it.name.toLowerCase(), size: it => it.size || 0, mtime: it => it.mtime || 0 }[sortBy];
+      const sorted = [...items].sort((a, b) => (b.dir - a.dir) || ((key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * sortDir) ||
+        a.name.localeCompare(b.name));
+      el.querySelectorAll('[data-sort]').forEach(b => {
+        b.classList.toggle('on', b.dataset.sort === sortBy);
+        b.dataset.dir = b.dataset.sort === sortBy ? (sortDir > 0 ? 'asc' : 'desc') : '';
+      });
+      list.innerHTML = '';
+      if (path !== '/') list.insertAdjacentHTML('beforeend', '<div class="sftp-row" data-dir="1" data-name=".."><i class="bi bi-arrow-90deg-up"></i><span class="nm">..</span></div>');
+      sorted.forEach(it => list.insertAdjacentHTML('beforeend',
+        `<div class="sftp-row" data-dir="${it.dir ? 1 : ''}" data-name="${esc(it.name)}" title="${esc(it.mode)}  ${new Date(it.mtime * 1000).toLocaleString()}">` +
+        `<i class="bi bi-${it.dir ? 'folder-fill text-warning' : it.link ? 'link-45deg' : 'file-earmark'}"></i><span class="nm">${esc(it.name)}</span>` +
+        `<span class="sz">${it.dir ? '' : size(it.size)}</span><span class="tm">${it.mtime ? when(it.mtime) : ''}</span><span class="acts">` +
+        (it.dir ? '' : '<button type="button" data-x="get" title="Download"><i class="bi bi-download"></i></button>') +
+        '<button type="button" data-x="ren" title="Rename / move"><i class="bi bi-pencil"></i></button>' +
+        '<button type="button" data-x="del" title="Delete"><i class="bi bi-trash"></i></button></span></div>'));
+    }
     async function ls(p) {
       try {
         const r = await req('ls', { path: p });
-        path = r.path; pathIn.value = path;
-        list.innerHTML = '';
-        if (path !== '/') list.insertAdjacentHTML('beforeend', '<div class="sftp-row" data-dir="1" data-name=".."><i class="bi bi-arrow-90deg-up"></i><span class="nm">..</span></div>');
-        r.items.forEach(it => list.insertAdjacentHTML('beforeend',
-          `<div class="sftp-row" data-dir="${it.dir ? 1 : ''}" data-name="${esc(it.name)}" title="${esc(it.mode)}  ${new Date(it.mtime * 1000).toLocaleString()}">` +
-          `<i class="bi bi-${it.dir ? 'folder-fill text-warning' : it.link ? 'link-45deg' : 'file-earmark'}"></i><span class="nm">${esc(it.name)}</span>` +
-          `<span class="sz">${it.dir ? '' : size(it.size)}</span><span class="acts">` +
-          (it.dir ? '' : '<button type="button" data-x="get" title="Download"><i class="bi bi-download"></i></button>') +
-          '<button type="button" data-x="ren" title="Rename / move"><i class="bi bi-pencil"></i></button>' +
-          '<button type="button" data-x="del" title="Delete"><i class="bi bi-trash"></i></button></span></div>'));
+        path = r.path; pathIn.value = path; items = r.items;
+        render();
         say(`${r.items.length} item(s)`);
       } catch (e) { say(e.message, true); }
     }
@@ -304,7 +369,10 @@
       else if (a === 'home') ls('.');
       else if (a === 'refresh') ls(path);
       else if (a === 'upload') fileIn.click();
-      else if (a === 'hide') { el.classList.add('d-none'); refit(); }
+      else if (a === 'hide') toggle(false);
+      const sb = e.target.closest('[data-sort]')?.dataset.sort;
+      if (sb) { if (sb === sortBy) sortDir = -sortDir; else { sortBy = sb; sortDir = sb === 'name' ? 1 : -1; } render(); return; }
+      if (e.target.closest('.sftp-handle')) return toggle();
       else if (a === 'mkdir') {
         const n = prompt('New folder name'); if (!n) return;
         try { await req('mkdir', { path: join(path, n) }); ls(path); } catch (er) { say(er.message, true); }
@@ -332,8 +400,17 @@
     el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drop'); });
     el.addEventListener('dragleave', () => el.classList.remove('drop'));
     el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('drop'); if (started) upload([...e.dataTransfer.files]); });
+    let ready = false;  // SSH login done: the SFTP subsystem may be used
+    function toggle(open) {
+      const show = open ?? el.classList.contains('collapsed');
+      el.classList.toggle('collapsed', !show);
+      $('.sftp-handle i', el).className = `bi bi-chevron-double-${show ? 'right' : 'left'}`;
+      if (show && ready && !started) { started = true; ls('.'); }
+      refit();
+    }
     return {
-      start() { if (!started) { started = true; ls('.'); } },
+      toggle,
+      start() { ready = true; if (!el.classList.contains('collapsed') && !started) { started = true; ls('.'); } },
       reply(m) {
         const w = waiting.get(m.id); if (!w) return;
         if (!m.ok) { waiting.delete(m.id); w.reject(new Error(m.error || 'failed')); return; }
@@ -352,7 +429,8 @@
     const s = newTab(o);
     s.pane.tabIndex = 0;
     s.pane.innerHTML = '<div class="sutra-guac"><div class="sutra-guac-display"></div></div>' +
-      '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex gap-3">' +
+      '<div class="sutra-statusbar"><span class="sb-text">Connecting…</span><span class="ms-auto d-flex align-items-center gap-3">' +
+      '<span class="sb-idle-slot"></span>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-clip" title="Send text to the remote clipboard / see what was copied there"><i class="bi bi-clipboard"></i> Clipboard</button>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-cad" title="Send Ctrl+Alt+Del"><i class="bi bi-keyboard"></i> Ctrl+Alt+Del</button>' +
       '<button type="button" class="btn btn-link btn-sm p-0 sb-full" title="Full screen"><i class="bi bi-arrows-fullscreen"></i></button></span></div>' +
@@ -360,12 +438,22 @@
       '<button type="button" class="btn btn-baak btn-sm mt-1">Send to remote clipboard</button></div>';
     const sb = $('.sb-text', s.pane), area = $('.sutra-guac', s.pane), holder = $('.sutra-guac-display', s.pane);
     let client = null, keyboard = null, closed = false;
-    s.close = () => { closed = true; if (keyboard) { keyboard.onkeydown = keyboard.onkeyup = null; } if (client) client.disconnect(); };
-    const fail = msg => { if (!closed) { closed = true; sb.textContent = msg; ended(s, msg, true); } };
+    s.close = () => {  // closing the tab on purpose ends the session (client.disconnect sends "disconnect")
+      closed = true;
+      if (keyboard) { keyboard.onkeydown = keyboard.onkeyup = null; }
+      if (client) { if (s.forget) { try { tunnel.disconnect(); } catch (e) { /* gone */ } } else client.disconnect(); }
+    };
+    const fail = msg => {
+      if (closed || leaving || s.forget) return;
+      closed = true; sb.textContent = msg;
+      if (/another browser tab/.test(msg)) { s.forget = true; ended(s, 'This session is now shown in another browser tab', false, true); }
+      else ended(s, msg, true);
+    };
     let G;
     try { G = await loadGuac(); } catch (e) { return fail('Could not load the remote-desktop viewer (guacamole-common-js).'); }
-    let ticket;
-    try {
+    let ticket = '';
+    if (o.attach) o.sid = o.attach;
+    else try {
       const fd = new FormData();
       Object.entries({ csrf_token: D.csrf, host: o.host.id, protocol: o.protocol, cred: o.cred, username: o.username,
         password: o.password, domain: o.domain }).forEach(([k, v]) => fd.append(k, v ?? ''));
@@ -373,7 +461,7 @@
       const r = await fetch('/sutra/guac/ticket', { method: 'POST', body: fd, credentials: 'same-origin' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ticket) return fail(`Not allowed: ${j.error || r.status}`);
-      ticket = j.ticket;
+      ticket = j.ticket; o.sid = j.session;
     } catch (e) { return fail(`Could not start the session: ${e.message}`); }
     if (closed) return;
 
@@ -389,8 +477,12 @@
     display.onresize = rescale;
     const codeText = st => (st.message && !/^\d+$/.test(st.message) ? st.message : GUAC_CODES[st.code] || `error ${st.code}`);
     client.onstatechange = st => {
-      if (st === 3) { setState(s, 'live', 'connected'); sb.textContent = `${o.protocol.toUpperCase()} · ${o.host.address}`; s.pane.focus(); }
-      else if (st === 5 && !closed) { closed = true; ended(s, 'Remote desktop disconnected', false); sb.textContent = 'disconnected'; }
+      if (st === 3) {
+        setState(s, 'live', 'connected');
+        sb.textContent = `${o.protocol.toUpperCase()} · ${o.host.address}${o.attach ? ' · shown again' : ''}`;
+        idlePicker(s, $('.sb-idle-slot', s.pane));
+        s.pane.focus();
+      } else if (st === 5 && !closed && !leaving && !s.forget) { closed = true; ended(s, 'Remote desktop disconnected', false); sb.textContent = 'disconnected'; }
     };
     client.onerror = st => fail(`Session ended: ${codeText(st)}`);
     tunnel.onerror = st => fail(`Connection failed: ${codeText(st)}`);
@@ -433,11 +525,20 @@
     s.onShow = () => { rescale(); s.pane.focus(); };
     window.addEventListener('blur', () => keyboard && keyboard.reset());
     const w = Math.max(640, area.clientWidth), h = Math.max(400, area.clientHeight);
-    client.connect(`ticket=${encodeURIComponent(ticket)}&width=${w}&height=${h}&dpi=96`);
+    client.connect(`${o.attach ? 'attach=' + encodeURIComponent(o.attach) : 'ticket=' + encodeURIComponent(ticket)}&width=${w}&height=${h}&dpi=96`);
   }
 
   // ------------------------------------------------------------------ start
   emptyEl.classList.toggle('d-none', sessions.size > 0);
+  // sessions still running from an earlier visit (or another browser tab) come back as tabs
+  fetch('/sutra/api/sessions?mine=1', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : { sessions: [] })).then(j => {
+    if (typeof j.can_idle === 'boolean') D.can_idle = j.can_idle;
+    j.sessions.forEach(x => reattach({
+      host: hostById(x.host_id) || { id: x.host_id, name: x.host, address: '' }, protocol: x.protocol, attach: x.id, sid: x.id,
+      cred: 0, username: x.login, sftp: x.sftp, log: !!x.log, idle: x.idle_minutes,
+    }));
+    if (j.sessions.length && current !== null) activate(current);
+  }).catch(() => {});
   if (D.open_host && hostById(D.open_host)) openDialog(D.open_host, D.open_protocol || undefined);
   else if (!D.hosts.length) emptyEl.querySelector('.small').textContent = 'No hosts you may connect to yet. Ask an administrator for Baak Sutra access.';
 })();

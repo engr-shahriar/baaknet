@@ -40,6 +40,7 @@ PERMISSIONS.update({
     "sutra.hosts.manage": ("sutra", "Add / edit / delete remote-access hosts, import / export CSV"),
     "sutra.access.manage": ("sutra", "Manage remote-access host groups and access grants"),
     "sutra.sessions.manage": ("sutra", "See every active session and terminate any of them"),
+    "sutra.sessions.idle": ("sutra", "Change the idle timeout of own sessions from the console tab"),
     "sutra.logs.view": ("sutra", "Read and export every user's session logs (everyone can read their own)"),
 })
 
@@ -63,7 +64,8 @@ DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
                        ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.profiles.create",
                         "ruddho.profiles.edit"]),
     "Viewer": ("Read only", ["ruddho.hosts.view", "ruddho.profiles.view", "sutra.hosts.view"]),
-    "Remote Access User": ("Baak Sutra: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect"]),
+    "Remote Access User": ("Baak Sutra: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect",
+                                                                                     "sutra.sessions.idle"]),
 }
 
 
@@ -88,6 +90,12 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "sutra"})
         set_setting(db, "roles_upgraded_v2", "true")
+    if get_setting(db, "roles_upgraded_v21") != "true":  # v2.1: new permission sutra.sessions.idle, once
+        for name in ("Admin", "Remote Access User"):
+            r = db.scalar(select(Role).where(Role.name == name, Role.is_system.is_(True)))
+            if r is not None:
+                r.permissions = sorted(set(r.permissions) | {"sutra.sessions.idle"})
+        set_setting(db, "roles_upgraded_v21", "true")
     db.commit()
 
 

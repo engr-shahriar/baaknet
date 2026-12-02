@@ -10,7 +10,8 @@
   <a href="/sutra/sessions" class="small"><i class="bi bi-arrow-clockwise"></i> refresh</a></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>User</th><th>Host</th><th>Protocol / login</th><th>Started</th><th>Idle</th><th></th></tr></thead><tbody>
 {% for x in live %}<tr><td class="small">{{ x.user_email }}</td><td>{{ x.host_name }}</td><td class="small">{{ x.protocol|upper }} {{ x.login }}</td>
-<td class="small">{{ x.started|ts }}</td><td class="small">{{ ((now - x.last_input) // 60)|int }} min</td>
+<td class="small">{{ x.started|ts }}</td><td class="small">{{ ((now - x.last_input) // 60)|int }} min{% if x.idle_minutes %} <span class="text-secondary">(limit {{ x.idle_minutes }})</span>{% endif %}
+  <div>{% if x.attached %}<span class="badge text-bg-success">on screen</span>{% else %}<span class="badge text-bg-secondary" title="No browser tab shows it right now; it keeps running until the idle timeout">in background</span>{% endif %}</div></td>
 <td class="text-end">{{ post_button('/sutra/sessions/%s/terminate' % x.id, 'Terminate', 'btn-outline-danger btn-sm', 'Terminate this session now? The user is disconnected.', 'x-octagon') }}</td></tr>
 {% else %}<tr><td colspan="6" class="small text-secondary p-3">No active sessions.</td></tr>{% endfor %}
 </tbody></table></div></div>

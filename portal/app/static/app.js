@@ -47,18 +47,19 @@ document.querySelectorAll('[data-sp-append]').forEach(btn => btn.addEventListene
   ta.value = lines.join('\n'); sel.value = ''; sel.dispatchEvent(new Event('change'));
 }));
 
-// Sidebar module sections: remember which ones the user folded (the section of the current page stays open)
+// Sidebar module sections: folded by default when the user has several (the server renders that, with the
+// section of the current page open). Sections the user opens stay open until the next login (sessionStorage).
 (function () {
-  let folded = [];
-  try { folded = JSON.parse(localStorage.getItem('navFolded') || '[]'); } catch (e) { folded = []; }
+  let opened = [];
+  try { opened = JSON.parse(sessionStorage.getItem('navOpen') || '[]'); } catch (e) { opened = []; }
   document.querySelectorAll('.sidebar-section').forEach(btn => {
     const id = btn.getAttribute('aria-controls'), box = document.getElementById(id);
     if (!box) return;
-    if (folded.includes(id) && btn.dataset.active !== '1') { box.classList.remove('show'); btn.classList.add('collapsed'); btn.setAttribute('aria-expanded', 'false'); }
-    box.addEventListener('hidden.bs.collapse', () => { if (!folded.includes(id)) folded.push(id); save(); });
-    box.addEventListener('shown.bs.collapse', () => { folded = folded.filter(x => x !== id); save(); });
+    if (opened.includes(id) && !box.classList.contains('show')) { box.classList.add('show'); btn.classList.remove('collapsed'); btn.setAttribute('aria-expanded', 'true'); }
+    box.addEventListener('shown.bs.collapse', () => { if (!opened.includes(id)) opened.push(id); save(); });
+    box.addEventListener('hidden.bs.collapse', () => { opened = opened.filter(x => x !== id); save(); });
   });
-  function save() { try { localStorage.setItem('navFolded', JSON.stringify(folded)); } catch (e) { /* private mode */ } }
+  function save() { try { sessionStorage.setItem('navOpen', JSON.stringify(opened)); } catch (e) { /* private mode */ } }
 })();
 
 // Any-text search over a table: <input data-table-filter="#tableId">. Words must all match (row text + data-search).

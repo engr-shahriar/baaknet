@@ -13,9 +13,15 @@ LIVE: dict[str, "Live"] = {}
 
 
 class Live:
-    def __init__(self, user_email: str, host, protocol: str, login: str, client_ip: str):
-        self.id = str(uuid.uuid4())
+    def __init__(self, user_email: str, host, protocol: str, login: str, client_ip: str, sid: str = ""):
+        self.id = sid or str(uuid.uuid4())
         self.user_email, self.host_name, self.protocol, self.login = user_email, host.name, protocol, login
+        self.host_id = host.id
+        self.attached = False       # a browser tab shows it right now (else it runs on, detached, until idle)
+        self.idle_minutes: int | None = None  # per-session override from the console (None = Settings)
+        self.log_name = ""
+        self.sftp = False
+        self.handler = None         # SshSession / GuacSession: what a returning browser tab attaches to
         self.started = time.time()
         self.last_input = time.time()
         self.closing: asyncio.Future | None = None
@@ -31,6 +37,7 @@ class Live:
         self.last_input = time.time()
 
     def set_log(self, name: str) -> None:
+        self.log_name = name
         with SessionLocal() as db:
             s = db.get(SutraSession, self.id)
             if s:
@@ -58,15 +65,22 @@ class Live:
                 db.commit()
 
 
+def idle_limit(live: Live) -> int:
+    """Minutes without input before the session closes: the console override, else Settings (0 = never)."""
+    if live.idle_minutes is not None:
+        return live.idle_minutes
+    with SessionLocal() as db:
+        return get_int(db, "sutra_idle_minutes", 15)
+
+
 async def idle_watch(live: Live) -> None:
-    """Close the session after N minutes without keyboard / mouse input (Settings, default 15)."""
+    """Close the session after N minutes without keyboard / mouse input, attached to a browser tab or not."""
     while live.id in LIVE:
-        with SessionLocal() as db:
-            minutes = get_int(db, "sutra_idle_minutes", 15)
+        minutes = idle_limit(live)
         if minutes > 0 and time.time() - live.last_input > minutes * 60:
             live.request_close("idle", f"closed after {minutes} min without input")
             return
-        await asyncio.sleep(min(30, max(5, minutes * 60 / 4)) if minutes > 0 else 30)
+        await asyncio.sleep(min(15, max(5, minutes * 60 / 4)) if minutes > 0 else 15)
 
 
 def mark_stale_ended() -> None:

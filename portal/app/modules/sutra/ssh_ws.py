@@ -4,6 +4,7 @@ Messages from the browser (text, JSON):
   {"t": "auth", "cred": id | 0, "username", "password", "key", "passphrase", "log": bool, "sftp": bool, "cols", "rows"}
   {"t": "i", "d": "<keys>"}                 keyboard input
   {"t": "r", "cols": 120, "rows": 40}       terminal resized
+  {"t": "close"}                            end the session (tab closed on purpose)
   {"t": "sftp", "id": n, "op": "ls" | "get" | "put" | "mkdir" | "rm" | "rmdir" | "rename" | "home", ...}
 To the browser: binary frames = terminal output; text JSON {"t": "status" | "error" | "closed" | "sftp", ...}.
 """
@@ -124,7 +125,7 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
 
     live = Live(user.email, host, "ssh", cred["username"], client_ip)
     live.closing = asyncio.get_running_loop().create_future()
-    logf, log_bytes, log_name = None, 0, ""
+    logf, log_name = None, ""
     if want_log:
         try:
             log_name = logs.new_log_name(host.name)
@@ -147,76 +148,156 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
                        f"# user: {user.email} as {cred['username']}  from {client_ip}\n"
                        f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
             live.set_log(log_name)
-    sftp = None
-    proc = None
-    status, reason = "ended", "closed by the user"
     try:
         proc = await conn.create_process(term_type="xterm-256color", term_size=(cols, rows), encoding=None)
-        await _send(ws, t="status", msg="connected", session=live.id, log=log_name, sftp=want_sftp)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("ssh shell failed")
+        conn.close()
+        if logf:
+            logf.close()
+        live.finish("failed", str(exc)[:200])
+        await _send(ws, t="error", msg=f"Cannot start a shell: {exc}")
+        await ws.close(4502)
+        return
+    live.sftp = want_sftp
+    sess = SshSession(live, conn, proc, logf, want_sftp, sftp_max, user, host)
+    live.handler = sess
+    asyncio.create_task(sess.run())
+    await sess.attach(ws)
 
-        async def pump_out():
-            nonlocal log_bytes
-            while True:
-                data = await proc.stdout.read(65536)
-                if not data:
-                    return "remote shell exited"
-                await ws.send_bytes(data)
-                if logf:
-                    logf.write(data)
-                    log_bytes += len(data)
 
-        async def pump_in():
-            nonlocal sftp
-            while True:
+RING = 256 * 1024  # terminal output kept for a browser tab that comes back (scrollback replay)
+
+
+class SshSession:
+    """One SSH shell. It lives on when the browser tab goes away (other page, reload) and a tab can attach again;
+    it ends when the shell exits, an admin terminates it, or after the idle timeout."""
+
+    def __init__(self, live: Live, conn, proc, logf, want_sftp: bool, sftp_max: int, user: User, host: SutraHost):
+        self.live, self.conn, self.proc, self.logf = live, conn, proc, logf
+        self.want_sftp, self.sftp_max, self.user, self.host = want_sftp, sftp_max, user, host
+        self.ws: WebSocket | None = None
+        self.ring = bytearray()
+        self.sftp = None
+        self.log_bytes = 0
+        self.ended: dict | None = None
+
+    async def _out(self) -> str:
+        while True:
+            data = await self.proc.stdout.read(65536)
+            if not data:
+                return "remote shell exited"
+            self.ring += data
+            if len(self.ring) > RING:
+                del self.ring[:len(self.ring) - RING]
+            if self.logf:
+                self.logf.write(data)
+                self.log_bytes += len(data)
+            ws = self.ws
+            if ws is not None:
+                try:
+                    await ws.send_bytes(data)
+                except Exception:  # noqa: BLE001 - tab gone: keep running detached
+                    if self.ws is ws:
+                        self.ws = None
+                        self.live.attached = False
+
+    async def run(self) -> None:
+        live = self.live
+        status, reason = "ended", "closed by the user"
+        try:
+            tasks = [asyncio.create_task(self._out()), asyncio.create_task(idle_watch(live)), live.closing]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            first = next(iter(done))
+            if first is live.closing:
+                status, reason = live.status, live.reason
+            elif not first.cancelled() and first.exception() is None and isinstance(first.result(), str):
+                reason = first.result()
+            elif not first.cancelled() and first.exception() is not None:
+                status, reason = "failed", f"error: {first.exception()}"
+            for t in pending:
+                if t is not live.closing:
+                    t.cancel()
+        except Exception as exc:  # noqa: BLE001
+            log.exception("ssh session failed")
+            status, reason = "failed", str(exc)[:200]
+        finally:
+            try:
+                self.conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if self.logf:
+                local, label = to_local(utcnow())
+                self.logf.write(f"\n\n# ended: {local:%Y-%m-%d %H:%M:%S} ({label}) - {reason}\n".encode())
+                self.logf.close()
+            live.finish(status, reason, self.log_bytes)
+            self.ended = {"msg": live.reason or reason, "status": live.status if live.status != "active" else status}
+            ws, self.ws = self.ws, None
+            if ws is not None:
+                await _send(ws, t="closed", **self.ended)
+                try:
+                    await ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    async def attach(self, ws: WebSocket, again: bool = False) -> None:
+        """Show this session in a browser tab until the tab goes away (the session keeps running)."""
+        if self.ended is not None:
+            await _send(ws, t="closed", **self.ended)
+            await ws.close()
+            return
+        old, self.ws = self.ws, ws
+        if old is not None and old is not ws:  # opened in another tab / window: that one lets go
+            await _send(old, t="closed", msg="opened in another browser tab", status="moved")
+            try:
+                await old.close(4409)
+            except Exception:  # noqa: BLE001
+                pass
+        live = self.live
+        live.attached = True
+        await _send(ws, t="status", msg="connected", session=live.id, log=live.log_name, sftp=self.want_sftp,
+                    again=again, login=live.login, host=self.host.name, address=self.host.address)
+        if again and self.ring:
+            await ws.send_bytes(bytes(self.ring))
+        try:
+            while self.ended is None:
                 msg = await ws.receive()
                 if msg.get("type") == "websocket.disconnect":
-                    return "browser tab closed"
+                    break
                 if msg.get("text") is None:
                     continue
                 m = json.loads(msg["text"])
                 t = m.get("t")
                 if t == "i":
                     live.touch()
-                    proc.stdin.write(str(m.get("d", "")).encode())
+                    self.proc.stdin.write(str(m.get("d", "")).encode())
+                elif t == "close":  # the user closed the tab on purpose
+                    live.request_close("ended", "closed by the user")
                 elif t == "r":
-                    proc.change_terminal_size(max(20, int(m.get("cols", 80))), max(5, int(m.get("rows", 24))))
-                elif t == "sftp" and want_sftp:
+                    self.proc.change_terminal_size(max(20, int(m.get("cols", 80))), max(5, int(m.get("rows", 24))))
+                elif t == "sftp" and self.want_sftp:
                     live.touch()
-                    if sftp is None:
-                        sftp = await conn.start_sftp_client()
-                    asyncio.create_task(_sftp(ws, sftp, m, sftp_max, user, host))
+                    if self.sftp is None:
+                        self.sftp = await self.conn.start_sftp_client()
+                    asyncio.create_task(_sftp(ws, self.sftp, m, self.sftp_max, self.user, self.host))
+        except Exception:  # noqa: BLE001 - socket error = tab gone
+            pass
+        finally:
+            if self.ws is ws:
+                self.ws = None
+                live.attached = False
 
-        tasks = [asyncio.create_task(pump_out()), asyncio.create_task(pump_in()),
-                 asyncio.create_task(idle_watch(live)), live.closing]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        first = next(iter(done))
-        if first is live.closing:
-            status, reason = live.status, live.reason
-        elif not first.cancelled() and first.exception() is None and isinstance(first.result(), str):
-            reason = first.result()
-        elif not first.cancelled() and first.exception() is not None:
-            reason = f"error: {first.exception()}"
-        for t in pending:
-            if t is not live.closing:
-                t.cancel()
-    except Exception as exc:  # noqa: BLE001
-        log.exception("ssh session failed")
-        status, reason = "failed", str(exc)[:200]
-    finally:
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
-        if logf:
-            local, label = to_local(utcnow())
-            logf.write(f"\n\n# ended: {local:%Y-%m-%d %H:%M:%S} ({label}) - {reason}\n".encode())
-            logf.close()
-        live.finish(status, reason, log_bytes)
-        await _send(ws, t="closed", msg=live.reason or reason, status=live.status if live.status != "active" else status)
-        try:
-            await ws.close()
-        except Exception:  # noqa: BLE001
-            pass
+
+async def attach_ssh(ws: WebSocket, user: User, sid: str) -> None:
+    """A console tab that comes back: attach to the user's own running session."""
+    from .live import LIVE
+    lv = LIVE.get(sid)
+    sess = lv.handler if lv is not None else None
+    if not isinstance(sess, SshSession) or lv.user_email != user.email:
+        await _send(ws, t="closed", msg="this session has ended", status="ended")
+        await ws.close(4404)
+        return
+    await sess.attach(ws, again=True)
 
 
 async def _sftp(ws: WebSocket, sftp, m: dict, max_bytes: int, user: User, host: SutraHost) -> None:

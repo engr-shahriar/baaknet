@@ -123,17 +123,13 @@ def _values(arg_names: list[str], host: SutraHost, protocol: str, t: dict) -> li
     return out
 
 
-async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t: dict, client_ip: str) -> None:
-    try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(config.guacd_host, config.guacd_port), 10)
-    except (OSError, asyncio.TimeoutError) as exc:
-        log.warning("guacd unreachable: %s", exc)
-        await ws.close(code=1011, reason="519")  # Guacamole status: UPSTREAM_NOT_FOUND
-        return
+async def _handshake(select: str, host: SutraHost, protocol: str, t: dict):
+    """Open a guacd connection: new (select = protocol) or join a running one (select = "$<connection id>")."""
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(config.guacd_host, config.guacd_port), 10)
     dec = codecs.getincrementaldecoder("utf-8")("replace")
     parser, pending = Parser(), []
     try:
-        writer.write(encode("select", protocol).encode())
+        writer.write(encode("select", select).encode())
         await writer.drain()
         args = await asyncio.wait_for(_read_instruction(reader, parser, dec, pending), 15)
         if not args or args[0] != "args":
@@ -147,76 +143,182 @@ async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t:
         ready = await asyncio.wait_for(_read_instruction(reader, parser, dec, pending), 20)
         if ready[0] == "error":
             raise ConnectionError(" ".join(ready[1:]))
-        if ready[0] != "ready":
+        if ready[0] != "ready" or len(ready) < 2:
             raise ConnectionError(f"unexpected guacd answer {ready[:1]}")
-    except (OSError, ConnectionError, ValueError, asyncio.TimeoutError) as exc:
-        log.warning("guacd handshake failed: %s", exc)
+    except BaseException:
         writer.close()
+        raise
+    return (reader, writer, parser, dec), ready[1], pending
+
+
+async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t: dict, client_ip: str) -> None:
+    try:
+        chan, conn_id, pending = await _handshake(protocol, host, protocol, t)
+    except (OSError, asyncio.TimeoutError) as exc:
+        log.warning("guacd unreachable: %s", exc)
+        await ws.close(code=1011, reason="519")  # Guacamole status: UPSTREAM_NOT_FOUND
+        return
+    except (ConnectionError, ValueError) as exc:
+        log.warning("guacd handshake failed: %s", exc)
         await ws.close(code=1011, reason="512")  # SERVER_ERROR
         return
-
-    live = Live(user.email, host, protocol, t.get("username", ""), client_ip)
+    t = {k: v for k, v in t.items() if k != "password"}  # joining again later needs no password
+    live = Live(user.email, host, protocol, t.get("username", ""), client_ip, sid=t.get("sid", ""))
     live.closing = asyncio.get_running_loop().create_future()
-    await ws.send_text(encode("", ready[1] if len(ready) > 1 else live.id))  # tunnel UUID for the client
-    if pending:  # instructions guacd sent right after "ready"
-        await ws.send_text("".join(encode(*i) for i in pending))
-        pending.clear()
-    status, reason = "ended", "closed by the user"
+    sess = GuacSession(live, host, protocol, t, chan, conn_id)
+    live.handler = sess
+    asyncio.create_task(sess.run())
+    await sess.attach(ws, pending=pending)
 
-    async def from_guacd():
+
+class GuacSession:
+    """One RDP / VNC connection in guacd. When the browser tab goes away the portal stays connected to guacd
+    (answering its sync / keep-alive), so the remote desktop keeps running; a returning tab joins the same guacd
+    connection (and gets the whole screen), then the previous guacd user is let go."""
+
+    def __init__(self, live: Live, host: SutraHost, protocol: str, t: dict, chan, conn_id: str):
+        self.live, self.host, self.protocol, self.t = live, host, protocol, t
+        self.chan, self.conn_id = chan, conn_id
+        self.ws: WebSocket | None = None
+        self.ended: str | None = None
+
+    async def _pump(self) -> str:
         while True:
+            reader, writer, parser, dec = self.chan
             data = await reader.read(65536)
+            if self.chan[0] is not reader:  # switched to a newer guacd user meanwhile: drop the old one's data
+                continue
             if not data:
                 return "remote desktop closed"
             done = parser.feed(dec.decode(data))
-            if done:
-                await ws.send_text(done)
+            if not done:
+                continue
+            ws = self.ws
+            if ws is not None:
+                try:
+                    await ws.send_text(done)
+                    continue
+                except Exception:  # noqa: BLE001 - tab gone
+                    if self.ws is ws:
+                        self.ws = None
+                        self.live.attached = False
+            for ins in split(done):  # nobody watching: acknowledge frames so guacd keeps the connection
+                if ins and ins[0] == "sync" and len(ins) > 1:
+                    writer.write(encode("sync", ins[1]).encode())
 
-    async def to_guacd():
+    async def _let_go(self, prev) -> None:
+        """Leave guacd as the previous user only once the new one is in: guacd ends a connection whose last
+        user leaves, and its join is handed to the connection process asynchronously."""
+        await asyncio.sleep(3)
+        try:
+            prev[1].write(encode("disconnect").encode())
+            prev[1].close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _keepalive(self) -> None:
         while True:
-            msg = await ws.receive()
-            if msg.get("type") == "websocket.disconnect":
-                return "browser tab closed"
-            text = msg.get("text")
-            if text is None and msg.get("bytes") is not None:
-                text = msg["bytes"].decode("utf-8", "replace")
-            if not text:
-                continue
-            if text.startswith("0.,"):  # internal tunnel instruction (ping): answer it, never forward
-                if text.startswith("0.,4.ping,"):
-                    await ws.send_text(text)
-                continue
-            if "5.mouse," in text or "3.key," in text:
-                live.touch()
-            writer.write(text.encode())
-            await writer.drain()
-
-    tasks = [asyncio.create_task(from_guacd()), asyncio.create_task(to_guacd()),
-             asyncio.create_task(idle_watch(live)), live.closing]
-    try:
-        done, pending_t = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        first = next(iter(done))
-        if first is live.closing:
-            status, reason = live.status, live.reason
+            await asyncio.sleep(5)
             try:
-                await ws.send_text(encode("error", f"Session {reason}", "521"))
+                self.chan[1].write(encode("nop").encode())
             except Exception:  # noqa: BLE001
                 pass
-        elif not first.cancelled() and first.exception() is None:
-            reason = str(first.result())
-        elif not first.cancelled():
-            reason = f"error: {first.exception()}"
-        for x in pending_t:
-            if x is not live.closing:
-                x.cancel()
-    finally:
+
+    async def run(self) -> None:
+        live = self.live
+        status, reason = "ended", "closed by the user"
+        tasks = [asyncio.create_task(self._pump()), asyncio.create_task(self._keepalive()),
+                 asyncio.create_task(idle_watch(live)), live.closing]
         try:
-            writer.write(encode("disconnect").encode())
-            writer.close()
-        except Exception:  # noqa: BLE001
-            pass
-        live.finish(status, reason)
-        try:
+            done, pending_t = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            first = next(iter(done))
+            if first is live.closing:
+                status, reason = live.status, live.reason
+            elif not first.cancelled() and first.exception() is None:
+                reason = str(first.result())
+            elif not first.cancelled():
+                status, reason = "failed", f"error: {first.exception()}"
+            for x in pending_t:
+                if x is not live.closing:
+                    x.cancel()
+        finally:
+            try:
+                self.chan[1].write(encode("disconnect").encode())
+                self.chan[1].close()
+            except Exception:  # noqa: BLE001
+                pass
+            live.finish(status, reason)
+            self.ended = live.reason or reason
+            ws, self.ws = self.ws, None
+            if ws is not None:
+                try:
+                    await ws.send_text(encode("error", f"Session {self.ended}", "521"))
+                    await ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    async def attach(self, ws: WebSocket, pending: list | None = None, size: dict | None = None) -> None:
+        if self.ended is not None:
+            await ws.send_text(encode("error", f"Session {self.ended}", "521"))
             await ws.close()
-        except Exception:  # noqa: BLE001
+            return
+        old, self.ws = self.ws, None
+        if old is not None and old is not ws:  # shown in another tab / window: that one lets go
+            try:
+                await old.send_text(encode("error", "Session opened in another browser tab", "521"))
+                await old.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if size is not None:  # a returning tab: join the running guacd connection (full screen state)
+            try:
+                chan, conn_id, pending = await _handshake(self.conn_id, self.host, self.protocol, dict(self.t, **size))
+            except (OSError, ConnectionError, ValueError, asyncio.TimeoutError) as exc:
+                log.warning("guacd join failed: %s", exc)
+                await ws.close(code=1011, reason="512")
+                return
+            prev, self.chan = self.chan, chan
+            asyncio.create_task(self._let_go(prev))
+        live = self.live
+        await ws.send_text(encode("", self.conn_id))  # tunnel UUID for the client
+        if pending:
+            await ws.send_text("".join(encode(*i) for i in pending))
+        self.ws = ws
+        live.attached = True
+        try:
+            while self.ended is None:
+                msg = await ws.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                text = msg.get("text")
+                if text is None and msg.get("bytes") is not None:
+                    text = msg["bytes"].decode("utf-8", "replace")
+                if not text:
+                    continue
+                if text.startswith("0.,"):  # internal tunnel instruction (ping): answer it, never forward
+                    if text.startswith("0.,4.ping,"):
+                        await ws.send_text(text)
+                    continue
+                if text.startswith("10.disconnect;"):  # the tab closed the session on purpose
+                    live.request_close("ended", "closed by the user")
+                    break
+                if "5.mouse," in text or "3.key," in text:
+                    live.touch()
+                self.chan[1].write(text.encode())
+                await self.chan[1].drain()
+        except Exception:  # noqa: BLE001 - socket error = tab gone
             pass
+        finally:
+            if self.ws is ws:
+                self.ws = None
+                live.attached = False
+
+
+async def attach_guac(ws: WebSocket, user: User, sid: str, size: dict) -> None:
+    from .live import LIVE
+    lv = LIVE.get(sid)
+    sess = lv.handler if lv is not None else None
+    if not isinstance(sess, GuacSession) or lv.user_email != user.email:
+        await ws.send_text(encode("error", "Session has ended", "521"))
+        await ws.close()
+        return
+    await sess.attach(ws, size=size)
