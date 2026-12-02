@@ -34,6 +34,8 @@ services:
       BAAKNET_BACKUP_DIR: /backups
       BAAKNET_SUTRA_LOG_DIR: /sutra-logs
       GUACD_HOST: guacd
+      BAAKNET_WINBOX_GATEWAY: http://winbox:8080
+      BAAKNET_WINBOX_VNC_HOST: winbox
     volumes:
       - ./certs:/certs:ro
       - ./backups:/backups
@@ -73,6 +75,24 @@ services:
     restart: unless-stopped
     networks: [backend]
 
+  # Baak Sutra WinBox gateway (MikroTik): WinBox for Linux on virtual screens, shown through guacd as VNC.
+  # Only reachable inside the stack; WinBox itself is downloaded from mikrotik.com into the winbox_app volume.
+  winbox:
+    build:
+      context: .
+      dockerfile: winbox-gw/Dockerfile
+    image: baaknet/winbox-gw:${BAAKNET_VERSION:-1.0.0}
+    profiles: ["winbox"]
+    restart: unless-stopped
+    environment:
+      BAAKNET_WINBOX_TOKEN: ${BAAKNET_WINBOX_TOKEN:-}
+      WINBOX_URL: ${WINBOX_URL:-}
+      WINBOX_MAX_SESSIONS: ${WINBOX_MAX_SESSIONS:-30}
+    volumes:
+      - winbox_app:/opt/winbox
+    shm_size: 256m
+    networks: [backend]
+
   web:
     image: nginx:stable-alpine
     restart: unless-stopped
@@ -88,6 +108,7 @@ services:
 
 volumes:
   db_data:
+  winbox_app:
 
 networks:
   backend:

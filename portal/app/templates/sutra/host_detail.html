@@ -5,12 +5,12 @@
   <div><a href="/sutra/hosts" class="small">&larr; Remote hosts</a>
   <h1 class="h4 mb-0">{{ h.name }} <small class="text-secondary fs-6"><code>{{ h.address }}</code></small></h1>
   <div class="small text-secondary">{{ h.description }}</div></div>
-  <div class="d-flex gap-2">{% for p in protocols %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}"><i class="bi bi-{{ 'terminal' if p == 'ssh' else 'display' }}"></i> Open {{ p|upper }}</a>{% endfor %}</div>
+  <div class="d-flex gap-2">{% for p in protocols %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}"><i class="bi bi-{{ {'ssh':'terminal','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> Open {{ p|upper }}</a>{% endfor %}</div>
 </div>
 <div class="row g-3 mb-3">
 <div class="col-lg-5"><div class="card h-100"><div class="card-header">Connection</div><div class="card-body small"><dl class="row mb-0">
   <dt class="col-5">Default protocol</dt><dd class="col-7">{{ h.protocol|upper }}</dd>
-  <dt class="col-5">Ports</dt><dd class="col-7">SSH {{ h.ssh_port }} · RDP {{ h.rdp_port }} · VNC {{ h.vnc_port }}</dd>
+  <dt class="col-5">Ports</dt><dd class="col-7">SSH {{ h.ssh_port }} · RDP {{ h.rdp_port }} · VNC {{ h.vnc_port }}{% if h.winbox_port %} · WinBox {{ h.winbox_port }}{% endif %}</dd>
   <dt class="col-5">RDP security</dt><dd class="col-7">{{ h.rdp_security }}{% if h.rdp_ignore_cert %}, certificate not checked{% endif %}</dd>
   <dt class="col-5">You may use</dt><dd class="col-7">{{ protocols|map('upper')|join(', ') or 'view only' }}</dd>
   <dt class="col-5">Groups</dt><dd class="col-7">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% else %}-{% endfor %}</dd>
@@ -22,11 +22,12 @@
 <form method="post" action="/sutra/hosts/{{ h.id }}/edit" class="row g-2">{{ csrf_field() }}
   <div class="col-md-4"><label class="form-label small">Name</label><input name="name" value="{{ h.name }}" class="form-control form-control-sm" required maxlength="64"></div>
   <div class="col-md-5"><label class="form-label small">Address</label><input name="address" value="{{ h.address }}" class="form-control form-control-sm" required></div>
-  <div class="col-md-3"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm">{% for p in ['ssh','rdp','vnc'] %}<option value="{{ p }}" {{ 'selected' if p == h.protocol }}>{{ p|upper }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm">{% for p in ['ssh','rdp','vnc','winbox'] if p != 'winbox' or config.winbox_gateway or h.protocol == 'winbox' %}<option value="{{ p }}" {{ 'selected' if p == h.protocol }}>{{ p|upper }}</option>{% endfor %}</select></div>
   <div class="col-md-12"><label class="form-label small">Description</label><input name="description" value="{{ h.description }}" class="form-control form-control-sm" maxlength="255"></div>
   <div class="col-md-2"><label class="form-label small">SSH port</label><input name="ssh_port" type="number" value="{{ h.ssh_port }}" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">RDP port</label><input name="rdp_port" type="number" value="{{ h.rdp_port }}" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">VNC port</label><input name="vnc_port" type="number" value="{{ h.vnc_port }}" class="form-control form-control-sm"></div>
+  <div class="col-md-2"><label class="form-label small" title="MikroTik routers: WinBox port (usually 8291). 0 = not a MikroTik">WinBox port <span class="text-secondary">(0 = none)</span></label><input name="winbox_port" type="number" min="0" max="65535" value="{{ h.winbox_port }}" class="form-control form-control-sm"></div>
   <div class="col-md-3"><label class="form-label small">RDP security</label><select name="rdp_security" class="form-select form-select-sm">{% for s in ['any','nla','tls','rdp'] %}<option value="{{ s }}" {{ 'selected' if s == h.rdp_security }}>{{ s }}</option>{% endfor %}</select></div>
   <div class="col-md-3 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="rdp_ignore_cert" id="ign" {{ 'checked' if h.rdp_ignore_cert }}><label class="form-check-label small" for="ign">RDP: ignore cert</label></div></div>
   {% if can_grant %}<input type="hidden" name="groups_sent" value="1">
@@ -50,7 +51,7 @@
   <input type="hidden" name="return_to" value="/sutra/hosts/{{ h.id }}"><input type="hidden" name="host_choice" value="h{{ h.id }}">
   <div class="col-md-5">{{ subject_picker() }}</div>
   <div class="col-md-3"><select name="level" class="form-select form-select-sm"><option value="connect">Connect</option><option value="view">View only</option><option value="manage">Connect + edit host</option></select></div>
-  <div class="col-md-3">{% for p in ['ssh','rdp','vnc'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="gp{{ p }}" checked><label class="form-check-label small" for="gp{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
+  <div class="col-md-3">{% for p in ['ssh','rdp','vnc','winbox'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="gp{{ p }}" checked><label class="form-check-label small" for="gp{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
   <div class="col-md-1"><button class="btn btn-baak btn-sm w-100">Add</button></div>
 </form></div>
 {% endif %}

@@ -391,10 +391,11 @@ class SutraHost(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
     address: Mapped[str] = mapped_column(String(255))                  # IP or DNS name
-    protocol: Mapped[str] = mapped_column(String(8), default="ssh")     # default protocol: ssh | rdp | vnc
+    protocol: Mapped[str] = mapped_column(String(8), default="ssh")     # default protocol: ssh | rdp | vnc | winbox
     ssh_port: Mapped[int] = mapped_column(Integer, default=22)
     rdp_port: Mapped[int] = mapped_column(Integer, default=3389)
     vnc_port: Mapped[int] = mapped_column(Integer, default=5900)
+    winbox_port: Mapped[int] = mapped_column(Integer, default=0)       # MikroTik WinBox (8291); 0 = not a MikroTik
     rdp_security: Mapped[str] = mapped_column(String(8), default="any")  # any | nla | tls | rdp
     rdp_ignore_cert: Mapped[bool] = mapped_column(Boolean, default=True)
     description: Mapped[str] = mapped_column(String(255), default="")
@@ -405,7 +406,8 @@ class SutraHost(Base):
                                                           order_by="SutraHostGroup.name")
 
     def port_for(self, protocol: str) -> int:
-        return {"ssh": self.ssh_port, "rdp": self.rdp_port, "vnc": self.vnc_port}.get(protocol, self.ssh_port)
+        return {"ssh": self.ssh_port, "rdp": self.rdp_port, "vnc": self.vnc_port,
+                "winbox": self.winbox_port or 8291}.get(protocol, self.ssh_port)
 
 
 class SutraHostGroup(Base):

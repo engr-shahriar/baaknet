@@ -71,7 +71,13 @@ def hosts_page(request: Request, user: User = Depends(current_user), db: Session
         "hosts": hosts, "acc": acc, "active": active,
         "can_add": "sutra.hosts.manage" in acc.perms,
         "groups": db.scalars(select(SutraHostGroup).order_by(SutraHostGroup.name)).all(),
+        "winbox_gw": _winbox_health() if config.winbox_gateway and "sutra.hosts.manage" in acc.perms else None,
     })
+
+
+def _winbox_health() -> dict:
+    from .winbox import health
+    return health()
 
 
 def _host_values(data: dict) -> dict:
@@ -82,16 +88,18 @@ def _host_values(data: dict) -> dict:
         raise ValueError("Address: an IP address or a DNS name.")
     proto = str(data.get("protocol", "ssh"))
     if proto not in PROTOCOLS:
-        raise ValueError("Protocol: ssh, rdp or vnc.")
+        raise ValueError("Protocol: ssh, rdp, vnc or winbox.")
     out = {"name": name, "address": addr, "protocol": proto,
            "description": str(data.get("description", "")).strip()[:255],
            "rdp_security": data.get("rdp_security", "any") if data.get("rdp_security") in SECURITY else "any",
            "rdp_ignore_cert": data.get("rdp_ignore_cert") == "on"}
-    for k, d in (("ssh_port", 22), ("rdp_port", 3389), ("vnc_port", 5900)):
+    for k, d in (("ssh_port", 22), ("rdp_port", 3389), ("vnc_port", 5900), ("winbox_port", 0)):
         v = str(data.get(k, "") or d)
-        if not v.isdigit() or not 1 <= int(v) <= 65535:
-            raise ValueError(f"{k.replace('_', ' ')}: 1-65535")
+        if not v.isdigit() or not (1 if d else 0) <= int(v) <= 65535:
+            raise ValueError(f"{k.replace('_', ' ')}: 1-65535" + (" (0 = not a MikroTik)" if not d else ""))
         out[k] = int(v)
+    if proto == "winbox" and not out["winbox_port"]:
+        out["winbox_port"] = 8291  # WinBox as default protocol: it is a MikroTik
     return out
 
 
@@ -469,7 +477,7 @@ async def guac_ticket(request: Request, user: User = Depends(current_user), db: 
     hid = int(data.get("host") or 0)
     protocol = str(data.get("protocol", ""))
     h = db.get(SutraHost, hid)
-    if h is None or protocol not in ("rdp", "vnc") or not acc.can_connect(h, protocol):
+    if h is None or protocol not in ("rdp", "vnc", "winbox") or not acc.protocols(h).count(protocol):
         return JSONResponse({"error": "not allowed"}, 403)
     username, password, domain = str(data.get("username", "")), str(data.get("password", "")), str(data.get("domain", ""))
     cid = int(data.get("cred") or 0)

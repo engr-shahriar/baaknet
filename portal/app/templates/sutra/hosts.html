@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% set proto_badge = {'ssh': 'text-bg-dark', 'rdp': 'text-bg-primary', 'vnc': 'text-bg-success'} %}
+{% set proto_badge = {'ssh': 'text-bg-dark', 'rdp': 'text-bg-primary', 'vnc': 'text-bg-success', 'winbox': 'text-bg-danger'} %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-pc-display-horizontal"></i> Remote hosts</h1>
   <div class="d-flex flex-wrap gap-2">
@@ -12,6 +12,8 @@
     {% endif %}
   </div>
 </div>
+{% if winbox_gw is not none %}{% if winbox_gw.ok %}<div class="small text-secondary mb-2"><i class="bi bi-router"></i> WinBox gateway ready (WinBox {{ winbox_gw.winbox }}, {{ winbox_gw.sessions }} open). MikroTik hosts need a WinBox port (8291).</div>
+{% else %}<div class="alert alert-warning py-2 small"><i class="bi bi-router"></i> <b>WinBox gateway not ready:</b> {{ winbox_gw.error or 'WinBox is still downloading' }}</div>{% endif %}{% endif %}
 {% if can_add %}
 <div class="collapse mb-3" id="importBox"><div class="card card-body">
 <form method="post" action="/sutra/import" enctype="multipart/form-data" class="row g-2 align-items-end">{{ csrf_field() }}
@@ -19,17 +21,18 @@
   <div class="col-md-3"><label class="form-label small">Existing names</label><select name="mode" class="form-select form-select-sm"><option value="add">Skip (add new only)</option><option value="update">Update them</option></select></div>
   <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run</label></div></div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Import</button></div>
-  <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
+  <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, winbox_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
 </form></div></div>
 <div class="collapse {% if not hosts %}show{% endif %} mb-3" id="addHost"><div class="card card-body">
 <form method="post" action="/sutra/hosts" class="row g-2 align-items-end">{{ csrf_field() }}
   <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" placeholder="web-01" required maxlength="64"></div>
   <div class="col-md-3"><label class="form-label small">Address (IP or DNS)</label><input name="address" class="form-control form-control-sm" placeholder="10.0.0.11" required></div>
-  <div class="col-md-2"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm" id="addProto"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option></select></div>
+  <div class="col-md-2"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm" id="addProto"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox (MikroTik)</option>{% endif %}</select></div>
   <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control form-control-sm" maxlength="255"></div>
   <div class="col-md-2"><label class="form-label small">SSH port</label><input name="ssh_port" type="number" min="1" max="65535" value="22" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">RDP port</label><input name="rdp_port" type="number" min="1" max="65535" value="3389" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">VNC port</label><input name="vnc_port" type="number" min="1" max="65535" value="5900" class="form-control form-control-sm"></div>
+  <div class="col-md-2"><label class="form-label small" title="MikroTik routers: WinBox port (usually 8291). 0 = not a MikroTik, no WinBox button">WinBox port <span class="text-secondary">(0 = none)</span></label><input name="winbox_port" type="number" min="0" max="65535" value="0" class="form-control form-control-sm" id="addWinbox"></div>
   <div class="col-md-2"><label class="form-label small">RDP security</label><select name="rdp_security" class="form-select form-select-sm"><option value="any">any</option><option value="nla">NLA</option><option value="tls">TLS</option><option value="rdp">RDP</option></select></div>
   <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="rdp_ignore_cert" id="ign" checked><label class="form-check-label small" for="ign">RDP: ignore cert</label></div></div>
   {% if 'sutra.access.manage' in perms and groups %}
@@ -47,10 +50,10 @@
 <tr data-search="{{ h.description }} {{ h.protocol }}">
   <td><a class="fw-semibold" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td><code>{{ h.address }}</code></td>
-  <td>{% for p in ['ssh','rdp','vnc'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
+  <td>{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
   <td>{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
   <td>{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
-  <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ 'terminal' if p == 'ssh' else 'display' }}"></i> {{ p|upper }}</a> {% endfor %}</td>
+  <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ {'ssh':'terminal','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> {{ p|upper }}</a> {% endfor %}</td>
 </tr>
 {% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No hosts you can see yet.</td></tr>{% endfor %}
 </tbody></table></div></div>

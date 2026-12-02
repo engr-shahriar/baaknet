@@ -13,7 +13,7 @@
   const wsBase = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
   const hostById = id => D.hosts.find(h => h.id === Number(id));
   const credById = id => D.creds.find(c => c.id === Number(id));
-  const PROTO_ICON = { ssh: 'terminal', rdp: 'windows', vnc: 'display' };
+  const PROTO_ICON = { ssh: 'terminal', rdp: 'windows', vnc: 'display', winbox: 'router' };
   const GUAC_CODES = { 519: 'the remote-desktop gateway (guacd) is not reachable', 512: 'the remote-desktop gateway could not start the session',
     769: 'not signed in, or the one-time ticket expired: open the session again', 771: 'you may not open this session', 521: 'session closed',
     514: 'the host did not answer (timeout)', 515: 'the remote desktop closed the connection', 516: 'the remote desktop is busy or refused the login' };
@@ -48,7 +48,7 @@
     if (!h) { sf.protos.innerHTML = '<span class="small text-secondary">Choose a host</span>'; syncFields(); return; }
     h.protocols.forEach(p => sf.protos.insertAdjacentHTML('beforeend',
       `<label class="btn btn-sm btn-outline-secondary text-start sf-proto"><input type="radio" name="sfProto" value="${p}" class="form-check-input me-1">` +
-      `<i class="bi bi-${PROTO_ICON[p]}"></i> ${p.toUpperCase()}${p === h.protocol ? ' <span class="small opacity-75">(default)</span>' : ''}</label>`));
+      `<i class="bi bi-${PROTO_ICON[p]}"></i> ${p === 'winbox' ? 'WinBox' : p.toUpperCase()}${p === h.protocol ? ' <span class="small opacity-75">(default)</span>' : ''}</label>`));
     const pick = h.protocols.includes(was) ? was : (h.protocols.includes(h.protocol) ? h.protocol : h.protocols[0]);
     const r = sf.protos.querySelector(`input[value="${pick}"]`);
     if (r) r.checked = true;
@@ -60,7 +60,7 @@
     modalEl.querySelectorAll('.sf-rdp').forEach(e => e.classList.toggle('d-none', p !== 'rdp'));
     modalEl.querySelectorAll('.sf-typed').forEach(e => { if (c) e.classList.add('d-none'); });
     sf.protos.querySelectorAll('.sf-proto').forEach(l => l.classList.toggle('active', l.querySelector('input').checked));
-    sf.user.placeholder = c ? `${c.username} (from "${c.name}")` : (p === 'vnc' ? 'usually empty for VNC' : 'user name');
+    sf.user.placeholder = c ? `${c.username} (from "${c.name}")` : (p === 'vnc' ? 'usually empty for VNC' : p === 'winbox' ? 'RouterOS user, e.g. admin' : 'user name');
   }
   sf.filter.addEventListener('input', () => fillHosts());
   sf.host.addEventListener('change', () => renderProtos());

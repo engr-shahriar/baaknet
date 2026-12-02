@@ -60,6 +60,7 @@ NON_INTERACTIVE=0
 SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
 MODULES_ARG=""       # all | ruddho | sutra | none (asked on every run when not given)
+WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (asked with Baak Sutra when not given)
 
 usage() {
 cat <<EOF
@@ -82,6 +83,7 @@ Baak SAL installer
                              ruddho = Baak Ruddho (Securing Remote Host, iptables manager)
                              sutra  = Baak Sutra  (Accessing Remote Host, SSH / RDP / VNC in the browser)
                              none   = Administration only. Administration is always installed.
+  --winbox yes|no          Baak Sutra: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
   --skip-firewall          Do not open the port in ufw / firewalld
   -y, --yes                Non-interactive (use flags / defaults, no questions)
   -h, --help               This help
@@ -110,6 +112,7 @@ while [ $# -gt 0 ]; do
     --smtp-from) SMTP_FROM="$2"; shift 2;;
     --smtp-tls) SMTP_TLS="$2"; shift 2;;
     --modules) MODULES_ARG="$2"; shift 2;;
+    --winbox) WINBOX_ARG="$2"; shift 2;;
     --skip-firewall) SKIP_FIREWALL=1; shift;;
     -y|--yes) NON_INTERACTIVE=1; shift;;
     -h|--help) usage; exit 0;;
@@ -354,7 +357,22 @@ esac
 if [ "$UPGRADE" = 1 ] && [ "$MODULES" != "$CURRENT_MODULES" ]; then
   warn "module choice changed from '${CURRENT_MODULES:-none}' to '${MODULES:-none}': data of a switched-off module stays in the database and comes back when you enable it again"
 fi
+WINBOX="false"
+if [[ ",$MODULES," == *,sutra,* ]]; then
+  case "${BAAKNET_WINBOX:-true}" in true|1|yes) WB_DEF="y";; *) WB_DEF="n";; esac
+  if [ -n "$WINBOX_ARG" ]; then
+    case "$(echo "$WINBOX_ARG" | tr 'A-Z' 'a-z')" in y|yes|true|1|on) WINBOX="true";; n|no|false|0|off) WINBOX="false";;
+      *) die "Invalid --winbox '$WINBOX_ARG' (yes | no)";; esac
+  elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
+    [ "$WB_DEF" = "y" ] && WINBOX="true"
+  else
+    WB_CHOICE=""; ask WB_CHOICE "Baak Sutra: enable the WinBox gateway for MikroTik routers? It downloads WinBox from mikrotik.com (Y/n)" "$WB_DEF"
+    [[ "$WB_CHOICE" =~ ^[Yy] ]] && WINBOX="true"
+  fi
+  if [ "$WINBOX" = "true" ]; then ok "WinBox gateway: on"; else ok "WinBox gateway: off"; fi
+fi
 case ",$MODULES," in *,sutra,*) COMPOSE_PROFILES="sutra";; *) COMPOSE_PROFILES="";; esac
+[ "$WINBOX" = "true" ] && COMPOSE_PROFILES="sutra,winbox"
 export COMPOSE_PROFILES
 
 set_env() {  # set_env KEY VALUE: replace or append a line in .env (values here never contain secrets)
@@ -447,6 +465,11 @@ fi
 
 set_env BAAKNET_MODULES "$MODULES"
 set_env COMPOSE_PROFILES "$COMPOSE_PROFILES"
+set_env BAAKNET_WINBOX "$WINBOX"
+if [ "$WINBOX" = "true" ] && ! grep -q "^BAAKNET_WINBOX_TOKEN=." "$INSTALL_DIR/.env"; then
+  sed -i "/^BAAKNET_WINBOX_TOKEN=/d" "$INSTALL_DIR/.env"
+  echo "BAAKNET_WINBOX_TOKEN=$(rand 48)" >> "$INSTALL_DIR/.env"   # portal <-> gateway shared secret (not printed)
+fi
 ok ".env: BAAKNET_MODULES=${MODULES:-(none)} COMPOSE_PROFILES=${COMPOSE_PROFILES:-(none)}"
 
 # ----------------------------------------------------------------- start
@@ -459,6 +482,9 @@ else
   docker compose pull db web
   # Baak Sutra switched off: stop its RDP / VNC gateway if an earlier run started it
   docker compose --profile sutra rm -sf guacd >/dev/null 2>&1 || true
+fi
+if [ "$WINBOX" != "true" ]; then
+  docker compose --profile winbox rm -sf winbox >/dev/null 2>&1 || true   # gateway switched off
 fi
 step "Building the portal image"
 docker compose build --pull
@@ -476,6 +502,19 @@ for i in $(seq 1 60); do
   [ "$i" = 60 ] && { docker compose ps; docker compose logs --tail=80; die "Portal did not become healthy in 3 minutes"; }
   sleep 3
 done
+
+if [ "$WINBOX" = "true" ]; then
+  step "WinBox gateway (downloads WinBox for Linux from mikrotik.com on first start)"
+  for i in $(seq 1 30); do
+    WB="$(docker compose exec -T winbox python -c "import json,urllib.request;d=json.load(urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3));print(('ok ' + d['winbox']) if d['ok'] else ('wait ' + (d['error'] or '')))" 2>/dev/null || true)"
+    case "$WB" in ok*) ok "WinBox ${WB#ok } ready"; break;; esac
+    if [ "$i" = 30 ]; then
+      warn "WinBox is not ready yet: ${WB#wait }"
+      warn "check: cd $INSTALL_DIR && sudo docker compose logs winbox | tail -20 (it retries every 10 minutes; or copy WinBox_Linux.zip in, see README)"
+    fi
+    sleep 3
+  done
+fi
 
 if [ "$UPGRADE" = 0 ] && [ -n "$ALLOWED_DOMAIN" ]; then
   step "Adding $ALLOWED_DOMAIN to the login allowlist"

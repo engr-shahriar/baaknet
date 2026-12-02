@@ -32,6 +32,9 @@ ADDED_COLUMNS = {
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
+    "sutra_hosts": {
+        "winbox_port": "INTEGER NOT NULL DEFAULT 0",
+    },
     "br_hosts": {
         "baseline_drop": "VARCHAR(8) NOT NULL DEFAULT 'auto'",
         "base_established": "BOOLEAN NOT NULL DEFAULT 1",

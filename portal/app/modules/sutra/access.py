@@ -14,7 +14,15 @@ from ...models import SutraGrant, SutraHost, SutraHostGroup, User
 from ...rbac import user_permissions
 
 LEVELS = {"view": 1, "connect": 2, "manage": 3}
-PROTOCOLS = ("ssh", "rdp", "vnc")
+PROTOCOLS = ("ssh", "rdp", "vnc", "winbox")
+
+
+def offers(host: SutraHost, protocol: str) -> bool:
+    """WinBox only for MikroTik hosts (WinBox port set or WinBox as default) and only with the gateway on."""
+    if protocol != "winbox":
+        return True
+    from ...config import config
+    return bool(config.winbox_gateway) and bool(host.winbox_port or host.protocol == "winbox")
 
 
 def grant_matches(g: SutraGrant, user: User) -> bool:
@@ -69,7 +77,7 @@ class SutraAccess:
         return "sutra.connect" in self.perms or self._granted(host, "connect", protocol)
 
     def protocols(self, host: SutraHost) -> list[str]:
-        return [p for p in PROTOCOLS if self.can_connect(host, p)]
+        return [p for p in PROTOCOLS if offers(host, p) and self.can_connect(host, p)]
 
     def can_manage(self, host: SutraHost) -> bool:
         return "sutra.hosts.manage" in self.perms or self._granted(host, "manage")

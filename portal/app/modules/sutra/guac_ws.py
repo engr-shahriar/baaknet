@@ -1,4 +1,4 @@
-"""RDP / VNC in the browser: guacamole-common-js <-> WebSocket ("guacamole" subprotocol) <-> guacd.
+"""RDP / VNC / WinBox in the browser: guacamole-common-js <-> WebSocket ("guacamole" subprotocol) <-> guacd.
 
 The browser first asks for a one-time ticket (POST, CSRF-checked) that carries the login, then opens the
 Guacamole tunnel with ?ticket=...; nothing secret travels in a URL. This module does the guacd handshake
@@ -18,6 +18,7 @@ from fastapi import WebSocket
 from ...config import config
 from ...core import display_tz
 from ...models import SutraHost, User
+from . import winbox
 from .live import Live, idle_watch
 
 log = logging.getLogger("baaknet.sutra.guac")
@@ -102,8 +103,10 @@ async def _read_instruction(reader: asyncio.StreamReader, parser: Parser, dec, p
 
 def _values(arg_names: list[str], host: SutraHost, protocol: str, t: dict) -> list[str]:
     v = {
-        "hostname": host.address, "port": str(host.port_for(protocol)),
-        "username": t.get("username", ""), "password": t.get("password", ""), "domain": t.get("domain", ""),
+        # WinBox: guacd talks VNC to the gateway's desktop (target_* / vnc_password), not to the router itself
+        "hostname": t.get("target_host") or host.address, "port": str(t.get("target_port") or host.port_for(protocol)),
+        "username": "" if t.get("target_host") else t.get("username", ""),
+        "password": t.get("vnc_password") or t.get("password", ""), "domain": t.get("domain", ""),
         "security": host.rdp_security if protocol == "rdp" else "",
         "ignore-cert": "true" if protocol == "rdp" and host.rdp_ignore_cert else "",
         "resize-method": "display-update" if protocol == "rdp" else "",
@@ -152,20 +155,37 @@ async def _handshake(select: str, host: SutraHost, protocol: str, t: dict):
 
 
 async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t: dict, client_ip: str) -> None:
+    gw_id, guac_proto = "", protocol
+    if protocol == "winbox":  # start WinBox on the gateway, then show its screen like a VNC session
+        try:
+            gw = await winbox.start(host.address, host.port_for("winbox"), t.get("username", ""), t.get("password", ""),
+                                    int(t.get("width") or 1280), int(t.get("height") or 720))
+        except winbox.WinboxError as exc:
+            log.warning("winbox gateway: %s", exc)
+            await ws.send_text(encode("error", f"WinBox: {exc}", "512"))
+            await ws.close()
+            return
+        gw_id, guac_proto = gw["id"], "vnc"
+        t = dict(t, target_host=config.winbox_vnc_host, target_port=gw["port"], vnc_password=gw["password"])
     try:
-        chan, conn_id, pending = await _handshake(protocol, host, protocol, t)
+        chan, conn_id, pending = await _handshake(guac_proto, host, guac_proto, t)
     except (OSError, asyncio.TimeoutError) as exc:
         log.warning("guacd unreachable: %s", exc)
+        if gw_id:
+            await winbox.stop(gw_id)
         await ws.close(code=1011, reason="519")  # Guacamole status: UPSTREAM_NOT_FOUND
         return
     except (ConnectionError, ValueError) as exc:
         log.warning("guacd handshake failed: %s", exc)
+        if gw_id:
+            await winbox.stop(gw_id)
         await ws.close(code=1011, reason="512")  # SERVER_ERROR
         return
-    t = {k: v for k, v in t.items() if k != "password"}  # joining again later needs no password
+    t = {k: v for k, v in t.items() if k not in ("password", "vnc_password")}  # a rejoin needs no password
     live = Live(user.email, host, protocol, t.get("username", ""), client_ip, sid=t.get("sid", ""))
     live.closing = asyncio.get_running_loop().create_future()
     sess = GuacSession(live, host, protocol, t, chan, conn_id)
+    sess.gw_id = gw_id
     live.handler = sess
     asyncio.create_task(sess.run())
     await sess.attach(ws, pending=pending)
@@ -181,6 +201,7 @@ class GuacSession:
         self.chan, self.conn_id = chan, conn_id
         self.ws: WebSocket | None = None
         self.ended: str | None = None
+        self.gw_id = ""  # WinBox gateway desktop to end with the session
 
     async def _pump(self) -> str:
         while True:
@@ -247,6 +268,8 @@ class GuacSession:
                 self.chan[1].close()
             except Exception:  # noqa: BLE001
                 pass
+            if self.gw_id:
+                asyncio.create_task(winbox.stop(self.gw_id))
             live.finish(status, reason)
             self.ended = live.reason or reason
             ws, self.ws = self.ws, None

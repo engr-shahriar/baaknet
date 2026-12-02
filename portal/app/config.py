@@ -10,12 +10,16 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "2.2.0"
+        self.version = "2.3.0"
         # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baak Sutra. Administration is always on.
         self.modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
                         if m.strip().lower() in ("ruddho", "sutra")}
         self.guacd_host = e("GUACD_HOST", "guacd")
         self.guacd_port = int(e("GUACD_PORT", "4822") or 4822)
+        # WinBox gateway (MikroTik): http://winbox:8080 in the stack; on only when install.sh enabled it
+        self.winbox_gateway = e("BAAKNET_WINBOX_GATEWAY", "").rstrip("/") if _bool("BAAKNET_WINBOX", False) else ""
+        self.winbox_token = e("BAAKNET_WINBOX_TOKEN", "")
+        self.winbox_vnc_host = e("BAAKNET_WINBOX_VNC_HOST", "winbox")  # where guacd reaches the gateway's VNC ports
         self.sutra_log_dir = e("BAAKNET_SUTRA_LOG_DIR", "/sutra-logs")
         self.database_url = e("DATABASE_URL", "sqlite:///./baaknet-dev.db")
         self.secret_key = e("BAAKNET_SECRET_KEY", "dev-insecure-change-me")
