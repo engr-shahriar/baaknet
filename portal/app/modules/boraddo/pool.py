@@ -24,9 +24,9 @@ STATUS_BADGES = {"free": "text-bg-success", "prebooked": "text-bg-warning", "all
 _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "prebook": "prebooked", "pre-book": "prebooked",
                    "booked": "prebooked", "alloted": "allotted", "allot": "allotted", "allocated": "allotted",
                    "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
-FIELDS = ("status", "client", "status_by", "status_on", "remarks")
-FIELD_LABELS = {"status": "Status", "client": "Client name", "status_by": "By", "status_on": "On", "remarks": "Remarks"}
-FIELD_MAX = {"client": 255, "status_by": 128, "remarks": 2000}
+FIELDS = ("status", "channel", "client", "status_by", "status_on", "remarks")
+FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "On", "remarks": "Remarks"}
+FIELD_MAX = {"channel": 32, "client": 255, "status_by": 128, "remarks": 2000}
 MAX_SUFFIX = 7          # digits after the prefix: at most 10 million numbers per prefix
 PER_PAGE = (50, 100, 250, 500)
 
@@ -121,6 +121,14 @@ def clean_number(v: str) -> str:
     return re.sub(r"[\s\-./()]", "", str(v or "")).lstrip("+")
 
 
+def fix_number(pfx: list[Prefix], v: str) -> str:
+    """Clean a number and put back a missing leading 0 (9609000100 -> 09609000100) when that makes it valid."""
+    n = clean_number(v)
+    if n and prefix_of(pfx, n) is None and prefix_of(pfx, "0" + n) is not None:
+        return "0" + n
+    return n
+
+
 # ------------------------------------------------------------------ values
 def parse_status(v: str) -> str | None:
     v = re.sub(r"\s+", " ", str(v or "").strip().lower())
@@ -158,6 +166,11 @@ def clean_value(field: str, v) -> str:
         if s is None:
             raise PoolError(f"unknown status '{v}' (Free, Prebooked, Allotted or Discontinued)")
         return s
+    if field == "channel":
+        v = re.sub(r"\s", "", str(v or ""))
+        if v and not v.isdigit():
+            raise PoolError(f"channel '{v}' must be a number (digits only)")
+        return v[:32]
     if field == "status_on":
         d = parse_date(v)
         return d.isoformat() if d else ""
@@ -166,8 +179,8 @@ def clean_value(field: str, v) -> str:
 
 def values_of(row: BoraddoNumber | None) -> dict:
     if row is None:
-        return {"status": "free", "client": "", "status_by": "", "status_on": "", "remarks": ""}
-    return {"status": row.status, "client": row.client or "", "status_by": row.status_by or "",
+        return {"status": "free", "channel": "", "client": "", "status_by": "", "status_on": "", "remarks": ""}
+    return {"status": row.status, "channel": row.channel or "", "client": row.client or "", "status_by": row.status_by or "",
             "status_on": row.status_on.isoformat() if row.status_on else "", "remarks": row.remarks or ""}
 
 
@@ -192,7 +205,7 @@ def locked(db: Session, numbers: list[str]) -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ search
-FILTER_KEYS = ("fn", "fs", "fc", "fb", "fo", "fr")   # number, status, client, by, on, remarks
+FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fr")   # number, status, channel, client, by, on, remarks
 
 
 @dataclass
@@ -212,6 +225,8 @@ class Search:
         p = self.prefix
         if len(d) == p.length and d.startswith(p.prefix):
             return d[len(p.prefix):]
+        if p.prefix.startswith("0") and len(d) == p.length - 1 and ("0" + d).startswith(p.prefix):
+            return d[len(p.prefix) - 1:]   # typed without the leading 0 (9609111000)
         return d
 
     def _criterion(self) -> tuple:
@@ -290,7 +305,7 @@ class Search:
     @property
     def free_can_pass(self) -> bool:
         f = self.filters
-        return f["fs"] in ("", "free") and not (f["fc"] or f["fb"] or f["fo"] or f["fr"])
+        return f["fs"] in ("", "free") and not (f["fch"] or f["fc"] or f["fb"] or f["fo"] or f["fr"])
 
     def row_passes(self, row: BoraddoNumber) -> bool:
         f = self.filters
@@ -299,7 +314,7 @@ class Search:
                 return False
         elif f["fs"] and row.status != f["fs"]:
             return False
-        for key, val in (("fc", row.client), ("fb", row.status_by), ("fr", row.remarks)):
+        for key, val in (("fch", row.channel), ("fc", row.client), ("fb", row.status_by), ("fr", row.remarks)):
             if f[key] and f[key].lower() not in (val or "").lower():
                 return False
         if f["fo"] and f["fo"] not in (row.status_on.isoformat() if row.status_on else ""):

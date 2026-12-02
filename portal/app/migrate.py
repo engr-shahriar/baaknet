@@ -46,6 +46,9 @@ ADDED_COLUMNS = {
         "listing_at": "DATETIME NULL",
         "listing_wanted_at": "DATETIME NULL",
     },
+    "boraddo_numbers": {
+        "channel": "VARCHAR(32) NOT NULL DEFAULT ''",
+    },
 }
 
 

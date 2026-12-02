@@ -160,3 +160,8 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .about-by .ico { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
 @keyframes bellring { 0%,100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
 .bell-ring .bi-bell { display: inline-block; animation: bellring .9s ease-in-out 2; }
+
+/* Baak Boraddo: import preview current -> new */
+.bor-cmp tr.bor-new td { border-bottom: 2px solid var(--bs-border-color); }
+.bor-cmp tr.bor-cur td { border-bottom: 0; }
+.bor-cmp td.bor-changed { background: rgba(25, 135, 84, .14); }

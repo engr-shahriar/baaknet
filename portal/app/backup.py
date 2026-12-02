@@ -161,7 +161,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         from .models import BoraddoNumber, BoraddoRequest
         out["boraddo"] = {
             "numbers": [{"number": r.number, "prefix": r.prefix, "status": r.status, "client": r.client,
-                         "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks,
+                         "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks, "channel": r.channel,
                          "updated_at": _ts(r.updated_at), "updated_by": r.updated_by}
                         for r in db.scalars(select(BoraddoNumber).order_by(BoraddoNumber.number))],
             "requests": [{**{k: _ts(getattr(q, k)) for k in ("created_at", "requested_by", "source", "status", "fields_json",
@@ -682,6 +682,7 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
             u += 1
         row.status, row.client, row.status_by = r.get("status", "free"), r.get("client", ""), r.get("status_by", "")
         row.remarks, row.updated_by = r.get("remarks", ""), r.get("updated_by", "")
+        row.channel = str(r.get("channel") or "")
         on = r.get("status_on")
         row.status_on = dt.date.fromisoformat(on[:10]) if on else None
         row.updated_at = _dt(r.get("updated_at")) or utcnow()

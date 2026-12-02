@@ -5,21 +5,21 @@
 <div class="col-lg-5"><div class="card h-100"><div class="card-header"><i class="bi bi-download"></i> Export</div><div class="card-body small">
   <p><a class="btn btn-outline-secondary btn-sm" href="/boraddo/export.csv?scope=booked"><i class="bi bi-download"></i> Every number that is not Free</a>{% if booked is not none %} <span class="text-secondary">({{ '{:,}'.format(booked) }})</span>{% endif %}</p>
   {% for p in prefixes %}<p class="mb-1"><a href="/boraddo/export.csv?p={{ p.prefix }}/{{ p.length }}&fs=booked">{{ p.label() }}: not Free</a> · <a href="/boraddo/export.csv?p={{ p.prefix }}/{{ p.length }}" title="{{ '{:,}'.format(p.size) }} rows">whole pool</a></p>{% endfor %}
-  <p class="text-secondary mt-2">Any search can be exported with <i>Export this search</i> on the Search page (its filters included). Columns: <code>number, status, client, by, on, remarks, updated_by</code>. UTF-8 with BOM, opens in Excel / LibreOffice.</p>
+  <p class="text-secondary mt-2">Any search can be exported with <i>Export this search</i> on the Search page (its filters included). Columns: <code>number, status, channel, client, by, on, remarks, updated_by</code>. UTF-8 with BOM, opens in Excel / LibreOffice.</p>
 </div></div></div>
 <div class="col-lg-7"><div class="card h-100"><div class="card-header"><i class="bi bi-upload"></i> Import</div><div class="card-body">
 {% if can_import %}
 <form method="post" action="/boraddo/import" enctype="multipart/form-data" class="row g-2 align-items-end">{{ csrf_field() }}
   <div class="col-md-7"><label class="form-label small">CSV file</label><input type="file" name="file" accept=".csv,text/csv" class="form-control form-control-sm" required></div>
-  <div class="col-md-5"><div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run (check only)</label></div></div>
+  <div class="col-md-5 small text-secondary">Step 1 checks the file and shows current → new values; nothing is sent until you confirm.</div>
   <div class="col-md-9"><input name="note" class="form-control form-control-sm" placeholder="Note to the approver (optional)"></div>
-  <div class="col-md-3"><button class="btn btn-baak btn-sm w-100">Import</button></div>
+  <div class="col-md-3"><button class="btn btn-baak btn-sm w-100">Check file</button></div>
 </form>
 <div class="form-text mt-2">
   The import becomes <b>one change request</b> for the approvers; nothing changes before approval. Header line required:
-  <code>number</code> plus any of <code>status, client, by, on, remarks</code> (only the columns present are changed).
+  <code>number</code> plus any of <code>status, channel, client, by, on, remarks</code> (only the columns present are changed).
   An empty cell keeps the current value, a cell with only <code>-</code> clears it. <code>number</code> can be a range like
-  <code>09609000100-09609000199</code>. Status: Free, Prebooked, Allotted, Discontinued. Dates: YYYY-MM-DD or DD/MM/YYYY.
+  <code>09609000100-09609000199</code>; a missing leading 0 is added (<code>9609000100</code>). Before anything is sent you see every number whose current information would be overridden (current → new) and confirm it. Status: Free, Prebooked, Allotted, Discontinued. Dates: YYYY-MM-DD or DD/MM/YYYY.
   At most {{ '{:,}'.format(max_request) }} numbers per file. Unchanged rows are skipped. <a href="/boraddo/template.csv">Download a template</a>.
 </div>
 {% else %}<p class="text-secondary small mb-0">Importing needs the permission <code>boraddo.import</code>.</p>{% endif %}
@@ -27,17 +27,41 @@
 </div>
 
 {% if report %}
-<div class="card mt-3 {{ 'border-warning' if report.errors or report.locked else 'border-success' }}"><div class="card-header">
-  {{ 'Dry run' if dry else 'Import' }}: {{ fname }} — <b>{{ '{:,}'.format(report.per_number|length) }}</b> number(s) to change, {{ '{:,}'.format(report.unchanged) }} unchanged{% if report.columns %}, columns {% for c in report.columns %}{{ field_labels[c] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</div>
+{% macro cmp_table(rows, limit) %}
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-cmp"><thead><tr><th>Number</th><th></th>{% for k in fields %}<th>{{ field_labels[k] }}</th>{% endfor %}</tr></thead><tbody>
+{% for n, b, a, ch in rows[:limit] %}
+<tr class="bor-cur"><td class="font-monospace" rowspan="2"><a href="/boraddo/numbers/{{ n }}" target="_blank">{{ n }}</a></td><td class="small text-secondary">current</td>
+  {% for k in fields %}<td class="small{{ ' text-decoration-line-through text-secondary' if k in ch and b[k] }}">{% if k == 'status' %}<span class="badge {{ status_badges[b[k]] }}">{{ status_labels[b[k]] }}</span>{% else %}{{ b[k] }}{% endif %}</td>{% endfor %}</tr>
+<tr class="bor-new"><td class="small fw-semibold">new</td>
+  {% for k in fields %}<td class="small{{ ' fw-semibold bor-changed' if k in ch }}">{% if k == 'status' %}<span class="badge {{ status_badges[a[k]] }}">{{ status_labels[a[k]] }}</span>{% else %}{{ a[k] if a[k] else ('(empty)' if k in ch else '') }}{% endif %}</td>{% endfor %}</tr>
+{% endfor %}
+{% if rows|length > limit %}<tr><td colspan="{{ fields|length + 2 }}" class="text-secondary small">… {{ '{:,}'.format(rows|length - limit) }} more</td></tr>{% endif %}
+</tbody></table></div>
+{% endmacro %}
+<div class="card mt-3 {{ 'border-danger' if blocked or pv.overrides else ('border-warning' if report.errors else 'border-success') }}"><div class="card-header">
+  <b>{{ fname }}</b>: {{ '{:,}'.format(report.per_number|length) }} number(s) to change
+  ({% if pv.overrides %}<span class="text-danger fw-semibold">{{ '{:,}'.format(pv.overrides|length) }} override existing information</span>, {% endif %}{{ '{:,}'.format(pv.fresh|length) }} free numbers without information),
+  {{ '{:,}'.format(report.unchanged) }} unchanged skipped{% if report.columns %} · columns {% for c in report.columns %}{{ field_labels[c] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</div>
 <div class="card-body small">
-  {% if blocked %}<div class="alert alert-danger py-2">Not sent: some numbers are already in a pending request. Wait for those decisions (or remove the numbers) and import again.</div>{% endif %}
-  {% if report.locked %}<p class="text-danger mb-1"><i class="bi bi-lock"></i> {{ report.locked|length }} number(s) already in a pending request: {% for n, r in report.locked.items() %}{% if loop.index <= 10 %}{{ n }} (<a href="/boraddo/requests/{{ r }}">#{{ r }}</a>) {% endif %}{% endfor %}{% if report.locked|length > 10 %}…{% endif %}</p>{% endif %}
+  {% if report.locked %}<div class="alert alert-danger py-2"><i class="bi bi-lock"></i> Cannot be sent: {{ report.locked|length }} number(s) are already in a pending request: {% for n, r in report.locked.items() %}{% if loop.index <= 10 %}{{ n }} (<a href="/boraddo/requests/{{ r }}">#{{ r }}</a>) {% endif %}{% endfor %}{% if report.locked|length > 10 %}…{% endif %}. Wait for those decisions (or remove the numbers) and upload again.</div>{% endif %}
   {% if report.errors %}<p class="mb-1 fw-semibold">{{ report.errors|length }} problem(s), those lines are skipped:</p><ul class="mb-2">{% for e in report.errors[:50] %}<li>{{ e }}</li>{% endfor %}{% if report.errors|length > 50 %}<li>…</li>{% endif %}</ul>{% endif %}
-  {% if sample %}<table class="table table-sm mb-0"><thead><tr><th>Number</th>{% for k in fields %}<th>{{ field_labels[k] }}</th>{% endfor %}</tr></thead><tbody>
-  {% for n, vals in sample %}<tr><td class="font-monospace">{{ n }}</td>{% for k in fields %}<td>{% if k in vals %}{% if k == 'status' %}<span class="badge {{ status_badges[vals[k]] }}">{{ status_labels[vals[k]] }}</span>{% else %}{{ vals[k] or '(clear)' }}{% endif %}{% else %}<span class="text-secondary">keep</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}
-  {% if report.per_number|length > sample|length %}<tr><td colspan="6" class="text-secondary">… {{ report.per_number|length - sample|length }} more</td></tr>{% endif %}
-  </tbody></table>{% endif %}
-  {% if dry and report.per_number and not report.locked %}<p class="mt-2 mb-0">Looks good? Untick <i>Dry run</i> and import again to send it for approval.</p>{% endif %}
+  {% if pv.overrides %}
+  <h3 class="h6 text-danger mt-2"><i class="bi bi-exclamation-triangle"></i> These numbers already hold information that the import overrides (current → new)</h3>
+  {{ cmp_table(pv.overrides, show) }}
+  {% endif %}
+  {% if pv.fresh %}
+  <h3 class="h6 mt-3">Free numbers without information (new values)</h3>
+  {{ cmp_table(pv.fresh, 100) }}
+  {% endif %}
+  {% if token %}
+  <form method="post" action="/boraddo/import/confirm" class="mt-3 p-2 border rounded {{ 'border-danger' if pv.overrides }}">{{ csrf_field() }}<input type="hidden" name="token" value="{{ token }}">
+    {% if pv.overrides %}<div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="confirm_override" id="confOv" required>
+      <label class="form-check-label fw-semibold text-danger" for="confOv">I checked the list: override the current information of {{ '{:,}'.format(pv.overrides|length) }} number(s) with the new information</label></div>{% endif %}
+    <div class="d-flex gap-2 align-items-center"><span class="text-secondary me-auto">Confirming sends one change request ({{ '{:,}'.format(report.per_number|length) }} numbers) to the approvers{% if note %} with the note “{{ note }}”{% endif %}. Nothing changes before approval.</span>
+      <button name="action" value="cancel" class="btn btn-outline-secondary btn-sm" formnovalidate>Cancel</button>
+      <button name="action" value="confirm" class="btn btn-baak btn-sm"><i class="bi bi-send"></i> Confirm and send for approval</button></div>
+  </form>
+  {% elif not report.per_number %}<p class="mb-0">Nothing to change.</p>{% endif %}
 </div></div>
 {% endif %}
 {% endblock %}

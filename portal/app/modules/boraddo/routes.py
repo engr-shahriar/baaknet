@@ -3,6 +3,10 @@ settings."""
 from __future__ import annotations
 
 import json
+import os
+import secrets
+import tempfile
+import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
@@ -16,8 +20,8 @@ from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from . import changes, csvio
 from .pool import (FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
-                   Search, check_prefix, clean_number, clean_value, locked, pool_counts, prefix_of, prefixes,
-                   save_prefixes, today, values_of)
+                   Search, check_prefix, clean_number, clean_value, fix_number, locked, pool_counts, prefix_of,
+                   prefixes, rows_for, save_prefixes, today, values_of)
 
 router = APIRouter(prefix="/boraddo")
 EXPORT_MAX = 1_000_000
@@ -218,7 +222,7 @@ async def request_decide(rid: int, request: Request, user: User = Depends(curren
 # ================================================================== one number
 @router.get("/numbers/{number}")
 def number_page(number: str, request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
-    number = clean_number(number)
+    number = fix_number(prefixes(db), number)
     p = prefix_of(prefixes(db), number)
     row = db.scalar(select(BoraddoNumber).where(BoraddoNumber.number == number))
     if p is None and row is None:
@@ -275,32 +279,97 @@ def transfer_page(request: Request, user: User = Depends(_view), db: Session = D
     }))
 
 
+IMPORT_DIR = os.path.join(tempfile.gettempdir(), "baaksal-boraddo-import")
+
+
+def _import_preview(db: Session, rep: dict, requester: str) -> dict:
+    """Current vs new values per number; 'override' = the number already holds information that would change."""
+    nums = list(rep["per_number"])
+    rows = rows_for(db, nums)
+    on = today().isoformat()
+    overrides, fresh = [], []
+    for n in nums:
+        before = values_of(rows.get(n))
+        after = changes.compute_after(before, rep["per_number"][n], requester, on)
+        changed = {k for k in FIELDS if before.get(k) != after.get(k)}
+        holds = before["status"] != "free" or any(before.get(k) for k in FIELDS if k != "status")
+        (overrides if holds else fresh).append((n, before, after, changed))
+    return {"overrides": overrides, "fresh": fresh}
+
+
 @router.post("/import")
 async def import_csv(request: Request, user: User = Depends(require("boraddo.import")), db: Session = Depends(get_db)):
+    """Step 1: upload and check. Shows every number whose current information would be overridden (current → new)
+    and keeps the file until the user confirms (step 2)."""
     data, files = await form_with_files(request)
     if "file" not in files:
         flash(request, "Choose a CSV file.", "warning")
         return back("/boraddo/transfer")
     fname, raw = files["file"]
     rep = csvio.parse_import(db, raw)
-    dry = data.get("dry_run") == "on"
-    ctx = _ctx({"prefixes": prefixes(db), "can_import": True, "report": rep, "dry": dry, "fname": fname,
-                "max_request": get_int(db, "boraddo_max_request", 10000), "booked": None,
-                "sample": list(rep["per_number"].items())[:200]})
-    if dry or not rep["per_number"] or rep["locked"]:
-        if not dry and rep["locked"]:
-            ctx["blocked"] = True
-        return render(request, "boraddo/transfer.html", ctx)
+    token = ""
+    if rep["per_number"] and not rep["locked"]:
+        os.makedirs(IMPORT_DIR, mode=0o700, exist_ok=True)
+        for old in os.listdir(IMPORT_DIR):  # forget unconfirmed uploads after a day
+            path = os.path.join(IMPORT_DIR, old)
+            if time.time() - os.path.getmtime(path) > 86400:
+                os.unlink(path)
+        token = secrets.token_hex(16)
+        with open(os.path.join(IMPORT_DIR, token), "wb") as fh:
+            fh.write(raw)
+        request.session["bor_import"] = {"token": token, "fname": fname[:120], "note": str(data.get("note", ""))[:2000]}
+    pv = _import_preview(db, rep, user.email)
+    return render(request, "boraddo/transfer.html", _ctx({
+        "prefixes": prefixes(db), "can_import": True, "report": rep, "fname": fname, "token": token, "pv": pv,
+        "note": data.get("note", ""), "max_request": get_int(db, "boraddo_max_request", 10000), "booked": None,
+        "blocked": bool(rep["locked"]), "show": 500,
+    }))
+
+
+@router.post("/import/confirm")
+async def import_confirm(request: Request, user: User = Depends(require("boraddo.import")),
+                         db: Session = Depends(get_db)):
+    """Step 2: the user confirmed (and, when numbers already hold information, ticked the override box)."""
+    data = await form_data(request)
+    st = request.session.get("bor_import") or {}
+    token = str(data.get("token", ""))
+    path = os.path.join(IMPORT_DIR, token)
+    if data.get("action") == "cancel" or not token or token != st.get("token") or not os.path.isfile(path):
+        if os.path.isfile(path) and token == st.get("token"):
+            os.unlink(path)
+        request.session.pop("bor_import", None)
+        flash(request, "Import cancelled." if data.get("action") == "cancel" else
+              "This import is no longer pending: upload the file again.", "warning")
+        return back("/boraddo/transfer")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    rep = csvio.parse_import(db, raw)   # again: numbers may have changed meanwhile
+    pv = _import_preview(db, rep, user.email)
+    if pv["overrides"] and data.get("confirm_override") != "on":
+        flash(request, f"{len(pv['overrides'])} number(s) already hold information: tick the box to confirm overriding "
+                       "it, or cancel.", "danger")
+        return render(request, "boraddo/transfer.html", _ctx({
+            "prefixes": prefixes(db), "can_import": True, "report": rep, "fname": st.get("fname", ""), "token": token,
+            "pv": pv, "note": st.get("note", ""), "max_request": get_int(db, "boraddo_max_request", 10000),
+            "booked": None, "blocked": bool(rep["locked"]), "show": 500}))
     try:
-        req = changes.create(db, user, list(rep["per_number"]), {}, str(data.get("note", "")) or f"CSV import {fname}",
-                             source="import", per_number=rep["per_number"])
+        req = changes.create(db, user, list(rep["per_number"]), {},
+                             st.get("note") or f"CSV import {st.get('fname', '')}", source="import",
+                             per_number=rep["per_number"])
     except changes.RequestError as e:
         db.rollback()
         flash(request, str(e), "danger")
-        return render(request, "boraddo/transfer.html", ctx)
+        return back("/boraddo/transfer")
+    if pv["overrides"]:
+        audit(db, user.email, "boraddo.import.override", f"#{req.id}",
+              f"confirmed overriding {len(pv['overrides'])} number(s) that held information", module="boraddo",
+              ip=client_ip(request))
     db.commit()
-    flash(request, f"Import sent for approval as request #{req.id} ({req.count} number(s), {rep['unchanged']} unchanged "
-                   f"skipped" + (f", {len(rep['errors'])} line problem(s) skipped" if rep['errors'] else "") + ").")
+    os.unlink(path)
+    request.session.pop("bor_import", None)
+    flash(request, f"Import sent for approval as request #{req.id} ({req.count} number(s), {len(pv['overrides'])} "
+                   f"override(s) confirmed, {rep['unchanged']} unchanged skipped"
+                   + (f", {len(rep['errors'])} line problem(s) skipped" if rep['errors'] else "") + ").")
     return back(f"/boraddo/requests/{req.id}")
 
 

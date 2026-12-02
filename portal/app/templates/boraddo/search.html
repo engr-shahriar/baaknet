@@ -30,7 +30,7 @@
 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
   <span class="text-secondary">{{ s.describe() }}: {{ '{:,}'.format(res.pool) }} numbers —</span>
   {% for st in statuses %}<a class="badge {{ status_badges[st] }} text-decoration-none {% if s.filters.fs and s.filters.fs != st %}opacity-50{% endif %}" href="/boraddo?{{ qs(fs=st, page='') }}">{{ status_labels[st] }} {{ '{:,}'.format(res.counts[st]) }}</a>{% endfor %}
-  {% if s.filters.values()|select|list %}<span class="ms-2">Filtered: <b>{{ '{:,}'.format(res.total) }}</b> <a href="/boraddo?{{ qs(fn='', fs='', fc='', fb='', fo='', fr='', page='') }}">clear filters</a></span>{% endif %}
+  {% if s.filters.values()|select|list %}<span class="ms-2">Filtered: <b>{{ '{:,}'.format(res.total) }}</b> <a href="/boraddo?{{ qs(fn='', fs='', fch='', fc='', fb='', fo='', fr='', page='') }}">clear filters</a></span>{% endif %}
 </div>
 <form method="post" action="/boraddo/requests" id="bulk">{{ csrf_field() }}
 <input type="hidden" name="return_qs" value="{{ qs(page=res.page) }}">
@@ -40,12 +40,13 @@
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-table" id="numTable">
 <thead>
 <tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
-  <th>Number</th><th>Status</th><th>Client name</th><th>By</th><th>On</th><th>Remarks</th></tr>
+  <th>Number</th><th>Status</th><th>Channel</th><th>Client name</th><th>By</th><th>On</th><th>Remarks</th></tr>
 <tr class="bor-filters"><th></th>
   <th><input form="sform" name="fn" class="form-control form-control-sm font-monospace" value="{{ s.filters.fn }}" placeholder="filter"></th>
   <th><select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">
     <option value="">all</option>{% for st in statuses %}<option value="{{ st }}" {% if s.filters.fs == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}
     <option value="booked" {% if s.filters.fs == 'booked' %}selected{% endif %}>not Free</option></select></th>
+  <th><input form="sform" name="fch" class="form-control form-control-sm" value="{{ s.filters.fch }}" placeholder="filter" inputmode="numeric" style="min-width:5em"></th>
   <th><input form="sform" name="fc" class="form-control form-control-sm" value="{{ s.filters.fc }}" placeholder="filter"></th>
   <th><input form="sform" name="fb" class="form-control form-control-sm" value="{{ s.filters.fb }}" placeholder="filter"></th>
   <th><input form="sform" name="fo" class="form-control form-control-sm" value="{{ s.filters.fo }}" placeholder="YYYY-MM"></th>
@@ -57,12 +58,13 @@
   <td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a>{% if lk %} <a href="/boraddo/requests/{{ lk }}" class="badge text-bg-danger text-decoration-none" title="Waiting for approval"><i class="bi bi-lock"></i> #{{ lk }}</a>{% endif %}</td>
   {% set st = r.status if r else 'free' %}
   <td><span class="badge {{ status_badges[st] }}">{{ status_labels[st] }}</span></td>
+  <td class="font-monospace">{{ r.channel if r else '' }}</td>
   <td>{{ r.client if r else '' }}</td>
   <td class="small">{{ r.status_by if r else '' }}</td>
   <td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
   <td class="small">{{ r.remarks if r else '' }}</td>
 </tr>
-{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
 </tbody></table></div></div>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
   <div class="d-flex align-items-center gap-2 small">
@@ -87,6 +89,8 @@
     <div class="row g-2 align-items-center bor-field">
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="set_status"><label class="form-check-label" for="set_status">Status</label></div></div>
       <div class="col-md-9"><select name="status" class="form-select form-select-sm" data-set="set_status">{% for st in statuses %}<option value="{{ st }}" {% if st == 'prebooked' %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_channel" id="set_channel"><label class="form-check-label" for="set_channel">Channel</label></div></div>
+      <div class="col-md-9"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" maxlength="32" data-set="set_channel" placeholder="number, e.g. 2 (empty + ticked = clear)"></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="set_client"><label class="form-check-label" for="set_client">Client name</label></div></div>
       <div class="col-md-9"><input name="client" class="form-control form-control-sm" maxlength="255" data-set="set_client" placeholder="empty + ticked = clear the client"></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="set_status_by"><label class="form-check-label" for="set_status_by">By</label></div></div>

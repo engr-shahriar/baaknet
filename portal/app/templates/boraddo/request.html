@@ -28,6 +28,8 @@
     <div class="row g-1 align-items-center">
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="a_status" {% if 'status' in f %}checked{% endif %}><label class="form-check-label small" for="a_status">Status</label></div></div>
       <div class="col-8"><select name="status" class="form-select form-select-sm" data-set="a_status">{% for st in statuses %}<option value="{{ st }}" {% if f.status == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_channel" id="a_ch" {% if 'channel' in f %}checked{% endif %}><label class="form-check-label small" for="a_ch">Channel</label></div></div>
+      <div class="col-8"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.channel or '' }}" data-set="a_ch"></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="a_client" {% if 'client' in f %}checked{% endif %}><label class="form-check-label small" for="a_client">Client name</label></div></div>
       <div class="col-8"><input name="client" class="form-control form-control-sm" value="{{ f.client or '' }}" data-set="a_client"></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="a_by" {% if 'status_by' in f %}checked{% endif %}><label class="form-check-label small" for="a_by">By</label></div></div>
@@ -68,7 +70,7 @@
   {% else %}{% if k == 'status' %}<span class="badge {{ status_badges.get(a[k]) }}">{{ status_labels.get(a[k]) }}</span>{% else %}{{ a[k] }}{% endif %}{% endif %}
 </td>{% endfor %}</tr>
 {% endfor %}
-{% if req.count > rows|length %}<tr><td colspan="6" class="text-secondary small">… {{ req.count - rows|length }} more: download the CSV.</td></tr>{% endif %}
+{% if req.count > rows|length %}<tr><td colspan="7" class="text-secondary small">… {{ req.count - rows|length }} more: download the CSV.</td></tr>{% endif %}
 </tbody></table></div></div>
 {% endblock %}
 {% block scripts %}
