@@ -12,7 +12,7 @@
 <tr><td>{{ r.id }}</td><td><a href="/ruddho/hosts/{{ r.host_id }}">{{ r.host.name }}</a></td><td class="small">{{ r.requested_by }}</td>
 <td class="small">{{ r.actions|length }}{% if r.actions %}: {{ r.actions[-1].text }}{% endif %}</td>
 <td><span class="badge text-bg-{{ {'draft':'secondary','pending':'warning','approved':'success','rejected':'danger','cancelled':'light'}[r.status] }}">{{ r.status }}</span>{% if can_approve[r.id] and r.status == 'pending' %} <span class="badge text-bg-primary">you can approve</span>{% endif %}</td>
-<td class="small text-nowrap">{{ r.updated_at.strftime('%Y-%m-%d %H:%M') }} UTC</td>
+<td class="small text-nowrap">{{ r.updated_at|ts(true) }}</td>
 <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="/ruddho/approvals/{{ r.id }}">Open</a></td></tr>
 {% else %}<tr><td colspan="7" class="text-secondary p-3">No change requests.</td></tr>{% endfor %}
 </tbody></table></div></div>

@@ -67,6 +67,8 @@ def startup() -> None:
     migrate()
     with SessionLocal() as db:
         seed_roles(db)
+        from .core import upgrade_settings
+        upgrade_settings(db)
     if config.secret_key.startswith("dev-insecure"):
         log.warning("BAAKNET_SECRET_KEY is not set - sessions are insecure")
     log.info("%s %s started, public URL %s", config.app_name, config.version, config.public_url)

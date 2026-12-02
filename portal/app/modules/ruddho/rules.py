@@ -341,7 +341,10 @@ def expected_save(host, desired: dict | None = None) -> str:
 
     b = desired.get("baseline") or {}
     tag = '-m comment --comment "Baak Ruddho baseline"'
-    top = portal_top[:] or [f'-A {BASE_TOP} -s <portal IP> -m comment --comment "Baak SAL portal" -j ACCEPT']
+    no_live = not order
+    # portal allow rules: copied from the live ruleset (the agent resolves the portal IP itself)
+    top = portal_top[:] or ([f'-A {BASE_TOP} -s <portal IP> -m comment --comment "Baak SAL portal" -j ACCEPT']
+                            if no_live else [])
     if b.get("loopback"):
         top.append(f"-A {BASE_TOP} -i lo {tag} -j ACCEPT")
     if b.get("established"):
@@ -352,15 +355,18 @@ def expected_save(host, desired: dict | None = None) -> str:
     body: dict[str, list[str]] = {}
     f["decl"].append(f":{BASE_TOP} - [0:0]")
     body.setdefault("filter", []).extend(top)
-    f["decl"].append(f":{BASE_TOP_OUT} - [0:0]")
-    body["filter"].extend(portal_out or [f'-A {BASE_TOP_OUT} -d <portal IP> -p tcp -m tcp --dport <portal port> '
-                                         f'-m comment --comment "Baak SAL portal" -j ACCEPT'])
+    out_rules = portal_out or ([f'-A {BASE_TOP_OUT} -d <portal IP> -p tcp -m tcp --dport <portal port> '
+                                f'-m comment --comment "Baak SAL portal" -j ACCEPT'] if no_live else [])
+    if out_rules:
+        f["decl"].append(f":{BASE_TOP_OUT} - [0:0]")
+        body["filter"].extend(out_rules)
     for c in desired.get("chains", []):
         t = tbl(c["table"])
         t["decl"].append(f":{c['name']} - [0:0]")
         body.setdefault(c["table"], []).extend(f"-A {c['name']} {_save_args(r)}" for r in c["rules"])
         insert_jump(t, c["parent"], c["name"])
-    f["rules"].insert(0, f"-A OUTPUT -j {BASE_TOP_OUT}")
+    if out_rules:
+        f["rules"].insert(0, f"-A OUTPUT -j {BASE_TOP_OUT}")
     f["rules"].insert(0, f"-A INPUT -j {BASE_TOP}")
     mode = b.get("drop_mode", "off")
     if mode in ("auto", "always"):
@@ -395,3 +401,40 @@ def current_save(host) -> str:
 def desired_hash(host) -> str:
     import hashlib
     return hashlib.sha256(json.dumps(build_desired(host), sort_keys=True).encode()).hexdigest()
+
+
+# ------------------------------------------------------------------ managed rules for emails
+BUILTIN_ORDER = ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"]
+
+
+def managed_lines(save_text: str) -> list[str]:
+    """Only the Baak Ruddho part of an iptables-save (BR_* chains, their rules, the jumps into them), in a
+    stable order (tables, chain names; rule order inside a chain kept) so a diff shows only real changes."""
+    decl, rules, table = [], [], ""
+    for line in (save_text or "").splitlines():
+        line = line.rstrip()
+        if line.startswith("*"):
+            table = line[1:]
+        elif "BR_" in line and not line.startswith("#"):
+            tag = f"[{table}] " if table and table != "filter" else ""
+            if line.startswith(":"):
+                decl.append((table, tag + line.split()[0]))
+            elif line.startswith("-A "):
+                chain = line.split()[1]
+                rank = BUILTIN_ORDER.index(chain) if chain in BUILTIN_ORDER else len(BUILTIN_ORDER)
+                rules.append((table, rank, chain, len(rules), tag + line))
+    return [d for _, d in sorted(decl)] + [r[-1] for r in sorted(rules)]
+
+
+def managed_compare(host, desired: dict | None = None) -> dict:
+    """Current (agent's last report) vs requested (portal) managed rules, plus the changed lines."""
+    import difflib
+    cur = managed_lines(host.last_ruleset or "")
+    req = managed_lines(expected_save(host, desired))
+    changes = [l for l in difflib.unified_diff(cur, req, lineterm="", n=0)
+               if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+    return {
+        "current_rules": "\n".join(cur) if cur else "(none reported yet)" if not host.last_ruleset else "(none)",
+        "requested_rules": "\n".join(req) or "(none)",
+        "changes": "\n".join(f"{c[0]} {c[1:]}" for c in changes) or "(no difference)",
+    }

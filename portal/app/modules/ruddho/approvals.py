@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import audit, email_matches_domain, get_int, queue_email
+from ...core import alert_recipients, audit, email_matches_domain, fmt_ts, get_bool, get_int, queue_host_mail
 from ...db import get_db
 from ...models import ChangeRequest, Host, HostProfile, Profile, User, utcnow
 from ...rbac import user_permissions
@@ -137,6 +137,11 @@ def record_change(db: Session, host: Host, actor: str, text: str) -> ChangeReque
     req = open_request(db, host)
     if req is None:
         host.desired_revision += 1
+        if get_bool(db, "notify_portal_changes"):
+            queue_host_mail(db, host, "info", f"CHANGE: {action_label(text)} on {host.name}", actor=actor,
+                            action="None (information). The agent applies it on its next poll (about 15 s).",
+                            events=f"Change made in the portal:\n  {action_label(text)}\n  by {actor}",
+                            desired=build_desired(host))
         return None
     acts = req.actions
     acts.append({"ts": utcnow().isoformat(timespec="seconds"), "by": actor, "text": text})
@@ -154,6 +159,36 @@ def drop_if_empty(db: Session, host: Host) -> None:
         host.held_desired_json = None
         db.delete(req)
         db.flush()
+
+
+def action_label(text: str) -> str:
+    """'disable profile Customer SIP' -> 'DISABLE profile Customer SIP' (the verb stands out)."""
+    head, sep, rest = (text or "change").partition(" ")
+    if head.lower() in ("move",) and rest.startswith(("up ", "down ")):  # "move up profile X"
+        word, _, rest = rest.partition(" ")
+        head = f"{head} {word}"
+    return head.upper() + sep + rest
+
+
+def changes_block(req: ChangeRequest) -> str:
+    lines = [f"  {i}. {action_label(a['text'])}   (by {a['by']}, {fmt_ts(a['ts'])})"
+             for i, a in enumerate(req.actions, 1)]
+    return "Requested changes:\n" + ("\n".join(lines) or "  (none)")
+
+
+def summary(req: ChangeRequest) -> str:
+    labels = [action_label(a["text"]) for a in req.actions]
+    text = "; ".join(dict.fromkeys(labels))
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
+def _people(db: Session, req: ChangeRequest, alerts: bool = False) -> list[str]:
+    to = set(approver_emails(db, req))
+    if "@" in req.requested_by and not req.requested_by.endswith("@local"):
+        to.add(req.requested_by.lower())
+    if alerts:
+        to.update(alert_recipients(db))
+    return sorted(to)
 
 
 def held_desired(host: Host) -> dict | None:
@@ -179,16 +214,15 @@ def submit(db: Session, req: ChangeRequest, by: str) -> list[str]:
     req.submitted_hash = desired_hash(host)
     to = approver_emails(db, req)
     url = f"{config.public_url}/ruddho/approvals/{req.id}"
-    changes = "\n".join(f"  - {a['ts'].replace('T', ' ')}  {a['by']}: {a['text']}" for a in req.actions) or "  (none)"
-    body = (f"Approval needed: firewall changes on host {host.name} ({host.ip})\n"
-            f"Requested by: {req.requested_by}   Submitted by: {by}\n\n"
-            f"Approve or reject here (sign in first, the link then opens the request):\n{url}\n\n"
-            f"Until it is approved the host keeps its current rules.\n\n"
-            f"Changes:\n{changes}\n\n"
-            f"Difference in iptables (- now, + after approval):\n{diff_text(host)}\n\n"
-            f"Complete iptables-save after approval (expected):\n{expected_save(host)}")
     if to:
-        queue_email(db, f"Approval needed: {host.name} changes by {req.requested_by} (#{req.id})", body, to)
+        queue_host_mail(
+            db, host, "warning", f"APPROVAL NEEDED #{req.id}: {req.requested_by} requests {summary(req)} on {host.name}",
+            actor=req.requested_by,
+            action=f"Approve or reject request #{req.id} with the button / link below (sign in first). "
+                   f"Until then {host.name} keeps its current rules.",
+            link=url, to=_people(db, req), desired=build_desired(host),
+            events=changes_block(req) + f"\n\nSubmitted by {by}. Approvers: "
+                   + ", ".join(f"{a['kind']}:{a['value']}" for a in req.approvers))
     audit(db, by, "approval.submit", host.name, f"request #{req.id} to {', '.join(to) or 'nobody'}",
           module="ruddho")
     return to
@@ -200,7 +234,12 @@ def approve(db: Session, req: ChangeRequest, user: User, note: str) -> None:
     host.held_desired_json = None
     host.desired_revision += 1
     host.last_change_by = f"{req.requested_by} (approved by {user.email})"
-    _notify(db, req, f"Approved by {user.email}. The agent applies the new rules on its next poll.")
+    queue_host_mail(db, host, "info", f"APPROVED #{req.id}: {summary(req)} on {host.name}", actor=user.email,
+                    action="None. The agent applies the approved rules on its next poll (about 15 s).",
+                    link=f"{config.public_url}/ruddho/approvals/{req.id}", to=_people(db, req, alerts=True),
+                    desired=build_desired(host),
+                    events=changes_block(req) + f"\n\nRequested by {req.requested_by}, approved by {user.email}"
+                           + (f"\nNote: {note}" if note else ""))
 
 
 def reject(db: Session, req: ChangeRequest, user: User, note: str, status: str = "rejected") -> None:
@@ -213,17 +252,14 @@ def reject(db: Session, req: ChangeRequest, user: User, note: str, status: str =
     host.held_desired_json = None
     host.desired_revision += 1  # same content as before: the agent changes nothing
     host.last_change_by = f"{req.requested_by} ({status} by {user.email})"
-    if status == "rejected":
-        _notify(db, req, f"Rejected by {user.email}. The host was put back as it was before the request.")
-
-
-def _notify(db: Session, req: ChangeRequest, what: str) -> None:
-    if req.requested_by.endswith("@local") or "@" not in req.requested_by:
-        return
-    body = (f"Your change request #{req.id} for host {req.host.name}: {what}\n"
-            + (f"Note: {req.decision_note}\n" if req.decision_note else "")
-            + f"\n{config.public_url}/ruddho/approvals/{req.id}\n")
-    queue_email(db, f"Change request #{req.id} on {req.host.name} {req.status}", body, [req.requested_by])
+    if req.actions and user.email != "worker (automatic)":
+        word = "REJECTED" if status == "rejected" else "DISCARDED"
+        queue_host_mail(db, host, "info", f"{word} #{req.id}: {summary(req)} on {host.name}", actor=user.email,
+                        action=f"None. {host.name} was put back as it was before the request.",
+                        link=f"{config.public_url}/ruddho/approvals/{req.id}", to=_people(db, req),
+                        desired=build_desired(host),
+                        events=changes_block(req) + f"\n\nRequested by {req.requested_by}, {status} by {user.email}"
+                               + (f"\nNote: {note}" if note else ""))
 
 
 def auto_submit(db: Session) -> int:

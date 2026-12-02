@@ -19,19 +19,21 @@ SETTING_DEFAULTS: dict[str, str] = {
     "notify_admins": "true",             # users holding alerts.receive
     "notify_on_apply": "true",
     "notify_any_change": "true",         # any iptables change outside the portal
-    "email_subject_template": "[{app}] {severity}: {host} - {summary}",
+    "email_subject_template": "[{app}] {severity}: {host}",  # one mail thread per host + severity
     "email_body_template": (
-        "{app} firewall alert\n"
-        "========================================\n"
-        "Host      : {host} ({ip})\n"
-        "Hostname  : {hostname}\n"
-        "Severity  : {severity}\n"
-        "Event     : {event}\n"
-        "Who       : {actor}\n"
-        "Time      : {time}\n"
-        "Portal    : {link}\n"
-        "========================================\n\n"
-        "{events}\n"
+        "EVENT    : {title}\n"
+        "WHO      : {actor}\n"
+        "ACTION   : {action}\n"
+        "LINK     : {link}\n"
+        "----------------------------------------\n"
+        "Host     : {host} ({ip}), hostname {hostname}\n"
+        "Severity : {severity}\n"
+        "Time     : {time}\n"
+        "----------------------------------------\n\n"
+        "{events}\n\n"
+        "Changes (- current, + requested):\n{changes}\n\n"
+        "Current managed rules:\n{current_rules}\n\n"
+        "Requested managed rules:\n{requested_rules}\n\n"
         "-- \n{app} - Secure, Access & Log. This is an automatic message.\n"),
     "email_timezone": "Asia/Dhaka",
     "agent_poll_seconds": "15",
@@ -49,7 +51,8 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
     "auto_push_minutes": "5",
-    "approval_submit_minutes": "5",
+    "approval_submit_minutes": "1",
+    "notify_portal_changes": "true",   # email every change made in the portal
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
     "auto_backup_last": "",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
@@ -128,15 +131,64 @@ def smtp_target(db: Session) -> str:
     return f"{get_setting(db, 'smtp_host')}:{get_int(db, 'smtp_port', 587)} ({mode})"
 
 
+SEV_COLORS = {"CRITICAL": "#b91c1c", "WARNING": "#b45309", "INFO": "#1d4ed8"}
+SECTION_HEADS = ("Changes (", "Current managed rules:", "Requested managed rules:", "Requested changes:")
+
+
 def html_body(subject: str, body: str) -> str:
+    """HTML version of a text email: EVENT / WHO / ACTION / LINK lines become a coloured banner, an action box
+    and a button; '+' / '-' lines under 'Changes' are highlighted green / red; links are clickable."""
     import html as _h
-    return ("<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8\">"
-            "<div style=\"max-width:860px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
-            "<div style=\"padding:12px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;"
-            "font:600 15px Arial,sans-serif\"><span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SAL "
-            f"&middot; {_h.escape(subject)}</div>"
-            "<pre style=\"margin:0;padding:16px;font:13px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;"
-            f"color:#1f2430\">{_link(_h.escape(body))}</pre></div></body></html>")
+    import re as _re
+    top: dict[str, str] = {}
+    rest: list[str] = []
+    for line in body.splitlines():
+        m = _re.match(r"^(EVENT|WHO|ACTION|LINK)\s*:\s?(.*)$", line)
+        if m and m.group(1) not in top and not rest:
+            top[m.group(1)] = m.group(2)
+        else:
+            rest.append(line)
+    sev = next((w for w in ("CRITICAL", "WARNING", "INFO") if w in subject.upper()), "INFO")
+    m = _re.search(r"^Severity\s*:\s*(\w+)", body, _re.M)
+    if m and m.group(1).upper() in SEV_COLORS:
+        sev = m.group(1).upper()
+    color = SEV_COLORS[sev]
+    out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">"
+           "<div style=\"max-width:900px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
+           "<div style=\"padding:10px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;font-weight:600\">"
+           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SAL &middot; "
+           f"{_h.escape(subject)}</div>"]
+    if "EVENT" in top:
+        out.append(f"<div style=\"padding:14px 16px;background:{color};color:#fff\">"
+                   f"<div style=\"font-size:12px;opacity:.85\">{sev}</div>"
+                   f"<div style=\"font-size:18px;font-weight:700;line-height:1.35\">{_h.escape(top['EVENT'])}</div>"
+                   + (f"<div style=\"margin-top:4px\">by <b>{_h.escape(top['WHO'])}</b></div>"
+                      if top.get("WHO", "-") not in ("", "-") else "") + "</div>")
+    if top.get("ACTION"):
+        out.append("<div style=\"margin:12px 16px 0;padding:10px 12px;background:#fff7d6;border:1px solid #f0c36d;"
+                   f"border-radius:6px\"><b>What to do:</b> {_link(_h.escape(top['ACTION']))}</div>")
+    if top.get("LINK"):
+        url = _h.escape(top["LINK"])
+        out.append(f"<div style=\"margin:12px 16px 0\"><a href=\"{url}\" style=\"display:inline-block;padding:9px 16px;"
+                   f"background:#0f3d4c;color:#fff;border-radius:6px;text-decoration:none;font-weight:600\">"
+                   f"Open in Baak SAL</a> <span style=\"font-size:12px;color:#555\">{url}</span></div>")
+    pre, section = [], ""
+    for line in rest:
+        if line.startswith(SECTION_HEADS):
+            section = line
+            pre.append(f"<b style=\"color:#0f3d4c\">{_h.escape(line)}</b>")
+            continue
+        esc = _link(_h.escape(line))
+        if section.startswith("Changes (") and line.startswith("+ "):
+            esc = f"<span style=\"background:#dcfce7;color:#166534;display:block\">{esc}</span>"
+        elif section.startswith("Changes (") and line.startswith("- "):
+            esc = f"<span style=\"background:#fee2e2;color:#991b1b;display:block\">{esc}</span>"
+        elif section.startswith("Requested changes:") and line.strip():
+            esc = f"<b>{esc}</b>"
+        pre.append(esc)
+    out.append("<pre style=\"margin:0;padding:16px;font:13px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;"
+               "color:#1f2430\">" + "\n".join(pre).replace("</span>\n", "</span>") + "</pre></div></body></html>")
+    return "".join(out)
 
 
 def _link(escaped: str) -> str:
@@ -196,13 +248,114 @@ def process_outbox(db: Session, limit: int = 50) -> int:
     return sent
 
 
-def fmt_ts(value: dt.datetime | None) -> str:
-    return value.strftime("%Y-%m-%d %H:%M:%S UTC") if value else "never"
+_TZ_CACHE = {"name": "", "at": 0.0}
+
+
+def display_tz() -> str:
+    """Time zone for portal pages and emails (Settings -> Time zone), cached for 30 s."""
+    import time
+    if time.time() - _TZ_CACHE["at"] > 30 or not _TZ_CACHE["name"]:
+        try:
+            from .db import SessionLocal
+            with SessionLocal() as db:
+                _TZ_CACHE["name"] = get_setting(db, "email_timezone").strip() or "UTC"
+        except Exception:  # noqa: BLE001
+            _TZ_CACHE["name"] = _TZ_CACHE["name"] or SETTING_DEFAULTS["email_timezone"]
+        _TZ_CACHE["at"] = time.time()
+    return _TZ_CACHE["name"]
+
+
+def to_local(value: dt.datetime, name: str | None = None) -> tuple[dt.datetime, str]:
+    """UTC naive datetime -> (local datetime, label like 'UTC+6')."""
+    name = name or display_tz()
+    try:
+        from zoneinfo import ZoneInfo
+        local = value.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(name))
+    except Exception:  # noqa: BLE001 - unknown zone / no tzdata
+        return value, "UTC"
+    off = local.utcoffset() or dt.timedelta(0)
+    mins = int(off.total_seconds() // 60)
+    label = "UTC" if mins == 0 else f"UTC{'+' if mins > 0 else '-'}{abs(mins) // 60}" + (
+        f":{abs(mins) % 60:02d}" if mins % 60 else "")
+    return local, label
+
+
+def fmt_ts(value, short: bool = False) -> str:
+    """Jinja filter |ts: a UTC timestamp in the configured time zone."""
+    if not value:
+        return "never"
+    if isinstance(value, str):
+        try:
+            value = dt.datetime.fromisoformat(value.replace("Z", ""))
+        except ValueError:
+            return value
+    local, label = to_local(value)
+    return local.strftime("%Y-%m-%d %H:%M" if short else "%Y-%m-%d %H:%M:%S") + f" ({label})"
 
 
 class _Blank(dict):
     def __missing__(self, key):
         return "{" + key + "}"
+
+
+OLD_SUBJECT_DEFAULTS = {"[{app}] {severity}: {host} - {summary}"}
+OLD_BODY_DEFAULTS = {(
+        "{app} firewall alert\n"
+        "========================================\n"
+        "Host      : {host} ({ip})\n"
+        "Hostname  : {hostname}\n"
+        "Severity  : {severity}\n"
+        "Event     : {event}\n"
+        "Who       : {actor}\n"
+        "Time      : {time}\n"
+        "Portal    : {link}\n"
+        "========================================\n\n"
+        "{events}\n"
+        "-- \n{app} - Secure, Access & Log. This is an automatic message.\n")}
+
+
+def upgrade_settings(db: Session) -> None:
+    """Saved email templates that still equal an old default follow the new default."""
+    for key, olds in (("email_subject_template", OLD_SUBJECT_DEFAULTS), ("email_body_template", OLD_BODY_DEFAULTS)):
+        row = db.get(Setting, key)
+        if row is not None and (row.value or "").replace("\r\n", "\n").strip() in {o.strip() for o in olds}:
+            db.delete(row)
+    db.commit()
+
+
+ACTION_HINTS = {
+    "flushed": "Find out who flushed iptables (WHO). Use 'Re-apply all' on the host page to restore the rules.",
+    "managed_tampered": "Someone changed Baak Ruddho chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
+    "ruleset_changed": "Check that the change (WHO) was intended.",
+    "no_drop": "INPUT has no DROP: the host is open. Check WHO and the baseline on the host page.",
+    "agent_stopped": "Start the agent: systemctl start baakruddho-agent",
+    "agent_disabled": "Enable the agent: systemctl enable --now baakruddho-agent",
+    "offline": "Check the host and the agent: systemctl status baakruddho-agent",
+    "apply_failed": "Open the host's events for the error; fix the profile and push again.",
+}
+
+
+def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str = "-", action: str = "",
+                    events: str = "", to: list[str] | None = None, link: str = "", desired: dict | None = None) -> None:
+    """Every host-related email (alerts, changes, approvals) uses the same template and subject, so mail
+    clients thread them per host: EVENT / WHO / ACTION / LINK on top, then details, then the change and
+    the current vs requested managed rules."""
+    from .modules.ruddho.rules import build_desired, managed_compare
+    try:
+        if desired is None:
+            from .modules.ruddho.approvals import held_desired
+            desired = held_desired(host) or build_desired(host)
+        rules = managed_compare(host, desired)
+    except Exception as exc:  # noqa: BLE001 - never lose an alert because of the preview
+        rules = {"current_rules": "-", "requested_rules": f"(not available: {exc})", "changes": "-"}
+    values = dict(app=config.app_name, severity=severity.upper(), host=host.name, ip=host.ip,
+                  hostname=host.hostname or "-", title=title, summary=title, event=title, actor=actor or "-",
+                  action=action or "None (information).", time=local_time(db),
+                  link=link or f"{config.public_url}/ruddho/hosts/{host.id}", events=events.rstrip(), **rules)
+    subject = fill_template(get_setting(db, "email_subject_template") or SETTING_DEFAULTS["email_subject_template"],
+                            **values)
+    body = fill_template(get_setting(db, "email_body_template") or SETTING_DEFAULTS["email_body_template"], **values)
+    queue_email(db, " ".join(subject.split())[:200], body, to=to, prefix=False)
 
 
 def fill_template(template: str, **values) -> str:
@@ -214,22 +367,17 @@ def fill_template(template: str, **values) -> str:
 
 
 def local_time(db: Session, when: dt.datetime | None = None) -> str:
-    when = when or utcnow()
     name = get_setting(db, "email_timezone").strip() or "UTC"
-    try:
-        from zoneinfo import ZoneInfo
-        local = when.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(name))
-        return local.strftime("%Y-%m-%d %H:%M:%S ") + name
-    except Exception:  # noqa: BLE001 - unknown zone / no tzdata
-        return when.strftime("%Y-%m-%d %H:%M:%S UTC")
+    local, label = to_local(when or utcnow(), name)
+    return local.strftime("%Y-%m-%d %H:%M:%S") + f" {name} ({label})"
 
 
 def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
-    """Email one or more host events using the admin-defined subject/body templates."""
+    """Email one or more host events (from the agent)."""
     sev_rank = {"critical": 2, "warning": 1}
     worst = max((e.severity for e in events), key=lambda s: sev_rank.get(s, 0))
-    first = events[0]
-    summary = first.message if len(events) == 1 else f"{len(events)} firewall events"
+    first = max(events, key=lambda e: sev_rank.get(e.severity, 0))
+    title = f"{first.type.upper()}: {first.message}" + (f" (+{len(events) - 1} more)" if len(events) > 1 else "")
     actors = [e.actor for e in events if getattr(e, "actor", "")]
     blocks = []
     for e in events:
@@ -241,12 +389,7 @@ def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
         blocks.append("")
     if extra:
         blocks.append(extra)
-    values = dict(app=config.app_name, severity=worst.upper(), host=host.name, ip=host.ip,
-                  hostname=host.hostname or "-", event=first.type if len(events) == 1 else
-                  ", ".join(sorted({e.type for e in events})), summary=summary,
-                  actor=actors[-1] if actors else "-", time=local_time(db),
-                  link=f"{config.public_url}/ruddho/hosts/{host.id}", events="\n".join(blocks).rstrip())
-    subject = fill_template(get_setting(db, "email_subject_template") or SETTING_DEFAULTS["email_subject_template"],
-                            **values)
-    body = fill_template(get_setting(db, "email_body_template") or SETTING_DEFAULTS["email_body_template"], **values)
-    queue_email(db, " ".join(subject.split())[:200], body, prefix=False)
+    action = next((ACTION_HINTS[e.type] for e in sorted(events, key=lambda e: -sev_rank.get(e.severity, 0))
+                   if e.type in ACTION_HINTS), "")
+    queue_host_mail(db, host, worst, title, actor=actors[-1] if actors else "-", action=action,
+                    events="\n".join(blocks))

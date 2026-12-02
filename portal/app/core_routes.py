@@ -382,10 +382,11 @@ SETTINGS_FORM = [
         ("notify_emails", "Extra notification emails (comma separated)", "text"),
         ("notify_admins", "Also email every user whose role has 'alerts.receive'", "bool"),
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
+        ("notify_portal_changes", "Email every change made in the portal (apply, remove, disable, push, baseline) to the alert recipients", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
         ("auto_push_minutes", "Auto-push edited profiles to their hosts after (minutes, 0 = only manual Push)", "number"),
         ("approval_submit_minutes", "Submit held change requests for approval automatically after (quiet minutes, 0 = only by the Submit button)", "number"),
-        ("email_timezone", "Time zone used in emails (e.g. Asia/Dhaka, UTC)", "text"),
+        ("email_timezone", "Time zone for portal pages and emails (e.g. Asia/Dhaka = UTC+6, UTC)", "text"),
         ("email_subject_template", "Email subject", "template"),
         ("email_body_template", "Email body", "textarea"),
     ]),
@@ -458,6 +459,8 @@ async def settings_save(request: Request, user: User = Depends(require("settings
                 set_setting(db, key, v)
     audit(db, user.email, "settings.update", ip=client_ip(request))
     db.commit()
+    from .core import _TZ_CACHE
+    _TZ_CACHE["at"] = 0.0  # time zone change shows at once
     flash(request, "Settings saved. Agents pick up monitoring settings on their next poll.")
     return back("/admin/settings")
 

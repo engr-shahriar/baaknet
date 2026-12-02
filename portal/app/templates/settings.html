@@ -27,8 +27,12 @@
 {% if section == 'Notifications' %}
   <div class="col-12 small text-body-secondary">Placeholders for subject and body:
     <code>{app}</code> <code>{severity}</code> <code>{host}</code> <code>{ip}</code> <code>{hostname}</code>
-    <code>{event}</code> <code>{summary}</code> <code>{actor}</code> (who did it) <code>{time}</code> <code>{link}</code>
-    <code>{events}</code> (full event list with details). Leave a field empty to go back to the default.</div>
+    <code>{title}</code> (the event line, also <code>{summary}</code>) <code>{actor}</code> (who did it) <code>{action}</code> (what to do)
+    <code>{time}</code> <code>{link}</code> <code>{events}</code> (details) <code>{changes}</code> (+/- changed managed rules)
+    <code>{current_rules}</code> <code>{requested_rules}</code>. The same template is used for alerts, portal changes and approvals.
+    Keep the subject free of changing text (default <code>[{app}] {severity}: {host}</code>) so mail clients keep one thread per host.
+    In HTML emails the <code>EVENT / WHO / ACTION / LINK</code> lines become a coloured banner and a button.
+    Leave a field empty to go back to the default.</div>
 {% endif %}
 </div></div>
 {% endfor %}

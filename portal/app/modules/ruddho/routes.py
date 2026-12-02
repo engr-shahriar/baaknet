@@ -567,8 +567,20 @@ async def profile_toggle(pid: int, request: Request, user: User = Depends(curren
     p = _profile(db, pid, acc)
     _editable(acc, p)
     if needs_approval(user):
-        flash(request, "Your role needs approval for firewall changes, so it cannot disable or enable a profile on "
-              "every host at once. Disable it on each host (that goes through approval) or ask an approver.", "warning")
+        # A role under approval cannot flip the global switch; instead every host it may apply on gets a
+        # held "disable / enable on this host" change, which the approvers then see per host.
+        target = not (p.enabled and any(a.enabled for a in p.assignments))
+        n = 0
+        for a in p.assignments:
+            if a.enabled != target and acc.can_apply(a.host, p):
+                approval_guard(request, db, a.host, user)
+                a.enabled = target
+                bump_host(a.host, user, f"{'enable' if target else 'disable'} profile {p.name}")
+                n += 1
+        log(db, request, user, f"profile.{'enable' if target else 'disable'}_request", p.name, f"{n} host(s)")
+        db.commit()
+        flash(request, f"{'Enabling' if target else 'Disabling'} '{p.name}' on {n} host(s) is waiting for approval "
+              "(see Approvals). The hosts keep their current rules until it is approved.", "info")
         return back(f"/ruddho/profiles/{pid}")
     p.enabled = not p.enabled
     for a in p.assignments:
