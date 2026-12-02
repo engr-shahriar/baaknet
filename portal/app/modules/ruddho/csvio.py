@@ -179,7 +179,10 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                                             "src": r.get("src", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
                                             "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
                                             "in_iface": r.get("in_iface", ""), "out_iface": r.get("out_iface", ""),
-                                            "rule_date": r.get("date", ""), "reference": r.get("reference", "")}))
+                                            "rule_date": r.get("date", ""),
+                                            # a reference is required for every rule; old CSV files may have none
+                                            "reference": r.get("reference", "").strip()
+                                            or f"CSV import by {user.email.split('@')[0]}"}))
             except RuleError as exc:
                 rep.msg(i, f"profile '{name}': {exc}")
                 bad = True

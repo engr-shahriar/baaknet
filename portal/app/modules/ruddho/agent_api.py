@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -95,6 +96,43 @@ def _auth(request: Request, db: Session) -> Host:
     return host
 
 
+_AGENT_INFO: dict = {}
+VERSION_RE = re.compile(r'^VERSION = "([0-9][0-9A-Za-z.\-]{0,30})"', re.M)
+
+
+def agent_release() -> dict:
+    """Version + sha256 of the agent program this portal serves (cached by file mtime)."""
+    path = os.path.join(config.agent_dir, "baakruddho-agent.py")
+    try:
+        mtime = os.path.getmtime(path)
+        if _AGENT_INFO.get("mtime") != mtime:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            m = VERSION_RE.search(data.decode("utf-8", "replace"))
+            _AGENT_INFO.clear()
+            _AGENT_INFO.update(mtime=mtime, version=m.group(1) if m else "",
+                               sha256=hashlib.sha256(data).hexdigest())
+    except OSError:
+        return {}
+    return {"version": _AGENT_INFO["version"], "sha256": _AGENT_INFO["sha256"]}
+
+
+def version_tuple(v: str) -> tuple:
+    out = []
+    for part in (v or "0").split(".")[:3]:
+        m = re.match(r"\d+", part)
+        out.append(int(m.group()) if m else 0)
+    return tuple(out + [0] * (3 - len(out)))
+
+
+def agent_outdated(host: Host) -> str:
+    """The newer version the portal serves, or "" when the host is current."""
+    rel = agent_release()
+    if rel.get("version") and host.agent_version and version_tuple(rel["version"]) > version_tuple(host.agent_version):
+        return rel["version"]
+    return ""
+
+
 def agent_settings(db: Session) -> dict:
     return {
         "poll_seconds": max(5, get_int(db, "agent_poll_seconds", 15)),
@@ -152,6 +190,10 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     db.commit()
 
     resp = {"revision": host.desired_revision, "settings": agent_settings(db)}
+    rel = agent_release()
+    if rel:
+        # agents >= 1.9.0 download, verify and restart into a newer version by themselves
+        resp["agent"] = dict(rel, auto_upgrade=get_bool(db, "agent_auto_upgrade"))
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)

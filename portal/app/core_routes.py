@@ -395,6 +395,7 @@ SETTINGS_FORM = [
         ("drop_grace_minutes", "Auto-restore when INPUT has no DROP for (minutes)", "number"),
         ("auto_restore", "Auto-restore the last good filter table when DROP is missing", "bool"),
         ("enforce_managed", "Re-apply Baak Ruddho chains automatically when tampered", "bool"),
+        ("agent_auto_upgrade", "Agents upgrade themselves automatically when the portal has a newer agent version (agent 1.9.0 or newer)", "bool"),
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),
         ("auto_backup_keep", "Keep this many automatic backups", "number"),

@@ -37,7 +37,7 @@ The agent keeps the last approved rules until it is approved. The profile list b
       <dt class="col-5">Rules state</dt><dd class="col-7">{{ sync_badge(host) }}</dd>
       <dt class="col-5">Last seen</dt><dd class="col-7">{{ host.last_seen|ts }}</dd>
       <dt class="col-5">Hostname / OS</dt><dd class="col-7">{{ host.hostname or '-' }}<br>{{ host.os_info or '' }}</dd>
-      <dt class="col-5">Agent</dt><dd class="col-7">{{ host.agent_version or '-' }} {% if status.backend %}· iptables {{ status.iptables_version }} ({{ status.backend }}){% endif %}</dd>
+      <dt class="col-5">Agent</dt><dd class="col-7">{{ host.agent_version or '-' }}{% if agent_new %} <span class="badge text-bg-warning" title="Agents 1.9.0+ upgrade themselves within a poll interval when auto-upgrade is on (Settings). Older agents need one manual upgrade (README §9).">{{ agent_new }} available</span>{% endif %} {% if status.backend %}· iptables {{ status.iptables_version }} ({{ status.backend }}){% endif %}</dd>
       {% if status %}
       <dt class="col-5">INPUT policy</dt><dd class="col-7"><code>{{ status.input_policy }}</code></dd>
       <dt class="col-5">INPUT has DROP</dt><dd class="col-7">{% if status.has_input_drop %}<span class="text-success">yes</span>{% if status.drop_chain %} <span class="text-secondary">(in <code>{{ status.drop_chain }}</code>)</span>{% endif %}{% else %}<span class="text-danger fw-semibold">NO{% if status.no_drop_since %} since {{ status.no_drop_since }}{% endif %}</span>{% endif %}</dd>

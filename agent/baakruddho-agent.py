@@ -13,6 +13,12 @@ Usage:
   baakruddho-agent.py enroll --url https://portal:8443 --token TOKEN [--ca FILE | --insecure]
   baakruddho-agent.py run          # service loop (systemd)
   baakruddho-agent.py status       # print local inspection as JSON
+  baakruddho-agent.py version      # print the agent version
+
+Self-upgrade (1.9.0+): every sync tells the agent which agent version the portal serves and its
+sha256. When it is newer (and auto-upgrade is on in the portal settings) the agent downloads it,
+checks the hash, test-runs it ("version"), keeps the old file as <file>.prev, replaces itself and
+restarts in place. If the new version keeps failing it puts the .prev file back.
 """
 import argparse
 import datetime
@@ -37,7 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.7.0"
+VERSION = "1.9.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -58,6 +64,12 @@ PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?){0,14}$")
 COMMENT_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
 DEFAULT_SETTINGS = {"poll_seconds": 15, "drop_grace_seconds": 600, "auto_restore": True,
                     "enforce_managed": False, "ignore_chain_regex": r"^(DOCKER|DOCKER-.*|KUBE-.*|CNI-.*|f2b-.*)$"}
+
+AGENT_PATH = os.path.realpath(os.path.abspath(__file__))
+PREV_PATH = AGENT_PATH + ".prev"
+UPGRADE_RETRY_SECONDS = 6 * 3600   # do not retry a failed upgrade to the same file for this long
+UPGRADE_MAX_STARTS = 3             # a new version that does not reach the portal after this many starts is rolled back
+UPGRADE_MAX_ERRORS = 3             # ... or that fails this many check cycles in a row
 
 WATCH_SECONDS = 3          # local iptables check interval; urgent events are sent at once
 URGENT_EVENTS = {"flushed", "ruleset_changed", "managed_tampered", "no_drop", "agent_disabled"}
@@ -104,6 +116,50 @@ def write_file(path, text, mode=0o600):
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def version_tuple(v):
+    out = []
+    for part in str(v or "0").split(".")[:3]:
+        m = re.match(r"\d+", part)
+        out.append(int(m.group()) if m else 0)
+    return tuple(out + [0] * (3 - len(out)))
+
+
+def restart_self():
+    """Replace this process with the agent file on disk (same PID: systemd sees no stop)."""
+    logging.shutdown()
+    os.execv(sys.executable, [sys.executable, AGENT_PATH, "run"])
+
+
+def rollback_upgrade(state, reason):
+    """Put the previous agent file back and restart into it."""
+    up = state.pop("upgrade", None) or {}
+    state["upgrade_failed"] = {"version": VERSION, "sha256": up.get("sha256", ""), "at": time.time()}
+    state.setdefault("events", []).append({
+        "ts": now_iso(), "type": "agent_upgrade_failed", "severity": "warning",
+        "message": "Agent %s did not work here; rolled back to %s" % (VERSION, up.get("from", "the previous version")),
+        "details": reason[:4000], "actor": ""})
+    write_file(STATE_FILE, json.dumps(state, indent=1))
+    os.replace(PREV_PATH, AGENT_PATH)
+    log.error("upgrade to %s failed (%s); rolled back", VERSION, reason)
+    restart_self()
+
+
+def upgrade_guard():
+    """First thing on every 'run': count starts of a fresh upgrade and roll back one that keeps failing."""
+    state = read_json(STATE_FILE, None)
+    if not state or not state.get("upgrade"):
+        return
+    up = state["upgrade"]
+    if up.get("to") != VERSION:      # e.g. replaced by hand meanwhile: nothing to watch
+        state.pop("upgrade")
+        write_file(STATE_FILE, json.dumps(state, indent=1))
+        return
+    up["starts"] = int(up.get("starts", 0)) + 1
+    if up["starts"] > UPGRADE_MAX_STARTS and os.path.isfile(PREV_PATH):
+        rollback_upgrade(state, "started %d times without reaching the portal" % (up["starts"] - 1))
+    write_file(STATE_FILE, json.dumps(state, indent=1))
 
 
 def os_info():
@@ -633,6 +689,10 @@ class StopAgent(Exception):
     pass
 
 
+class RestartAgent(Exception):
+    """Raised after a successful self-upgrade: the loop exits and execs the new file."""
+
+
 def _on_signal(signum, frame):
     raise StopAgent(signum)
 
@@ -655,6 +715,9 @@ class Agent:
         self.last_enabled_check = 0.0
         self.audit_info = ""
         self.ctx = None
+        self.upgrade_info = None
+        self.last_upgrade_try = 0.0
+        self.cycle_errors = 0
         if self.state.get("portal_ips"):
             PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
@@ -708,6 +771,59 @@ class Agent:
                      "Authorization": "Bearer " + self.conf.get("agent_key", "")})
         with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
             return json.loads(resp.read().decode())
+
+    def get(self, path, timeout=60):
+        req = urllib.request.Request(self.conf["url"].rstrip("/") + path,
+                                     headers={"User-Agent": "baakruddho-agent/" + VERSION})
+        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
+            return resp.read()
+
+    # ---- self-upgrade
+    def maybe_upgrade(self):
+        """Download, verify and switch to a newer agent the portal serves. Raises RestartAgent on success."""
+        info, self.upgrade_info = self.upgrade_info, None
+        if not isinstance(info, dict) or not info.get("auto_upgrade"):
+            return
+        ver, digest = str(info.get("version") or ""), str(info.get("sha256") or "").lower()
+        if not ver or not re.match(r"^[0-9a-f]{64}$", digest) or version_tuple(ver) <= version_tuple(VERSION):
+            return
+        failed = self.state.get("upgrade_failed") or {}
+        if failed.get("sha256") == digest and time.time() - float(failed.get("at", 0)) < UPGRADE_RETRY_SECONDS:
+            return
+        if time.time() - self.last_upgrade_try < 600:
+            return
+        self.last_upgrade_try = time.time()
+        new = AGENT_PATH + ".new"
+        try:
+            data = self.get("/agent/files/baakruddho-agent.py")
+            got = hashlib.sha256(data).hexdigest()
+            if got != digest:
+                raise ValueError("downloaded file sha256 %s does not match the portal's %s" % (got, digest))
+            with open(new, "wb") as fh:
+                fh.write(data)
+            os.chmod(new, 0o755)
+            p = run([sys.executable, new, "version"], check=False)
+            if p.returncode != 0 or p.stdout.strip() != ver:
+                raise ValueError("test run of the new file failed: %s" % (p.stderr.strip() or p.stdout.strip())[-500:])
+            shutil.copy2(AGENT_PATH, PREV_PATH)
+            os.replace(new, AGENT_PATH)
+        except Exception as exc:  # noqa: BLE001
+            if os.path.exists(new):
+                os.remove(new)
+            self.state["upgrade_failed"] = {"version": ver, "sha256": digest, "at": time.time()}
+            self.event("agent_upgrade_failed", "warning",
+                       "Automatic upgrade from %s to %s failed; still running %s" % (VERSION, ver, VERSION), str(exc))
+            return
+        self.event("agent_upgrading", "info", "Agent upgrading itself from %s to %s" % (VERSION, ver))
+        self.state["upgrade"] = {"from": VERSION, "to": ver, "sha256": digest, "starts": 0, "at": time.time()}
+        self.state.pop("upgrade_failed", None)
+        self.save()
+        raise RestartAgent(ver)
+
+    def upgrade_done(self):
+        up = self.state.pop("upgrade", None)
+        if up:
+            self.event("agent_upgraded", "info", "Agent upgraded from %s to %s" % (up.get("from", "?"), VERSION))
 
     # ---- apply
     def apply(self, desired, revision, reason="portal"):
@@ -871,6 +987,8 @@ class Agent:
         self.synced = True
         self.state["events"] = self.state["events"][len(events):]
         self.ruleset_dirty = False
+        self.upgrade_done()
+        self.upgrade_info = resp.get("agent")
         if isinstance(resp.get("settings"), dict):
             self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
         rev = int(resp.get("revision", self.state["revision"]))
@@ -962,6 +1080,10 @@ class Agent:
                             st = self.check()
                             self.sync(st)
                     self.save()
+                    self.cycle_errors = 0
+                    self.maybe_upgrade()
+                except RestartAgent:
+                    raise
                 except (urllib.error.URLError, socket.timeout, ConnectionError, OSError) as exc:
                     backoff = min(backoff + 1, 6)
                     self.last_sync = time.time()  # wait a full (backed-off) poll before retrying
@@ -969,10 +1091,17 @@ class Agent:
                     self.save()
                 except StopAgent:
                     raise
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
                     log.exception("cycle failed")
+                    self.cycle_errors += 1
+                    if self.state.get("upgrade") and self.cycle_errors >= UPGRADE_MAX_ERRORS \
+                            and os.path.isfile(PREV_PATH):
+                        rollback_upgrade(self.state, "%d check cycles failed in a row: %r" % (self.cycle_errors, exc))
                     self.save()
                 time.sleep(WATCH_SECONDS)
+        except RestartAgent as up:
+            log.info("restarting into agent %s", up.args[0] if up.args else "?")
+            restart_self()
         except StopAgent as stop:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             self.on_stop(stop.args[0] if stop.args else "?")
@@ -1026,6 +1155,7 @@ def main():
         if not conf or not conf.get("agent_id"):
             sys.exit("not enrolled: run 'baakruddho-agent.py enroll' first")
         os.makedirs(STATE_DIR, exist_ok=True)
+        upgrade_guard()
         Agent(conf).loop()
     else:
         ap.print_help()

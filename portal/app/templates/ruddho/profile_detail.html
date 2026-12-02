@@ -45,7 +45,7 @@
       <select name="protocol" class="form-select">{% for pr in protocols %}<option {% if (r.protocol if r else 'tcp') == pr %}selected{% endif %}>{{ pr }}</option>{% endfor %}</select></div>
     <div class="col-6 col-md-2"><label class="form-label small">Destination port *</label><input name="dport" class="form-control" placeholder="22 / 80,443 / 8000:8100" value="{{ r.dport if r else '' }}"></div>
     <div class="col-6 col-md-2"><label class="form-label small">Date</label><input type="date" name="rule_date" class="form-control" value="{{ r.rule_date.isoformat() if r else today }}"></div>
-    <div class="col-12 col-md-4"><label class="form-label small">Reference</label><input name="reference" class="form-control" maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
+    <div class="col-12 col-md-4"><label class="form-label small">Reference *</label><input name="reference" class="form-control" required maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
     <div class="col-12 col-md-2 d-flex align-items-end gap-1"><button class="btn btn-baak w-100">{{ 'Save' if r else 'Add' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}</div>
   </div>
   <div class="form-text">* required. Destination port is required for tcp/udp. Interfaces: blank = any; <code>-i</code> works in INPUT / FORWARD / PREROUTING, <code>-o</code> in OUTPUT / FORWARD / POSTROUTING; <code>ppp+</code> matches every ppp interface. Hosts need agent 1.7.0 or newer for interface rules (older agents skip them). The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
@@ -79,6 +79,9 @@
     </form>{% endif %}
     {% if can_edit %}
     <form method="post" action="/ruddho/profiles/{{ p.id }}/edit" class="mt-4">{{ csrf_field() }}
+      <label class="form-label small">Name</label>
+      <input name="name" class="form-control form-control-sm mb-1" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" value="{{ p.name }}">
+      <div class="form-text mb-2">Renaming keeps the chain names on the hosts (<code>BR_{{ p.slug }}_*</code>), so nothing is re-applied.</div>
       <label class="form-label small">Description</label>
       <div class="d-flex gap-2"><input name="description" class="form-control form-control-sm" value="{{ p.description }}"><button class="btn btn-sm btn-outline-primary">Save</button></div>
     </form>{% endif %}

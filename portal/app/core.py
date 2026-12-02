@@ -40,6 +40,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "drop_grace_minutes": "10",          # no DROP in INPUT for this long -> auto restore
     "auto_restore": "true",
     "enforce_managed": "false",          # re-apply managed chains automatically when tampered
+    "agent_auto_upgrade": "true",        # agents (>= 1.9.0) upgrade themselves to the version this portal serves
     "offline_minutes": "3",
     "ignore_chain_regex": r"^(DOCKER|DOCKER-.*|KUBE-.*|CNI-.*|f2b-.*)$",
     "smtp_host": config.smtp_host,
@@ -332,6 +333,7 @@ ACTION_HINTS = {
     "agent_disabled": "Enable the agent: systemctl enable --now baakruddho-agent",
     "offline": "Check the host and the agent: systemctl status baakruddho-agent",
     "apply_failed": "Open the host's events for the error; fix the profile and push again.",
+    "agent_upgrade_failed": "The agent keeps running its current version. Check the details; upgrade by hand if needed (README section 9).",
 }
 
 

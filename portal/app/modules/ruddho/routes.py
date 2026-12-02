@@ -20,6 +20,7 @@ from ...models import (AccessGrant, Host, HostEvent, HostGroup, HostProfile, Pro
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from .access import Access, describe
+from .agent_api import agent_outdated
 from .approvals import begin_change, needs_approval, open_request, record_change
 from .rules import (PROTOCOLS, iface_rules_skipped, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
                     preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule)
@@ -161,6 +162,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "gc": _grant_ctx(db, acc, host=host),
         "change_req": open_request(db, host),
         "iface_skipped": iface_rules_skipped(host),
+        "agent_new": agent_outdated(host),
     })
 
 
@@ -439,9 +441,23 @@ async def profile_edit(pid: int, request: Request, user: User = Depends(current_
     acc = Access(user, db)
     p = _profile(db, pid, acc)
     _editable(acc, p)
-    p.description = data.get("description", "").strip()[:255]
-    bump_profile(p, user)
-    log(db, request, user, "profile.edit", p.name)
+    name = data.get("name", p.name).strip()
+    if name != p.name:
+        # only the display name changes: the slug (and so the BR_<SLUG>_* chain names on the hosts) stays
+        if not NAME_RE.match(name):
+            flash(request, "Profile name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+            return back(f"/ruddho/profiles/{pid}")
+        if db.scalar(select(Profile).where(func.lower(Profile.name) == name.lower(), Profile.id != p.id)):
+            flash(request, f"Another profile is already called '{name}'.", "danger")
+            return back(f"/ruddho/profiles/{pid}")
+        log(db, request, user, "profile.rename", name, f"renamed from '{p.name}' to '{name}' (chains keep BR_{p.slug}_*)")
+        p.name = name
+        p.updated_by, p.updated_at = user.email, utcnow()
+    description = data.get("description", p.description or "").strip()[:255]
+    if description != (p.description or ""):
+        p.description = description
+        bump_profile(p, user)
+        log(db, request, user, "profile.edit", p.name)
     db.commit()
     flash(request, "Profile updated.")
     return back(f"/ruddho/profiles/{pid}")
@@ -456,6 +472,8 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
     _editable(acc, p)
     try:
         values = validate_rule(data)
+        if not values["reference"]:
+            raise RuleError("Reference is required: give the ticket, change request or reason for this rule.")
     except RuleError as exc:
         flash(request, str(exc), "danger")
         return back(f"/ruddho/profiles/{pid}")
