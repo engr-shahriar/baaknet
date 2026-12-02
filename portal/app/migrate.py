@@ -48,6 +48,7 @@ ADDED_COLUMNS = {
     },
     "boraddo_numbers": {
         "channel": "VARCHAR(32) NOT NULL DEFAULT ''",
+        "shortcode": "VARCHAR(32) NOT NULL DEFAULT ''",
     },
 }
 

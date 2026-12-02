@@ -116,6 +116,14 @@ def prune_notifications(db) -> None:
 _last_prune = 0.0
 
 
+def generate_pools(db) -> None:
+    """Baak Boraddo: create every number of the allowed prefixes as a Free row (200,000 per cycle)."""
+    from .modules.boraddo.pool import generate_all
+    n = generate_all(db, max_batches=10)
+    if n:
+        log.info("Baak Boraddo: generated %d number(s) as Free", n)
+
+
 def main() -> None:
     migrate()
     log.info("worker started")
@@ -128,6 +136,8 @@ def main() -> None:
                     auto_submit(db)
                 if "sutra" in config.modules:
                     rotate_sutra_logs(db)
+                if "boraddo" in config.modules:
+                    generate_pools(db)
                 auto_backup(db)
                 global _last_prune
                 if time.time() - _last_prune > 3600:

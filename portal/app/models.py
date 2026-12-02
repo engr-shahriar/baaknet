@@ -495,6 +495,7 @@ class BoraddoNumber(Base):
     status_by: Mapped[str] = mapped_column(String(128), default="")     # "by": user name of the status change
     status_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # "on": date of the status
     channel: Mapped[str] = mapped_column(String(32), default="")      # channel number (digits), v3.1
+    shortcode: Mapped[str] = mapped_column(String(32), default="")    # shortcode (digits), v3.2
     remarks: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(255), default="")   # "<requester> (approved by <approver>)"

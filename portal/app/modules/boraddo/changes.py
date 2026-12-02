@@ -223,7 +223,7 @@ def approve(db: Session, req: BoraddoRequest, user: User, fields: dict | None, n
             rows[it.number] = row
         row.status, row.client, row.status_by, row.remarks = (after["status"], after["client"], after["status_by"],
                                                               after["remarks"])
-        row.channel = after.get("channel", "")
+        row.channel, row.shortcode = after.get("channel", ""), after.get("shortcode", "")
         try:
             row.status_on = parse_date(after["status_on"])
         except PoolError:

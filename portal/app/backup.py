@@ -162,8 +162,13 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         out["boraddo"] = {
             "numbers": [{"number": r.number, "prefix": r.prefix, "status": r.status, "client": r.client,
                          "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks, "channel": r.channel,
+                         "shortcode": r.shortcode,
                          "updated_at": _ts(r.updated_at), "updated_by": r.updated_by}
-                        for r in db.scalars(select(BoraddoNumber).order_by(BoraddoNumber.number))],
+                        # plain Free numbers are left out: the worker generates them again after a restore
+                        for r in db.scalars(select(BoraddoNumber).where(
+                            (BoraddoNumber.status != "free") | (BoraddoNumber.client != "") | (BoraddoNumber.remarks != "")
+                            | (BoraddoNumber.channel != "") | (BoraddoNumber.shortcode != "") | (BoraddoNumber.status_by != "")
+                            | BoraddoNumber.status_on.isnot(None)).order_by(BoraddoNumber.number))],
             "requests": [{**{k: _ts(getattr(q, k)) for k in ("created_at", "requested_by", "source", "status", "fields_json",
                                                              "requested_fields_json", "note", "count", "first_number",
                                                              "last_number", "decided_by", "decided_at", "decision_note")},
@@ -682,12 +687,15 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
             u += 1
         row.status, row.client, row.status_by = r.get("status", "free"), r.get("client", ""), r.get("status_by", "")
         row.remarks, row.updated_by = r.get("remarks", ""), r.get("updated_by", "")
-        row.channel = str(r.get("channel") or "")
+        row.channel, row.shortcode = str(r.get("channel") or ""), str(r.get("shortcode") or "")
         on = r.get("status_on")
         row.status_on = dt.date.fromisoformat(on[:10]) if on else None
         row.updated_at = _dt(r.get("updated_at")) or utcnow()
     db.flush()
     rep.add("boraddo numbers", c, u, d)
+    if replace:  # the plain Free rows went with the delete: let the worker generate the pools again
+        from .core import set_setting
+        set_setting(db, "boraddo_generated", "[]")
     seen = {(q.requested_by, _ts(q.created_at)) for q in db.scalars(select(BoraddoRequest))}
     c = sk = 0
     for r in data.get("requests") or []:

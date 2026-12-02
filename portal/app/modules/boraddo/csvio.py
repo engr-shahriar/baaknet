@@ -11,8 +11,8 @@ from ...core import get_int
 from .pool import (FIELDS, STATUS_LABELS, PoolError, clean_number, clean_value, fix_number, locked, prefix_of, prefixes,
                    rows_for, values_of)
 
-HEADER = ["number", "status", "channel", "client", "by", "on", "remarks"]
-_COLUMN = {"channel": "channel", "ch": "channel", "channel no": "channel", "channel number": "channel", "number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
+HEADER = ["number", "status", "channel", "client", "by", "on", "shortcode", "remarks"]
+_COLUMN = {"shortcode": "shortcode", "short code": "shortcode", "sc": "shortcode", "channel": "channel", "ch": "channel", "channel no": "channel", "channel number": "channel", "number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
            "client": "client", "client name": "client", "by": "status_by", "status by": "status_by", "user": "status_by",
            "on": "status_on", "date": "status_on", "status date": "status_on", "date of status": "status_on",
            "remarks": "remarks", "remark": "remarks", "note": "remarks"}
@@ -26,14 +26,14 @@ def export_rows(rows) -> str:
     w.writerow(HEADER + ["updated_by"])
     for num, r in rows:
         v = values_of(r)
-        w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["channel"], v["client"], v["status_by"], v["status_on"],
+        w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["channel"], v["client"], v["status_by"], v["status_on"], v["shortcode"],
                     v["remarks"], r.updated_by if r is not None else ""])
     return "﻿" + buf.getvalue()   # BOM: Excel opens UTF-8 (Bangla client names) correctly
 
 
 def template() -> str:
-    return "﻿" + ",".join(HEADER) + "\n09609000100,Allotted,1,Example Ltd,,2026-12-03,contract 42\n" \
-                                         "9609000200-9609000209,Prebooked,,Example Ltd,,,reserved for project X\n"
+    return "﻿" + ",".join(HEADER) + "\n09609000100,Allotted,1,Example Ltd,,2026-12-03,16234,contract 42\n" \
+                                         "9609000200-9609000209,Prebooked,,Example Ltd,,,,reserved for project X\n"
 
 
 def parse_import(db: Session, raw: bytes) -> dict:
@@ -51,7 +51,7 @@ def parse_import(db: Session, raw: bytes) -> dict:
     cols = {i: _COLUMN[h] for i, h in enumerate(head) if h in _COLUMN}
     if "number" not in cols.values():
         out["errors"].append("The first line must be a header with a 'number' column, e.g. "
-                             "number,status,channel,client,by,on,remarks (download the template).")
+                             "number,status,channel,client,by,on,shortcode,remarks (download the template).")
         return out
     out["columns"] = [f for f in FIELDS if f in cols.values()]
     unknown = [rows[0][i] for i, h in enumerate(head) if h and h not in _COLUMN and h != "updated_by"]

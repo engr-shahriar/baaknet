@@ -21,7 +21,7 @@ from ...web import PermissionDenied, client_ip, current_user, flash, form_data, 
 from . import changes, csvio
 from .pool import (FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
                    Search, check_prefix, clean_number, clean_value, fix_number, locked, pool_counts, prefix_of,
-                   prefixes, rows_for, save_prefixes, today, values_of)
+                   prefixes, rows_for, save_prefixes, set_generated, stored_count, today, values_of, is_generated)
 
 router = APIRouter(prefix="/boraddo")
 EXPORT_MAX = 1_000_000
@@ -50,10 +50,11 @@ def _search_from(params, pfx) -> tuple[Search | None, str]:
     want = str(params.get("p", "") or "")
     p = next((x for x in pfx if f"{x.prefix}/{x.length}" == want or x.prefix == want), pfx[0])
     filters = {k: params.get(k, "") for k in FILTER_KEYS}
+    shared = sum(x.prefix == p.prefix for x in pfx) > 1
     try:
-        return Search(p, str(params.get("f1", "") or ""), str(params.get("f2", "") or ""), filters), ""
+        return Search(p, str(params.get("f1", "") or ""), str(params.get("f2", "") or ""), filters, shared), ""
     except PoolError as e:
-        return Search(p, "", "", {}), str(e)
+        return Search(p, "", "", {}, shared), str(e)
 
 
 def _query_string(s: Search, **over) -> str:
@@ -95,6 +96,7 @@ def search_page(request: Request, user: User = Depends(_view), db: Session = Dep
     return render(request, "boraddo/search.html", _ctx({
         "prefixes": pfx, "s": s, "res": res, "error": err, "per_page": PER_PAGE,
         "qs": (lambda **o: _query_string(s, **o)) if s else None,
+        "gen": (stored_count(db, s.prefix), s.prefix.size) if s and not is_generated(db, s.prefix) else None,
         "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
         "today": today().isoformat(),
     }))
@@ -379,6 +381,7 @@ def settings_page(request: Request, user: User = Depends(require("boraddo.settin
     pfx = prefixes(db)
     return render(request, "boraddo/settings.html", _ctx({
         "prefixes": pfx, "counts": {f"{p.prefix}/{p.length}": pool_counts(db, p) for p in pfx},
+        "progress": {f"{p.prefix}/{p.length}": stored_count(db, p) for p in pfx},
         "approvers": get_setting(db, "boraddo_approvers"), "self_approve": get_bool(db, "boraddo_self_approve"),
         "max_request": get_int(db, "boraddo_max_request", 10000),
     }))
@@ -393,13 +396,21 @@ async def settings_prefix(request: Request, user: User = Depends(require("boradd
         key = str(data.get("key", ""))
         p = next((x for x in pfx if f"{x.prefix}/{x.length}" == key), None)
         if p is not None:
-            used = db.scalar(select(func.count()).select_from(BoraddoNumber).where(
-                BoraddoNumber.prefix == p.prefix, func.length(BoraddoNumber.number) == p.length)) or 0
+            N = BoraddoNumber
+            mine = [N.prefix == p.prefix, func.length(N.number) == p.length]
+            plain = [N.status == "free", N.client == "", N.remarks == "", N.channel == "", N.shortcode == "",
+                     N.status_by == "", N.status_on.is_(None)]
+            total = db.scalar(select(func.count()).select_from(N).where(*mine)) or 0
+            empty = db.scalar(select(func.count()).select_from(N).where(*mine, *plain)) or 0
+            used = total - empty
             if used and data.get("confirm") != p.prefix:
-                flash(request, f"{p.prefix} has {used} stored number(s). Type the prefix to confirm removal "
-                               "(the stored numbers stay in the database and come back if you add the prefix again).",
+                flash(request, f"{p.prefix} has {used} number(s) with information. Type the prefix to confirm removal "
+                               "(those numbers stay in the database and come back if you add the prefix again).",
                       "warning")
                 return back("/boraddo/settings")
+            from sqlalchemy import delete as _delete
+            db.execute(_delete(N).where(*mine, *plain))   # plain Free rows: generated again if the prefix returns
+            set_generated(db, p, False)
             save_prefixes(db, [x for x in pfx if x != p])
             audit(db, user.email, "boraddo.prefix.delete", p.prefix, f"length {p.length}", module="boraddo",
                   ip=client_ip(request))
@@ -414,10 +425,14 @@ async def settings_prefix(request: Request, user: User = Depends(require("boradd
     from .pool import Prefix
     p = Prefix(p.prefix, p.length, str(data.get("name", "")).strip()[:64])
     save_prefixes(db, pfx + [p])
+    set_generated(db, p, False)
     audit(db, user.email, "boraddo.prefix.add", p.prefix, f"length {p.length}, {p.size:,} numbers", module="boraddo",
           ip=client_ip(request))
     db.commit()
-    flash(request, f"Prefix {p.prefix} added: {p.first} – {p.last} ({p.size:,} numbers).")
+    from .pool import generate_in_background
+    generate_in_background()
+    flash(request, f"Prefix {p.prefix} added: {p.first} – {p.last} ({p.size:,} numbers). All numbers are being "
+                   "generated as Free now (about a minute per million; progress below).")
     return back("/boraddo/settings")
 
 

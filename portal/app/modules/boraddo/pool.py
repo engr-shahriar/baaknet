@@ -12,6 +12,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...core import get_setting, set_setting, to_local
@@ -24,9 +25,10 @@ STATUS_BADGES = {"free": "text-bg-success", "prebooked": "text-bg-warning", "all
 _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "prebook": "prebooked", "pre-book": "prebooked",
                    "booked": "prebooked", "alloted": "allotted", "allot": "allotted", "allocated": "allotted",
                    "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
-FIELDS = ("status", "channel", "client", "status_by", "status_on", "remarks")
-FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "On", "remarks": "Remarks"}
-FIELD_MAX = {"channel": 32, "client": 255, "status_by": 128, "remarks": 2000}
+FIELDS = ("status", "channel", "client", "status_by", "status_on", "shortcode", "remarks")
+FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "On", "shortcode": "Shortcode",
+                "remarks": "Remarks"}
+FIELD_MAX = {"channel": 32, "shortcode": 32, "client": 255, "status_by": 128, "remarks": 2000}
 MAX_SUFFIX = 7          # digits after the prefix: at most 10 million numbers per prefix
 PER_PAGE = (50, 100, 250, 500)
 
@@ -166,10 +168,10 @@ def clean_value(field: str, v) -> str:
         if s is None:
             raise PoolError(f"unknown status '{v}' (Free, Prebooked, Allotted or Discontinued)")
         return s
-    if field == "channel":
+    if field in ("channel", "shortcode"):
         v = re.sub(r"\s", "", str(v or ""))
         if v and not v.isdigit():
-            raise PoolError(f"channel '{v}' must be a number (digits only)")
+            raise PoolError(f"{FIELD_LABELS[field].lower()} '{v}' must be a number (digits only)")
         return v[:32]
     if field == "status_on":
         d = parse_date(v)
@@ -179,9 +181,11 @@ def clean_value(field: str, v) -> str:
 
 def values_of(row: BoraddoNumber | None) -> dict:
     if row is None:
-        return {"status": "free", "channel": "", "client": "", "status_by": "", "status_on": "", "remarks": ""}
+        return {"status": "free", "channel": "", "client": "", "status_by": "", "status_on": "", "shortcode": "",
+                "remarks": ""}
     return {"status": row.status, "channel": row.channel or "", "client": row.client or "", "status_by": row.status_by or "",
-            "status_on": row.status_on.isoformat() if row.status_on else "", "remarks": row.remarks or ""}
+            "status_on": row.status_on.isoformat() if row.status_on else "", "shortcode": row.shortcode or "",
+            "remarks": row.remarks or ""}
 
 
 def rows_for(db: Session, numbers: list[str]) -> dict[str, BoraddoNumber]:
@@ -205,7 +209,7 @@ def locked(db: Session, numbers: list[str]) -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ search
-FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fr")   # number, status, channel, client, by, on, remarks
+FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fsc", "fr")   # number, status, channel, client, by, on, shortcode, remarks
 
 
 @dataclass
@@ -214,6 +218,8 @@ class Search:
     f1: str = ""
     f2: str = ""
     filters: dict | None = None
+
+    shared: bool = False
 
     def __post_init__(self):
         self.filters = {k: str((self.filters or {}).get(k, "") or "").strip() for k in FILTER_KEYS}
@@ -305,7 +311,7 @@ class Search:
     @property
     def free_can_pass(self) -> bool:
         f = self.filters
-        return f["fs"] in ("", "free") and not (f["fch"] or f["fc"] or f["fb"] or f["fo"] or f["fr"])
+        return f["fs"] in ("", "free") and not (f["fch"] or f["fc"] or f["fb"] or f["fo"] or f["fsc"] or f["fr"])
 
     def row_passes(self, row: BoraddoNumber) -> bool:
         f = self.filters
@@ -314,7 +320,8 @@ class Search:
                 return False
         elif f["fs"] and row.status != f["fs"]:
             return False
-        for key, val in (("fch", row.channel), ("fc", row.client), ("fb", row.status_by), ("fr", row.remarks)):
+        for key, val in (("fch", row.channel), ("fc", row.client), ("fb", row.status_by), ("fsc", row.shortcode),
+                         ("fr", row.remarks)):
             if f[key] and f[key].lower() not in (val or "").lower():
                 return False
         if f["fo"] and f["fo"] not in (row.status_on.isoformat() if row.status_on else ""):
@@ -343,7 +350,58 @@ class Search:
         out = sorted(n for n, r in rows.items() if self.row_passes(r) and (not fn or fn in r.number))
         return out, rows
 
+    # --- generated pools: everything is a row, so the database does the work
+    def _where(self, with_filters: bool = True) -> list:
+        from sqlalchemy import func
+        p, c, f = self.prefix, self.crit, self.filters
+        N = BoraddoNumber
+        lo, hi = (p.number(c[1]), p.number(c[2])) if c[0] == "range" else (p.first, p.last)
+        w = [N.number >= lo, N.number <= hi]   # an index range on `number` (it implies the prefix)
+        if self.shared:   # the same prefix also exists with another length
+            w.append(func.length(N.number) == p.length)
+        if c[0] == "contains":
+            w.append(N.number.like(f"{p.prefix}%{c[1]}%"))
+        elif c[0] == "full":
+            w.append(N.number.like(f"%{c[1]}%"))
+        if not with_filters:
+            return w
+        fn = re.sub(r"\D", "", f["fn"])
+        if fn:
+            w.append(N.number.like(f"%{fn}%"))
+        if f["fs"] == "booked":
+            w.append(N.status != "free")
+        elif f["fs"]:
+            w.append(N.status == f["fs"])
+        for key, col in (("fch", N.channel), ("fc", N.client), ("fb", N.status_by), ("fsc", N.shortcode),
+                         ("fr", N.remarks)):
+            if f[key]:
+                w.append(func.lower(col).like("%" + f[key].lower().replace("%", "").replace("_", "") + "%"))
+        if f["fo"]:
+            lo, hi = _date_span(f["fo"])
+            w += [N.status_on >= lo, N.status_on <= hi] if lo else [N.status_on.is_(None), N.status_on.isnot(None)]
+        return w
+
+    def _page_sql(self, db: Session, page: int, per: int) -> dict:
+        from sqlalchemy import func
+        N = BoraddoNumber
+        w = self._where()
+        total = db.scalar(select(func.count()).select_from(N).where(*w)) or 0
+        pages = max(1, -(-total // per))
+        page = min(max(1, page), pages)
+        rows = db.scalars(select(N).where(*w).order_by(N.number).offset((page - 1) * per).limit(per)).all()
+        items = [(r.number, r) for r in rows]
+        lock = locked(db, [n for n, _ in items]) if items else {}
+        counts = {s: 0 for s in STATUSES}
+        pool = 0
+        for st, n in db.execute(select(N.status, func.count()).where(*self._where(False)).group_by(N.status)):
+            counts[st if st in counts else "free"] += n
+            pool += n
+        return {"total": total, "page": page, "pages": pages, "per": per, "items": items, "locked": lock,
+                "counts": counts, "pool": pool}
+
     def page(self, db: Session, page: int = 1, per: int = 100) -> dict:
+        if is_generated(db, self.prefix):
+            return self._page_sql(db, page, per)
         seq, rows = self.result(db)
         total = len(seq)
         pages = max(1, -(-total // per))
@@ -363,11 +421,23 @@ class Search:
 
     def numbers(self, db: Session, limit: int) -> tuple[list[str], int]:
         """Every number of the result (at most `limit`) and the full count."""
+        if is_generated(db, self.prefix):
+            from sqlalchemy import func
+            N = BoraddoNumber
+            w = self._where()
+            total = db.scalar(select(func.count()).select_from(N).where(*w)) or 0
+            return list(db.scalars(select(N.number).where(*w).order_by(N.number).limit(limit))), total
         seq, _ = self.result(db)
         p = self.prefix
         return [p.number(n) for n in seq[:limit]], len(seq)
 
     def iter_rows(self, db: Session, limit: int):
+        if is_generated(db, self.prefix):
+            N = BoraddoNumber
+            q = select(N).where(*self._where()).order_by(N.number).limit(limit).execution_options(yield_per=5000)
+            for r in db.scalars(q):
+                yield r.number, r
+            return
         seq, rows = self.result(db)
         p = self.prefix
         for n in seq[:limit]:
@@ -377,13 +447,128 @@ class Search:
 _CACHE: "OrderedDict[tuple, list[int]]" = OrderedDict()
 
 
+def _date_span(v: str):
+    """'2026' / '2026-12' / '2026-12-03' (or 03/12/2026) -> (first day, last day); (None, None) when not a date."""
+    import calendar
+    v = v.strip()
+    m = re.fullmatch(r"(\d{4})(?:-(\d{1,2}))?", v)
+    try:
+        if m and not m.group(2):
+            y = int(m.group(1))
+            return dt.date(y, 1, 1), dt.date(y, 12, 31)
+        if m:
+            y, mo = int(m.group(1)), int(m.group(2))
+            return dt.date(y, mo, 1), dt.date(y, mo, calendar.monthrange(y, mo)[1])
+        d = parse_date(v)
+        return d, d
+    except (ValueError, PoolError):
+        return None, None
+
+
+# ------------------------------------------------------------------ generation (every number as a Free row)
+def _key(p: Prefix) -> str:
+    return f"{p.prefix}/{p.length}"
+
+
+def generated_keys(db: Session) -> set[str]:
+    try:
+        return set(json.loads(get_setting(db, "boraddo_generated") or "[]"))
+    except ValueError:
+        return set()
+
+
+def is_generated(db: Session, p: Prefix) -> bool:
+    return _key(p) in generated_keys(db)
+
+
+def set_generated(db: Session, p: Prefix, done: bool) -> None:
+    keys = generated_keys(db)
+    (keys.add if done else keys.discard)(_key(p))
+    set_setting(db, "boraddo_generated", json.dumps(sorted(keys)))
+
+
+def stored_count(db: Session, p: Prefix) -> int:
+    from sqlalchemy import func
+    return db.scalar(select(func.count()).select_from(BoraddoNumber).where(
+        BoraddoNumber.prefix == p.prefix, func.length(BoraddoNumber.number) == p.length)) or 0
+
+
+def generate(db: Session, p: Prefix, batch: int = 20000, max_batches: int | None = None) -> int:
+    """Create the missing numbers of a prefix as Free rows, batch by batch (each batch committed).
+    Returns how many were added; marks the prefix generated when it is complete."""
+    from sqlalchemy import insert
+    added = 0
+    done_batches = 0
+    for lo in range(0, p.size, batch):
+        hi = min(p.size, lo + batch) - 1
+        have = set(db.scalars(select(BoraddoNumber.number).where(
+            BoraddoNumber.number >= p.number(lo), BoraddoNumber.number <= p.number(hi),
+            BoraddoNumber.prefix == p.prefix)))
+        if len(have) >= hi - lo + 1:
+            continue
+        now = utcnow()
+        rows = [{"number": p.number(n), "prefix": p.prefix, "status": "free", "client": "", "status_by": "",
+                 "remarks": "", "channel": "", "shortcode": "", "updated_at": now, "updated_by": "generated"}
+                for n in range(lo, hi + 1) if p.number(n) not in have]
+        try:
+            db.execute(insert(BoraddoNumber), rows)
+            db.commit()
+        except IntegrityError:   # the worker and the portal wrote the same batch at once: the other one has it
+            db.rollback()
+            continue
+        added += len(rows)
+        done_batches += 1
+        if max_batches and done_batches >= max_batches:
+            return added
+    if stored_count(db, p) >= p.size:
+        set_generated(db, p, True)
+        db.commit()
+    return added
+
+
+_GEN_LOCK = __import__("threading").Lock()
+_GEN_AGAIN = __import__("threading").Event()
+
+
+def generate_in_background() -> None:
+    """Start generating at once in the portal (the worker would also do it within a few cycles)."""
+    import threading
+
+    _GEN_AGAIN.set()
+
+    def run():
+        if not _GEN_LOCK.acquire(blocking=False):
+            return   # a generation is running: it sees _GEN_AGAIN and goes round once more
+        try:
+            from ...db import SessionLocal
+            while _GEN_AGAIN.is_set():
+                _GEN_AGAIN.clear()
+                with SessionLocal() as db:
+                    generate_all(db)
+        except Exception:  # noqa: BLE001 - the worker retries
+            import logging
+            logging.getLogger("baaknet").exception("Baak Boraddo: generating numbers failed")
+        finally:
+            _GEN_LOCK.release()
+    threading.Thread(target=run, daemon=True, name="boraddo-generate").start()
+
+
+def generate_all(db: Session, max_batches: int | None = None) -> int:
+    n = 0
+    done = generated_keys(db)
+    for p in prefixes(db):
+        if _key(p) not in done:
+            n += generate(db, p, max_batches=max_batches)
+    return n
+
+
 def pool_counts(db: Session, p: Prefix) -> dict:
     """Status counts of a whole prefix (dashboard)."""
     from sqlalchemy import func
     counts = {s: 0 for s in STATUSES}
     stored = 0
-    for status, n in db.execute(select(BoraddoNumber.status, func.count()).where(BoraddoNumber.prefix == p.prefix)
-                                .group_by(BoraddoNumber.status)):
+    for status, n in db.execute(select(BoraddoNumber.status, func.count()).where(
+            BoraddoNumber.prefix == p.prefix, func.length(BoraddoNumber.number) == p.length).group_by(BoraddoNumber.status)):
         counts[status if status in counts else "free"] += n
         stored += n
     counts["free"] += p.size - stored

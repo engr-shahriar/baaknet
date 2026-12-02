@@ -101,6 +101,9 @@ def startup() -> None:
     if "sutra" in config.modules:  # nothing is live in a fresh portal process
         from .modules.sutra.live import mark_stale_ended
         mark_stale_ended()
+    if "boraddo" in config.modules:  # numbers of the allowed prefixes exist as Free rows (fills what is missing)
+        from .modules.boraddo.pool import generate_in_background
+        generate_in_background()
     if config.secret_key.startswith("dev-insecure"):
         log.warning("BAAKNET_SECRET_KEY is not set - sessions are insecure")
     log.info("%s %s started, modules: %s, public URL %s", config.app_name, config.version,
