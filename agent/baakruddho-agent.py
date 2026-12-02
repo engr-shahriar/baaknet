@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.5.0"
+VERSION = "1.7.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -51,6 +51,9 @@ TABLE_CHAINS = {
     "raw": ["PREROUTING", "OUTPUT"],
 }
 CHAIN_NAME_RE = re.compile(r"^BR_[A-Z0-9_]{1,25}$")
+IFACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,14}\+?$")
+IN_CHAINS = ("INPUT", "FORWARD", "PREROUTING")
+OUT_CHAINS = ("OUTPUT", "FORWARD", "POSTROUTING")
 PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?(,\d{1,5}(:\d{1,5})?){0,14}$")
 COMMENT_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
 DEFAULT_SETTINGS = {"poll_seconds": 15, "drop_grace_seconds": 600, "auto_restore": True,
@@ -258,6 +261,13 @@ def validate_desired(desired):
                     if net.version != 4:
                         raise ValueError("IPv6 not supported: %s" % r[key])
                     args += [flag, str(net)]
+            for key, flag, ok in (("in_iface", "-i", IN_CHAINS), ("out_iface", "-o", OUT_CHAINS)):
+                v = r.get(key) or ""
+                if not v:
+                    continue
+                if not IFACE_RE.match(v) or parent not in ok:
+                    raise ValueError("bad %s %r for %s" % (key, v, parent))
+                args += [flag, v]
             proto = r.get("protocol", "all")
             if proto not in ("tcp", "udp", "icmp", "all"):
                 raise ValueError("bad protocol %r" % proto)

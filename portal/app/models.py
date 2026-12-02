@@ -25,6 +25,16 @@ class Role(Base):
     description: Mapped[str] = mapped_column(String(255), default="")
     permissions_json: Mapped[str] = mapped_column(Text, default="[]")
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Who must approve firewall changes made by members of this role: [{"kind": role|email|domain, "value": ...}]
+    # Empty = changes apply without approval.
+    approvers_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    @property
+    def approvers(self) -> list[dict]:
+        try:
+            return [a for a in json.loads(self.approvers_json or "[]") if isinstance(a, dict)]
+        except ValueError:
+            return []
 
     @property
     def permissions(self) -> set[str]:
@@ -166,6 +176,8 @@ class Host(Base):
     os_info: Mapped[str] = mapped_column(String(255), default="")
     agent_version: Mapped[str] = mapped_column(String(32), default="")
     last_change_by: Mapped[str] = mapped_column(String(255), default="")
+    # While a change request is open, the agent keeps getting this (last approved) desired state.
+    held_desired_json: Mapped[str | None] = mapped_column(LongText, nullable=True)
     # Managed INPUT baseline (see agent BR_BASE_TOP_IN / BR_BASE_END_IN)
     baseline_drop: Mapped[str] = mapped_column(String(8), default="auto")  # auto | always | off
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -220,6 +232,8 @@ class ProfileRule(Base):
     dst: Mapped[str] = mapped_column(String(64), default="")
     protocol: Mapped[str] = mapped_column(String(8), default="tcp")
     dport: Mapped[str] = mapped_column(String(128), default="")
+    in_iface: Mapped[str] = mapped_column(String(16), default="")   # -i, empty = any interface
+    out_iface: Mapped[str] = mapped_column(String(16), default="")  # -o, empty = any interface
     rule_date: Mapped[dt.date] = mapped_column(Date)
     reference: Mapped[str] = mapped_column(String(160), default="")
     created_by: Mapped[str] = mapped_column(String(255), default="")
@@ -272,3 +286,47 @@ class HostEvent(Base):
     message: Mapped[str] = mapped_column(String(512), default="")
     details: Mapped[str] = mapped_column(LongText, default="")
     actor: Mapped[str] = mapped_column(String(255), default="")  # who did it (agent: audit/sudo/logins)
+
+
+class ChangeRequest(Base):
+    """Firewall changes on one host by a user whose role needs approval.
+
+    draft    -> changes are being made (held: the agent keeps the last approved rules)
+    pending  -> submitted, approvers emailed
+    approved -> the agent gets the new rules
+    rejected / cancelled -> the host is put back to before_json
+    """
+    __tablename__ = "br_change_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("br_hosts.id", ondelete="CASCADE"), index=True)
+    host: Mapped[Host] = relationship()
+    status: Mapped[str] = mapped_column(String(12), default="draft", index=True)
+    requested_by: Mapped[str] = mapped_column(String(255), default="")
+    approvers_json: Mapped[str] = mapped_column(Text, default="[]")
+    before_json: Mapped[str] = mapped_column(LongText, default="{}")
+    actions_json: Mapped[str] = mapped_column(LongText, default="[]")
+    submitted_hash: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    submitted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[str] = mapped_column(String(255), default="")
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+
+    @property
+    def actions(self) -> list[dict]:
+        try:
+            return json.loads(self.actions_json or "[]")
+        except ValueError:
+            return []
+
+    @property
+    def approvers(self) -> list[dict]:
+        try:
+            return json.loads(self.approvers_json or "[]")
+        except ValueError:
+            return []
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in ("draft", "pending")

@@ -15,9 +15,9 @@
 
 <div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes <code>-j ACCEPT</code> in the profile's sub-chain, in this order)</span></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-<thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
+<thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
 {% for r in p.rules %}
-<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code></td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
+<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code></td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
 <td class="small"><code>/* {{ comment(r) }} */</code></td>
 <td class="text-end text-nowrap">{% if can_edit %}
   <a class="btn btn-outline-secondary btn-sm" href="?edit={{ r.id }}#ruleForm"><i class="bi bi-pencil"></i></a>
@@ -25,7 +25,7 @@
   {{ post_button('/ruddho/profiles/%d/rules/%d/down' % (p.id, r.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
   {{ post_button('/ruddho/profiles/%d/rules/%d/delete' % (p.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this rule?', 'trash') }}
 {% endif %}</td></tr>
-{% else %}<tr><td colspan="9" class="text-secondary text-center py-3">No rules yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="10" class="text-secondary text-center py-3">No rules yet.</td></tr>{% endfor %}
 </tbody></table></div>
 {% if can_edit %}{% set r = edit_rule %}
 <form method="post" action="/ruddho/profiles/{{ p.id }}/rules" class="border-top p-3" id="ruleForm">{{ csrf_field() }}
@@ -39,6 +39,8 @@
     <div class="col-6 col-md-3"><label class="form-label small">Source IP / CIDR *</label><input name="src" class="form-control" required placeholder="203.0.113.10 or 10.0.0.0/24" value="{{ r.src if r else '' }}"></div>
     <div class="col-6 col-md-2"><label class="form-label small">Source port</label><input name="sport" class="form-control" placeholder="any" value="{{ r.sport if r else '' }}"></div>
     <div class="col-6 col-md-3"><label class="form-label small">Destination IP / CIDR</label><input name="dst" class="form-control" placeholder="any" value="{{ r.dst if r else '' }}"></div>
+    <div class="col-6 col-md-2"><label class="form-label small">In interface <span class="text-secondary">(-i)</span></label><input name="in_iface" class="form-control" placeholder="any" maxlength="16" value="{{ r.in_iface if r else '' }}" title="INPUT, FORWARD, PREROUTING. Blank = any interface. eth0, ens192, bond0.100, ppp+"></div>
+    <div class="col-6 col-md-2"><label class="form-label small">Out interface <span class="text-secondary">(-o)</span></label><input name="out_iface" class="form-control" placeholder="any" maxlength="16" value="{{ r.out_iface if r else '' }}" title="OUTPUT, FORWARD, POSTROUTING. Blank = any interface."></div>
     <div class="col-6 col-md-2"><label class="form-label small">Protocol *</label>
       <select name="protocol" class="form-select">{% for pr in protocols %}<option {% if (r.protocol if r else 'tcp') == pr %}selected{% endif %}>{{ pr }}</option>{% endfor %}</select></div>
     <div class="col-6 col-md-2"><label class="form-label small">Destination port *</label><input name="dport" class="form-control" placeholder="22 / 80,443 / 8000:8100" value="{{ r.dport if r else '' }}"></div>
@@ -46,7 +48,7 @@
     <div class="col-12 col-md-4"><label class="form-label small">Reference</label><input name="reference" class="form-control" maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
     <div class="col-12 col-md-2 d-flex align-items-end gap-1"><button class="btn btn-baak w-100">{{ 'Save' if r else 'Add' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}</div>
   </div>
-  <div class="form-text">* required. Destination port is required for tcp/udp. The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
+  <div class="form-text">* required. Destination port is required for tcp/udp. Interfaces: blank = any; <code>-i</code> works in INPUT / FORWARD / PREROUTING, <code>-o</code> in OUTPUT / FORWARD / POSTROUTING; <code>ppp+</code> matches every ppp interface. Hosts need agent 1.7.0 or newer for interface rules (older agents skip them). The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
 </form>
 <script>window.TABLE_CHAINS = {{ tables|tojson }};</script>
 {% endif %}
@@ -82,4 +84,5 @@
     </form>{% endif %}
   </div></div></div>
 </div>
+<div class="mt-3">{% if gc %}{% include "ruddho/_grants.html" %}{% endif %}</div>
 {% endblock %}

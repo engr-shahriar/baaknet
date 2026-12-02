@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/ruddho/access" class="small">&larr; Host groups &amp; access</a>
+<h1 class="h4"><i class="bi bi-collection"></i> Host group {{ g.name }}</h1>
+<p class="text-secondary small">{{ g.description }}</p>
+<div class="row g-3">
+<div class="col-lg-5"><div class="card mb-3"><div class="card-header">Hosts ({{ g.hosts|length }})</div>
+<form method="post" action="/ruddho/access/groups" class="p-3">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
+  <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
+  <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
+  <select name="host_ids[]" class="form-select form-select-sm mb-2" multiple size="10">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+  <button class="btn btn-baak btn-sm">Save group</button></form></div></div>
+<div class="col-lg-7">{% include "ruddho/_grants.html" %}</div>
+</div>
+{% endblock %}

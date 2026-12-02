@@ -23,6 +23,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.profiles.delete": ("Baak Ruddho", "Delete whitelist profiles"),
     "ruddho.apply": ("Baak Ruddho", "Apply / remove / push / disable profiles on ALL target hosts"),
     "ruddho.access.manage": ("Baak Ruddho", "Manage host groups and scoped access grants (who may apply/edit which profiles on which hosts)"),
+    "ruddho.approvals.manage": ("Baak Ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
 }
 
 DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {

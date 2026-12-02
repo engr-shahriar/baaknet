@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/ruddho/approvals" class="small">&larr; Change approvals</a>
+<h1 class="h4">Change request #{{ r.id }} &middot; <a href="/ruddho/hosts/{{ host.id }}">{{ host.name }}</a> <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small>
+<span class="badge text-bg-{{ {'draft':'secondary','pending':'warning','approved':'success','rejected':'danger','cancelled':'light'}[r.status] }}">{{ r.status }}</span></h1>
+<p class="small text-secondary mb-3">Requested by <b>{{ r.requested_by }}</b> on {{ r.created_at.strftime('%Y-%m-%d %H:%M') }} UTC.
+Approvers: {% for a in r.approvers %}<code>{{ a.kind }}:{{ a.value }}</code> {% endfor %}{% if approvers %}(emails: {{ approvers|join(', ') }}){% endif %}.
+{% if r.decided_by %}<br>{{ r.status|capitalize }} by <b>{{ r.decided_by }}</b> on {{ r.decided_at.strftime('%Y-%m-%d %H:%M') }} UTC{% if r.decision_note %}: <i>{{ r.decision_note }}</i>{% endif %}.{% endif %}</p>
+
+{% if r.status == 'draft' %}<div class="alert alert-secondary">Draft: the changes below are held; {{ host.name }} keeps its current rules. Submit it to email the approvers{% if not can_submit %} (the requester or someone who may apply on this host can submit){% endif %}. Drafts are also submitted automatically after a few quiet minutes.</div>{% endif %}
+{% if changed_since_submit %}<div class="alert alert-warning">The host's changes differ from what was emailed. This page shows the current version.</div>{% endif %}
+
+<div class="card mb-3"><div class="card-header">Changes ({{ r.actions|length }})</div>
+<ul class="list-group list-group-flush small">{% for a in r.actions %}<li class="list-group-item"><span class="text-secondary">{{ a.ts|replace('T',' ') }}</span> <b>{{ a.by }}</b>: {{ a.text }}</li>{% else %}<li class="list-group-item text-secondary">No changes yet.</li>{% endfor %}</ul></div>
+
+{% if r.is_open %}
+<div class="d-flex flex-wrap gap-2 mb-3">
+{% if can_submit %}<form method="post" action="/ruddho/approvals/{{ r.id }}/submit">{{ csrf_field() }}<button class="btn btn-baak"><i class="bi bi-send"></i> Submit for approval</button></form>{% endif %}
+{% if can_approve %}
+<form method="post" action="/ruddho/approvals/{{ r.id }}/approve" class="d-flex gap-2">{{ csrf_field() }}<input type="hidden" name="hash" value="{{ hash }}">
+  <input name="note" class="form-control" placeholder="note (optional)" maxlength="1000"><button class="btn btn-success text-nowrap"><i class="bi bi-check-lg"></i> Approve</button></form>
+<form method="post" action="/ruddho/approvals/{{ r.id }}/reject" class="d-flex gap-2" onsubmit="return confirm('Reject and put the host back as it was?')">{{ csrf_field() }}
+  <input name="note" class="form-control" placeholder="reason" maxlength="1000"><button class="btn btn-outline-danger text-nowrap"><i class="bi bi-x-lg"></i> Reject</button></form>
+{% elif r.status == 'pending' %}<div class="small text-secondary align-self-center">Waiting for an approver.{% if r.requested_by == user.email %} You cannot approve your own request.{% endif %}</div>{% endif %}
+{% if can_discard and not can_approve %}<form method="post" action="/ruddho/approvals/{{ r.id }}/discard" onsubmit="return confirm('Discard these changes and put the host back as it was?')">{{ csrf_field() }}<button class="btn btn-outline-secondary"><i class="bi bi-trash"></i> Discard changes</button></form>{% endif %}
+</div>
+<div class="card mb-3"><div class="card-header">Difference in iptables <span class="small text-secondary">(- now on the host, + after approval)</span></div>
+<pre class="m-0 p-3 small bg-body-tertiary" style="max-height:420px;overflow:auto">{% for line in diff.splitlines() %}<span class="{{ 'text-success' if line.startswith('+') and not line.startswith('+++') else ('text-danger' if line.startswith('-') and not line.startswith('---') else '') }}">{{ line }}</span>
+{% endfor %}</pre></div>
+<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#exp" role="button"><i class="bi bi-file-earmark-code"></i> Complete iptables-save after approval (expected)</div>
+<div class="collapse show" id="exp"><pre class="m-0 p-3 small bg-body-tertiary" style="max-height:600px;overflow:auto">{{ expected }}</pre></div></div>
+{% endif %}
+{% endblock %}

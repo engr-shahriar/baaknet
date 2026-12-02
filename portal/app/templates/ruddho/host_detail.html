@@ -21,6 +21,15 @@
 <div class="alert alert-secondary d-flex justify-content-between align-items-center">No agent enrolled yet.
 {{ post_button('/ruddho/hosts/%d/enroll-token' % host.id, 'Generate enrollment command', 'btn-baak btn-sm') }}</div>
 {% endif %}
+{% if change_req %}
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2"><div><i class="bi bi-hourglass-split"></i>
+<b>Change request #{{ change_req.id }}</b> ({{ change_req.status }}, by {{ change_req.requested_by }}): {{ change_req.actions|length }} change(s) held for approval.
+The agent keeps the last approved rules until it is approved. The profile list below already shows the requested state.</div>
+<a class="btn btn-sm btn-dark" href="/ruddho/approvals/{{ change_req.id }}">{{ 'Review / submit' if change_req.status == 'draft' else 'Open request' }}</a></div>
+{% endif %}
+{% if iface_skipped %}
+<div class="alert alert-warning small"><i class="bi bi-exclamation-triangle"></i> {{ iface_skipped }} rule(s) with an in/out interface are <b>not applied</b> on this host: its agent is {{ host.agent_version }}, interface rules need agent 1.7.0 or newer. Upgrade the agent (README §9).</div>
+{% endif %}
 
 <div class="row g-3 mb-3">
   <div class="col-lg-5"><div class="card h-100"><div class="card-header">Agent status</div><div class="card-body small">
@@ -119,4 +128,5 @@
   {% if 'ruddho.hosts.manage' in perms %}{{ post_button('/ruddho/hosts/%d/delete' % host.id, 'Delete host', 'btn-outline-danger btn-sm', 'Delete this host from the portal?') }}{% endif %}
 </div></div></div>
 {% endif %}
+{% if gc %}{% include "ruddho/_grants.html" %}{% endif %}
 {% endblock %}

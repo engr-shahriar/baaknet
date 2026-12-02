@@ -78,7 +78,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                            if (secrets or s.key not in SECRET_SETTINGS) and s.key != "auto_backup_last"}
     if "roles" in sections:
         out["roles"] = [{"name": r.name, "description": r.description, "permissions": sorted(r.permissions),
-                         "is_system": r.is_system} for r in db.scalars(select(Role).order_by(Role.name))]
+                         "is_system": r.is_system, "approvers": r.approvers} for r in db.scalars(select(Role).order_by(Role.name))]
     if "users" in sections:
         out["users"] = [{
             "email": u.email, "name": u.name, "role": u.role.name if u.role else None,
@@ -95,7 +95,8 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
             "enabled": bool(p.enabled), "created_by": p.created_by, "created_at": _ts(p.created_at),
             "updated_by": p.updated_by, "updated_at": _ts(p.updated_at),
             "rules": [{"table": r.table_name, "chain": r.chain, "src": r.src, "sport": r.sport, "dst": r.dst,
-                       "protocol": r.protocol, "dport": r.dport, "date": _ts(r.rule_date), "reference": r.reference,
+                       "protocol": r.protocol, "dport": r.dport, "in_iface": r.in_iface, "out_iface": r.out_iface,
+                       "date": _ts(r.rule_date), "reference": r.reference,
                        "created_by": r.created_by} for r in p.rules],
             "editors": [{"kind": e.kind, "value": e.value} for e in p.editors],
         } for p in db.scalars(select(Profile).order_by(Profile.name))]
@@ -256,6 +257,8 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 u += 1
             role.description = r.get("description", "")
             role.permissions = r.get("permissions") or []
+            if "approvers" in r:
+                role.approvers_json = json.dumps(r.get("approvers") or [])
         db.flush()
         rep.add("roles", c, u)
         if replace:
@@ -354,7 +357,8 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                     vals = validate_rule({"table_name": rr.get("table", "filter"), "chain": rr.get("chain", "INPUT"),
                                           "src": rr.get("src", ""), "sport": rr.get("sport", ""),
                                           "dst": rr.get("dst", ""), "protocol": rr.get("protocol", "tcp"),
-                                          "dport": rr.get("dport", ""), "rule_date": rr.get("date", ""),
+                                          "dport": rr.get("dport", ""), "in_iface": rr.get("in_iface", ""),
+                                          "out_iface": rr.get("out_iface", ""), "rule_date": rr.get("date", ""),
                                           "reference": rr.get("reference", "")})
                 except RuleError as exc:
                     rep.warn(f"profile {r['name']} rule {i}: {exc}")

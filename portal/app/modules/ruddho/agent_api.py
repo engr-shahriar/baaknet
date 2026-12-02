@@ -22,6 +22,7 @@ from ...config import config
 from ...core import get_bool, get_int, get_setting, queue_alert, queue_email
 from ...db import get_db
 from ...models import Host, HostEvent, utcnow
+from .approvals import held_desired
 from .rules import build_desired
 
 router = APIRouter()
@@ -152,7 +153,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
 
     resp = {"revision": host.desired_revision, "settings": agent_settings(db)}
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
-        resp["desired"] = build_desired(host)
+        # while a change request is open the agent keeps the last approved state
+        resp["desired"] = held_desired(host) or build_desired(host)
     return resp
 
 

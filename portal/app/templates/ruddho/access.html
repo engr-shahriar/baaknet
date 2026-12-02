@@ -10,7 +10,7 @@ for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i
 <div class="card mb-3"><div class="card-header">Host groups</div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
 {% for g in groups %}
-<tr><td><b>{{ g.name }}</b><div class="small text-secondary">{{ g.description }}</div>
+<tr><td><a href="/ruddho/groups/{{ g.id }}" class="fw-bold">{{ g.name }}</a><div class="small text-secondary">{{ g.description }}</div>
   <div>{% for h in g.hosts %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> {% else %}<span class="small text-secondary">no hosts</span>{% endfor %}</div></td>
 <td class="text-end text-nowrap"><a class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" href="#g{{ g.id }}"><i class="bi bi-pencil"></i></a>
   {{ post_button('/ruddho/access/groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete this group and the access grants that use it?', 'trash') }}</td></tr>

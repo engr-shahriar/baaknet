@@ -15,6 +15,7 @@ from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
 from .modules.ruddho import agent_api as ruddho_agent_api
+from .modules.ruddho import approvals as ruddho_approvals
 from .modules.ruddho import routes as ruddho_routes
 from .rbac import seed_roles
 from .web import NAV, NAV_PERM_HOOKS, LoginRequired, PermissionDenied, render
@@ -33,6 +34,7 @@ app.include_router(backup_routes.router)
 # ---- Module 1: Baak Ruddho
 app.include_router(ruddho_routes.router)
 app.include_router(ruddho_agent_api.router)
+app.include_router(ruddho_approvals.router)
 
 
 def _ruddho_scoped(user) -> set[str]:
@@ -48,6 +50,7 @@ NAV.extend([
     {"section": "Baak Ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
     {"section": "Baak Ruddho", "label": "Whitelist profiles", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
     {"section": "Baak Ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
+    {"section": "Baak Ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
     {"section": "Baak Ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
     {"section": "Baak Ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     {"section": "Administration", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
@@ -82,6 +85,9 @@ async def security_headers(request: Request, call_next):
 async def _login_required(request: Request, exc: LoginRequired):
     if request.url.path.startswith("/api/"):
         return JSONResponse({"detail": "login required"}, 401)
+    if request.method == "GET" and request.url.path not in ("/", "/login"):
+        # e.g. the approval link in an email: come back here after signing in
+        request.session["next"] = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     return RedirectResponse("/login", 303)
 
 

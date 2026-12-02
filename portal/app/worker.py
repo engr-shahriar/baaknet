@@ -37,6 +37,8 @@ def auto_push(db) -> None:
     minutes = get_int(db, "auto_push_minutes", 0)
     if minutes <= 0:
         return
+    from .models import User
+    from .modules.ruddho.approvals import begin_change, record_change
     from .modules.ruddho.rules import profile_snapshot
     quiet = utcnow() - dt.timedelta(minutes=minutes)
     for p in db.scalars(select(Profile).where(Profile.updated_at <= quiet)):
@@ -44,13 +46,21 @@ def auto_push(db) -> None:
         if not stale or not p.rules:
             continue
         snap = json.dumps(profile_snapshot(p))
+        editor = db.scalar(select(User).where(User.email == p.updated_by))
         for a in stale:
+            begin_change(db, a.host, editor)  # held for approval when the editor's role needs it
             a.snapshot_json, a.applied_version = snap, p.version
             a.applied_by, a.applied_at = f"{p.updated_by} (auto-push)", utcnow()
-            a.host.desired_revision += 1
-            a.host.last_change_by = f"{p.updated_by} (auto-push of {p.name} v{p.version})"
+            record_change(db, a.host, f"{p.updated_by} (auto-push)", f"auto-push v{p.version} of profile {p.name}")
         log.info("auto-pushed %s v%d to %d host(s)", p.name, p.version, len(stale))
     db.commit()
+
+
+def auto_submit(db) -> None:
+    from .modules.ruddho.approvals import auto_submit as _auto_submit
+    n = _auto_submit(db)
+    if n:
+        log.info("submitted %d change request(s) for approval", n)
 
 
 def auto_backup(db) -> None:
@@ -85,6 +95,7 @@ def main() -> None:
             with SessionLocal() as db:
                 check_offline(db)
                 auto_push(db)
+                auto_submit(db)
                 auto_backup(db)
                 n = process_outbox(db)
                 if n:

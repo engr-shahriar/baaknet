@@ -73,9 +73,18 @@ def login_user(request: Request, db: Session, email: str, name: str = "", pictur
     user.last_login = utcnow()
     audit(db, email, "login", email, method, ip=client_ip(request))
     db.commit()
+    nxt = request.session.get("next", "")
     request.session.clear()
     request.session["uid"] = user.id
+    if isinstance(nxt, str) and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
+        request.session["next"] = nxt
     return user
+
+
+def after_login(request: Request) -> RedirectResponse:
+    """Go to the page the user wanted before signing in (local paths only), else the dashboard."""
+    nxt = request.session.pop("next", "") or "/"
+    return RedirectResponse(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/", 303)
 
 
 @router.get("/login")
@@ -108,7 +117,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
         flash(request, f"{email} is not allowed to sign in. Ask a superadmin to allow your email or domain.",
               "danger")
         return RedirectResponse("/login", 303)
-    return RedirectResponse("/", 303)
+    return after_login(request)
 
 
 @router.post("/auth/local")
@@ -141,7 +150,7 @@ async def local_login(request: Request, db: Session = Depends(get_db)):
         flash(request, "Invalid email / username or password.", "danger")
         return RedirectResponse("/login", 303)
     limiter.reset(keys[1])
-    return RedirectResponse("/", 303)
+    return after_login(request)
 
 
 @router.get("/logout")

@@ -21,6 +21,10 @@ CHAIN_ABBR = {"INPUT": "IN", "OUTPUT": "OUT", "FORWARD": "FWD", "PREROUTING": "P
 PROTOCOLS = ["tcp", "udp", "icmp", "all"]
 CHAIN_PREFIX = "BR_"
 SLUG_MAX = 18  # BR_ + 18 + _POST = 26 <= 28 (iptables chain name limit)
+IFACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,14}\+?$")  # eth0, ens192, bond0.100, ppp+
+IN_CHAINS = {"INPUT", "FORWARD", "PREROUTING"}     # chains where -i (in-interface) is allowed
+OUT_CHAINS = {"OUTPUT", "FORWARD", "POSTROUTING"}  # chains where -o (out-interface) is allowed
+IFACE_AGENT_MIN = (1, 7, 0)  # first agent version that understands in_iface / out_iface
 PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?$")
 REF_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
 
@@ -78,6 +82,33 @@ def clean_reference(value: str) -> str:
     return re.sub(r"\s+", " ", v)[:120]
 
 
+def norm_iface(value: str, label: str) -> str:
+    v = (value or "").strip()
+    if v.lower() in ("", "any", "*"):
+        return ""
+    if not IFACE_RE.match(v):
+        raise RuleError(f"{label}: '{v}' is not a valid interface name (e.g. eth0, ens192, bond0.100, ppp+).")
+    return v
+
+
+def agent_supports_iface(host) -> bool:
+    try:
+        return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= IFACE_AGENT_MIN
+    except ValueError:
+        return False
+
+
+def iface_rules_skipped(host) -> int:
+    """Interface rules an old agent (< 1.7.0) does not get (shown as a warning on the host page)."""
+    if agent_supports_iface(host) or not host.agent_version:
+        return 0
+    n = 0
+    for hp in host.assignments:
+        if hp.active:
+            n += sum(1 for r in json.loads(hp.snapshot_json or "[]") if r.get("in_iface") or r.get("out_iface"))
+    return n
+
+
 def validate_rule(form: dict) -> dict:
     table = form.get("table_name", "filter")
     chain = form.get("chain", "INPUT")
@@ -97,13 +128,19 @@ def validate_rule(form: dict) -> dict:
             raise RuleError("Destination port is required for tcp/udp.")
     elif sport or dport:
         raise RuleError("Ports can only be used with tcp or udp.")
+    in_iface = norm_iface(form.get("in_iface", ""), "In interface")
+    out_iface = norm_iface(form.get("out_iface", ""), "Out interface")
+    if in_iface and chain not in IN_CHAINS:
+        raise RuleError(f"In interface (-i) cannot be used in {chain}; use it in INPUT, FORWARD or PREROUTING.")
+    if out_iface and chain not in OUT_CHAINS:
+        raise RuleError(f"Out interface (-o) cannot be used in {chain}; use it in OUTPUT, FORWARD or POSTROUTING.")
     raw_date = (form.get("rule_date") or "").strip()
     try:
         rule_date = dt.date.fromisoformat(raw_date) if raw_date else dt.date.today()
     except ValueError as exc:
         raise RuleError("Date must be YYYY-MM-DD.") from exc
     return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst,
-            "sport": sport, "dport": dport, "rule_date": rule_date,
+            "sport": sport, "dport": dport, "in_iface": in_iface, "out_iface": out_iface, "rule_date": rule_date,
             "reference": clean_reference(form.get("reference", ""))}
 
 
@@ -119,13 +156,15 @@ def rule_comment(rule) -> str:
 def profile_snapshot(profile) -> list[dict]:
     return [{
         "table": r.table_name, "chain": r.chain, "protocol": r.protocol, "src": r.src, "dst": r.dst,
-        "sport": r.sport, "dport": r.dport, "comment": rule_comment(r),
+        "sport": r.sport, "dport": r.dport, "in_iface": r.in_iface or "", "out_iface": r.out_iface or "",
+        "comment": rule_comment(r),
     } for r in profile.rules]
 
 
 def build_desired(host) -> dict:
     """Desired managed chains for a host, in apply order (first profile = first jump)."""
     chains: list[dict] = []
+    iface_ok = agent_supports_iface(host)
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
         if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
             continue
@@ -137,7 +176,11 @@ def build_desired(host) -> dict:
             chains.append({
                 "table": table, "parent": parent, "name": chain_name(hp.profile.slug, parent),
                 "profile": hp.profile.name,
-                "rules": [{k: r[k] for k in ("protocol", "src", "dst", "sport", "dport", "comment")} for r in rs],
+                # An agent older than 1.7.0 ignores in/out interface and would accept on EVERY interface,
+                # so interface rules are held back from it (narrower, never wider than intended).
+                "rules": [{k: r.get(k, "") for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport",
+                                                     "dport", "comment")}
+                          for r in rs if iface_ok or not (r.get("in_iface") or r.get("out_iface"))],
             })
     return {"chains": chains, "baseline": {
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
@@ -202,6 +245,10 @@ def render_args(r: dict) -> list[str]:
         a += ["-s", r["src"]]
     if r.get("dst"):
         a += ["-d", r["dst"]]
+    if r.get("in_iface"):
+        a += ["-i", r["in_iface"]]
+    if r.get("out_iface"):
+        a += ["-o", r["out_iface"]]
     if r.get("protocol") and r["protocol"] != "all":
         a += ["-p", r["protocol"]]
     for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
@@ -212,3 +259,139 @@ def render_args(r: dict) -> list[str]:
                 a += [single, r[key]]
     a += ["-m", "comment", "--comment", f'"{r["comment"]}"', "-j", "ACCEPT"]
     return a
+
+
+# ------------------------------------------------------------------ expected iptables-save (approvals)
+CATCHALL_RE = re.compile(r'^-A \S+( -m comment --comment ("[^"]*"|\S+))? -j (DROP|REJECT)( --reject-with \S+)?\s*$')
+BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
+
+
+def _save_args(r: dict) -> str:
+    """One profile rule the way iptables-save prints it (approximately)."""
+    a = []
+    for key, flag in (("src", "-s"), ("dst", "-d")):
+        if r.get(key) and str(ipaddress.ip_network(r[key], strict=False)) != "0.0.0.0/0":
+            a += [flag, str(ipaddress.ip_network(r[key], strict=False))]
+    if r.get("in_iface"):
+        a += ["-i", r["in_iface"]]
+    if r.get("out_iface"):
+        a += ["-o", r["out_iface"]]
+    proto = r.get("protocol") or "all"
+    if proto != "all":
+        a += ["-p", proto]
+    for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
+        if r.get(key):
+            a += (["-m", "multiport", multi, r[key]] if "," in r[key] else ["-m", proto, single, r[key]])
+    if r.get("comment"):
+        a += ["-m", "comment", "--comment", f'"{r["comment"]}"']
+    return " ".join(a + ["-j", "ACCEPT"])
+
+
+def _parse_save(text: str) -> tuple[list[str], dict]:
+    order, tables, cur = [], {}, None
+    for line in (text or "").splitlines():
+        line = line.rstrip()
+        if line.startswith("*"):
+            cur = line[1:].strip()
+            order.append(cur)
+            tables[cur] = {"decl": [], "rules": []}
+        elif cur and line.startswith(":"):
+            tables[cur]["decl"].append(re.sub(r"\[\d+:\d+\]", "[0:0]", line))
+        elif cur and line.startswith("-A "):
+            tables[cur]["rules"].append(line)
+    return order, tables
+
+
+def expected_save(host, desired: dict | None = None) -> str:
+    """The host's iptables-save as it should look once `desired` is applied: the last ruleset the agent
+    reported, with every Baak Ruddho chain and jump replaced by the desired ones. An approximation of
+    what the agent does (same placement rules), used for approval emails and the approval page."""
+    desired = desired if desired is not None else build_desired(host)
+    order, tables = _parse_save(host.last_ruleset or "")
+    head = ["# Expected iptables-save for %s after the change (based on the ruleset the agent last reported)"
+            % host.name]
+    if not order:
+        head.append("# The agent has not reported a ruleset yet: only the Baak Ruddho part is shown.")
+    portal_top = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP} ")
+                  and "Baak SAL portal" in l]
+    portal_out = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP_OUT} ")]
+    for t in tables.values():  # strip everything managed
+        t["decl"] = [d for d in t["decl"] if not d.startswith(":BR_")]
+        t["rules"] = [r for r in t["rules"] if not r.split()[1].startswith("BR_")
+                      and not re.search(r"\s-[jg]\s+BR_", r)]
+
+    def tbl(name):
+        if name not in tables:
+            order.append(name)
+            builtin = TABLE_CHAINS.get(name, [])
+            tables[name] = {"decl": [f":{c} ACCEPT [0:0]" for c in builtin], "rules": []}
+        return tables[name]
+
+    def insert_jump(t, parent, name):
+        rules = t["rules"]
+        idx = [i for i, r in enumerate(rules) if r.split()[1] == parent]
+        drop = next((i for i in idx if CATCHALL_RE.match(r"%s" % rules[i])), None)
+        line = f"-A {parent} -j {name}"
+        if drop is not None:
+            rules.insert(drop, line)
+        elif idx:
+            rules.insert(idx[-1] + 1, line)
+        else:
+            rules.append(line)
+
+    b = desired.get("baseline") or {}
+    tag = '-m comment --comment "Baak Ruddho baseline"'
+    top = portal_top[:] or [f'-A {BASE_TOP} -s <portal IP> -m comment --comment "Baak SAL portal" -j ACCEPT']
+    if b.get("loopback"):
+        top.append(f"-A {BASE_TOP} -i lo {tag} -j ACCEPT")
+    if b.get("established"):
+        top.append(f"-A {BASE_TOP} -m conntrack --ctstate RELATED,ESTABLISHED {tag} -j ACCEPT")
+    if b.get("icmp"):
+        top.append(f"-A {BASE_TOP} -p icmp {tag} -j ACCEPT")
+    f = tbl("filter")
+    body: dict[str, list[str]] = {}
+    f["decl"].append(f":{BASE_TOP} - [0:0]")
+    body.setdefault("filter", []).extend(top)
+    f["decl"].append(f":{BASE_TOP_OUT} - [0:0]")
+    body["filter"].extend(portal_out or [f'-A {BASE_TOP_OUT} -d <portal IP> -p tcp -m tcp --dport <portal port> '
+                                         f'-m comment --comment "Baak SAL portal" -j ACCEPT'])
+    for c in desired.get("chains", []):
+        t = tbl(c["table"])
+        t["decl"].append(f":{c['name']} - [0:0]")
+        body.setdefault(c["table"], []).extend(f"-A {c['name']} {_save_args(r)}" for r in c["rules"])
+        insert_jump(t, c["parent"], c["name"])
+    f["rules"].insert(0, f"-A OUTPUT -j {BASE_TOP_OUT}")
+    f["rules"].insert(0, f"-A INPUT -j {BASE_TOP}")
+    mode = b.get("drop_mode", "off")
+    if mode in ("auto", "always"):
+        own_drop = any(d.startswith(":INPUT DROP") for d in f["decl"]) or any(
+            r.split()[1] == "INPUT" and CATCHALL_RE.match(r) for r in f["rules"])
+        if mode == "always" or not own_drop:
+            f["decl"].append(f":{BASE_END} - [0:0]")
+            body["filter"].append(f'-A {BASE_END} -m comment --comment "Baak Ruddho default DROP" -j DROP')
+            f["rules"].append(f"-A INPUT -j {BASE_END}")
+    out = head[:]
+    for name in order:
+        t = tables[name]
+        out.append(f"*{name}")
+        out += t["decl"]
+        rank = {d[1:].split()[0]: i for i, d in enumerate(t["decl"])}
+        rules = t["rules"] + body.get(name, [])  # iptables-save lists rules chain by chain
+        out += sorted(rules, key=lambda r: rank.get(r.split()[1], len(rank)))
+        out.append("COMMIT")
+    return "\n".join(out) + "\n"
+
+
+def current_save(host) -> str:
+    """Last reported ruleset, counters zeroed and comments dropped (for diffs)."""
+    lines = []
+    for line in (host.last_ruleset or "").splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        lines.append(re.sub(r"\[\d+:\d+\]", "[0:0]", line.rstrip()))
+    return "\n".join(lines) + "\n"
+
+
+def desired_hash(host) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(build_desired(host), sort_keys=True).encode()).hexdigest()

@@ -1,6 +1,8 @@
 """Core portal pages: dashboard, login allowlist, users, roles, settings, audit."""
 from __future__ import annotations
 
+import json
+
 import re
 
 from fastapi import APIRouter, Depends, Request
@@ -305,7 +307,8 @@ def role_edit_page(request: Request, rid: int, user: User = Depends(require("rol
     groups: dict[str, list] = {}
     for key, (group, desc) in PERMISSIONS.items():
         groups.setdefault(group, []).append((key, desc))
-    return render(request, "role_edit.html", {"role": role, "groups": groups})
+    return render(request, "role_edit.html", {"role": role, "groups": groups,
+                                              "all_roles": db.scalars(select(Role).order_by(Role.name)).all()})
 
 
 @router.post("/admin/roles/save")
@@ -332,7 +335,29 @@ async def role_save(request: Request, user: User = Depends(require("roles.manage
         db.add(role)
     role.name, role.description = name, data.get("description", "").strip()
     role.permissions = perms
-    audit(db, user.email, "role.save", name, ",".join(sorted(perms)), ip=client_ip(request))
+    approvers, bad = [], []
+    for line in str(data.get("approvers", "")).replace(",", "\n").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        kind, sep, value = line.partition(":")
+        kind, value = kind.strip().lower(), value.strip()
+        if not sep or kind not in ("role", "email", "domain") or not value:
+            bad.append(line)
+            continue
+        if kind != "role":
+            value = value.lower().lstrip("@")
+        if kind == "role" and value == name:
+            bad.append(line + " (a role cannot approve itself)")
+            continue
+        approvers.append({"kind": kind, "value": value})
+    if bad:
+        flash(request, "Approver lines ignored (use role:Name, email:user@x.com or domain:x.com): " + "; ".join(bad),
+              "warning")
+    role.approvers_json = json.dumps(approvers)
+    audit(db, user.email, "role.save", name, ",".join(sorted(perms))
+          + (" approvers=" + ",".join(f"{a['kind']}:{a['value']}" for a in approvers) if approvers else ""),
+          ip=client_ip(request))
     db.commit()
     flash(request, f"Role '{name}' saved.")
     return back("/admin/roles")
@@ -359,6 +384,7 @@ SETTINGS_FORM = [
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
         ("auto_push_minutes", "Auto-push edited profiles to their hosts after (minutes, 0 = only manual Push)", "number"),
+        ("approval_submit_minutes", "Submit held change requests for approval automatically after (quiet minutes, 0 = only by the Submit button)", "number"),
         ("email_timezone", "Time zone used in emails (e.g. Asia/Dhaka, UTC)", "text"),
         ("email_subject_template", "Email subject", "template"),
         ("email_body_template", "Email body", "textarea"),

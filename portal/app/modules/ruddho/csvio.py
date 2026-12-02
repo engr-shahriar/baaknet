@@ -4,7 +4,7 @@ hosts.csv     name, ip, description, groups, profiles, baseline_drop, accept_est
               groups   = "Softswitches;Dhaka"         (created if missing, needs ruddho.access.manage)
               profiles = "Web Servers;!Customer SIP"  (in order; "!" = applied but disabled on this host)
 groups.csv    name, description, hosts            hosts = "web-01;web-02"
-profiles.csv  profile, description, enabled, table, chain, src, sport, dst, protocol, dport, date, reference
+profiles.csv  profile, description, enabled, table, chain, src, sport, dst, in_iface, out_iface, protocol, dport, date, reference
               one row per rule; a profile without rules = one row with empty rule columns
 Lists inside a cell are separated by ";" (or "|"). Booleans: yes/no, true/false, 1/0.
 """
@@ -19,14 +19,15 @@ from sqlalchemy.orm import Session
 
 from ...models import Host, HostGroup, HostProfile, Profile, ProfileRule, User, utcnow
 from .access import Access
+from .approvals import begin_change, drop_if_empty, record_change
 from .rules import RuleError, make_slug, profile_snapshot, validate_rule
 
 COLUMNS = {
     "hosts": ["name", "ip", "description", "groups", "profiles", "baseline_drop", "accept_established",
               "accept_loopback", "accept_icmp"],
     "groups": ["name", "description", "hosts"],
-    "profiles": ["profile", "description", "enabled", "table", "chain", "src", "sport", "dst", "protocol", "dport",
-                 "date", "reference"],
+    "profiles": ["profile", "description", "enabled", "table", "chain", "src", "sport", "dst", "in_iface",
+                 "out_iface", "protocol", "dport", "date", "reference"],
 }
 
 
@@ -82,10 +83,10 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = []
         for p in profiles:
             if not p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 9)
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 11)
             for r in p.rules:
                 rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.sport, r.dst,
-                             r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
+                             r.in_iface, r.out_iface, r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
         return _csv(rows, COLUMNS["profiles"])
     raise ValueError("unknown export type")
 
@@ -177,6 +178,7 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                 rules.append(validate_rule({"table_name": r.get("table") or "filter", "chain": (r.get("chain") or "INPUT").upper(),
                                             "src": r.get("src", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
                                             "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
+                                            "in_iface": r.get("in_iface", ""), "out_iface": r.get("out_iface", ""),
                                             "rule_date": r.get("date", ""), "reference": r.get("reference", "")}))
             except RuleError as exc:
                 rep.msg(i, f"profile '{name}': {exc}")
@@ -286,6 +288,7 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
                 continue
             rep.updated += 1
             changed = False
+            begin_change(db, h, user)  # held for approval when the user's role needs it
         h.ip = ip
         h.description = r.get("description", h.description or "")[:255]
         mode = (r.get("baseline_drop") or h.baseline_drop or "auto").lower()
@@ -333,6 +336,7 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
                 a.enabled = enabled
                 changed = True
         if changed:
-            h.desired_revision += 1
-            h.last_change_by = f"{user.email} (CSV import)"
+            record_change(db, h, f"{user.email} (CSV import)", "CSV import: host settings / profiles")
+        else:
+            drop_if_empty(db, h)
         db.flush()

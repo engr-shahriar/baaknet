@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.6.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.7.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -14,7 +14,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 1. [Features](#1-features)
 2. [Version log](#2-version-log)
-3. [Architecture](#3-architecture)
+3. [Architecture and technology stack](#3-architecture-and-technology-stack)
 4. [Server (portal): new install](#4-server-portal-new-install)
 5. [Server (portal): upgrade an existing install](#5-server-portal-upgrade-an-existing-install)
 6. [Public address, NAT and certificates](#6-public-address-nat-and-certificates)
@@ -41,6 +41,9 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
 - **Per-profile editor ACL**: roles, emails or domains an admin allows to edit that profile.
 - **Scoped access (host groups + grants)**: let a role, a person or a domain view / apply / edit only some profiles on some hosts or host groups, without host-management rights (§10.6).
+- **Per-object access**: every host, host group and profile page has a *Who can access* card: give a role, email or domain **view only**, apply or edit on just that object (e.g. view a host and all its profiles, but edit only one of them).
+- **Approval workflow**: a role can be bound to approvers (roles, emails or domains). Its members' firewall changes are held until an approver accepts them from the emailed link; the email carries the change list, the iptables difference and the complete expected `iptables-save`.
+- **Interfaces**: each rule can be limited to an in interface (`-i`) and / or out interface (`-o`); blank = any interface.
 - **Disable instead of delete**: switch a profile off on one host, or on every host, and switch it back on later.
 - **Auto-push**: edited profiles reach their hosts automatically after a quiet period (default 5 minutes), or immediately with *Push*.
 - **Personal dashboard**: each user chooses widgets (summary counters, hosts, host groups, firewall events, profiles), their scope and layout.
@@ -57,7 +60,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.6.0** | 2026-12-02 | **CSV import / export** (*Import / export CSV* page): hosts (with groups and applied profiles, `!` = disabled), host groups (members) and profiles (one row per rule); export all, a selection or a group's hosts; import in *add only* or *add and update* mode with a dry run; respects scoped access. **Backup & restore** (*Administration → Backup & restore*, permission `backup.manage`): choose sections (settings, roles, users, allowlist, profiles, hosts, groups, grants, events, audit), with or without secrets, download or store on the server; restore an upload or a stored file, all or some sections, *merge* or *replace*, dry run, automatic `baaksal-pre-restore` safety copy. **Automatic backups** by the worker every N hours (default 24, keep 14) into `/opt/baaknet/backups`. **Server scripts** `backup.sh` (MariaDB dump + `.env` + certificates + stored backups, `--install-cron HH:MM`) and `restore.sh` (whole server, `--db-only`, `--config-only`). nginx upload limit 100 MB. The SMTP test explains *Relay access denied* and *Connection refused*. Agent unchanged (1.5.0) |
+| **1.7.0** | 2026-12-02 | **Approval workflow**: Roles → *Approvers* (`role:`, `email:`, `domain:` lines). Changes by members of such a role that reach a host (apply, remove, enable, disable, reorder, push, baseline, auto-push of profiles they edited, CSV import) are held in a **change request**; the host keeps its last approved rules. *Submit for approval* (or automatic after 5 quiet minutes) emails the approvers the changes, the iptables diff and the full expected `iptables-save`, with a link that opens the request after sign-in. Approve → the agent applies; Reject / Discard → the host is put back. New page *Approvals*, permission `ruddho.approvals.manage`, setting *approval_submit_minutes*. **Per-object access**: *Who can access* card on each host, host group (new group page) and profile page, with **view only** / apply / edit. **In / out interface** per rule (`-i`, `-o`, `+` wildcard; agent 1.7.0 needed, older agents skip interface rules). **`baaknet-admin.sh mail-test --to ...`** walks DNS, TCP, EHLO, TLS, AUTH, MAIL FROM, RCPT TO and explains relay errors. Login returns to the requested page. Links in HTML emails are clickable. README: technology stack. **Agent 1.7.0** |
+| 1.6.0 | 2026-12-02 | **CSV import / export** (*Import / export CSV* page): hosts (with groups and applied profiles, `!` = disabled), host groups (members) and profiles (one row per rule); export all, a selection or a group's hosts; import in *add only* or *add and update* mode with a dry run; respects scoped access. **Backup & restore** (*Administration → Backup & restore*, permission `backup.manage`): choose sections (settings, roles, users, allowlist, profiles, hosts, groups, grants, events, audit), with or without secrets, download or store on the server; restore an upload or a stored file, all or some sections, *merge* or *replace*, dry run, automatic `baaksal-pre-restore` safety copy. **Automatic backups** by the worker every N hours (default 24, keep 14) into `/opt/baaknet/backups`. **Server scripts** `backup.sh` (MariaDB dump + `.env` + certificates + stored backups, `--install-cron HH:MM`) and `restore.sh` (whole server, `--db-only`, `--config-only`). nginx upload limit 100 MB. The SMTP test explains *Relay access denied* and *Connection refused*. Agent unchanged (1.5.0) |
 | 1.5.0 | 2026-12-02 | **Scoped RBAC**: host groups and access grants (role / email / domain → view, apply or edit → all hosts, a host group or one host → all profiles or one profile, optional *manage host*), new page *Host groups & access* and permission `ruddho.access.manage`. **Disable a profile** on one host or everywhere without removing it. **Auto-push** of edited profiles after *N* quiet minutes (default 5, Settings). **Per-user dashboard** with widgets (summary, hosts, host groups, events, profiles; scope, filter, width, order). **Email**: connection security drop-down, SMTP HELO name, HTML or plain text, "Retry failed" button, the test shows host:port. The agent **always** allows the portal (option removed) and keeps the last known portal IP when DNS fails. Install / reconfigure logs go to the real user's home even after `sudo su -`. Login page chips: Centralized FW, Agent watchdog, IPAM, Cron, Script, Subscriber Management |
 | 1.4.0 | 2026-12-02 | **Baseline lands right after an agent upgrade**: the agent asks for the full desired state at every start and applies it when its content changed even if the revision did not, so hosts enrolled before 1.2 now get `BR_BASE_TOP_IN` (portal IP, lo, RELATED,ESTABLISHED) and the default DROP automatically. **Alerts within seconds**: the agent checks iptables every 3 s and sends flush / change / tamper / no-DROP events at once. **Who did it**: every alert carries the login user and command, from auditd (installed by the agent installer), sudo logs, or the logged-in users. **Agent stopped / disabled**: `systemctl stop` or `kill` makes the agent report `agent_stopped` (with who) before it exits; `systemctl disable` gives `agent_disabled`; a reboot is reported as a warning. **Email templates**: Settings → subject and body with placeholders, and a time zone. **বাক favicon**. **Themes** per user: System, Light, Dark, Midnight (navbar → Theme). Unit file: `TimeoutStopSec=20` |
 | 1.3.1 | 2026-12-02 | Agent: profile jumps are now **appended** to INPUT/OUTPUT/FORWARD in apply order (a new profile goes after the existing ones) instead of inserted at the top. They always stay above the first rule that stops traffic: INPUT's own catch-all DROP/REJECT, the baseline default DROP, or a jump into a chain ending in DROP (e.g. a hooked `ISSABEL_INPUT`). A jump found below such a rule is moved up. README: upgrade fix for *local changes would be overwritten*, agent behind NAT |
@@ -73,7 +77,7 @@ Check the running versions with:
 - Portal: the bottom-left of the login page, or `curl -sk https://<portal>/healthz`
 - Agent: `python3 /opt/baakruddho/baakruddho-agent.py version`
 
-## 3. Architecture
+## 3. Architecture and technology stack
 
 ```
                     ┌─────────────────────── server (docker compose, /opt/baaknet) ───────────────────────┐
@@ -87,6 +91,27 @@ Check the running versions with:
 - Agents **only connect out** to the portal. Nothing listens on a client host, so it needs no inbound port.
 - The agent is a single Python 3.6+ standard-library file, so it needs no pip on client hosts.
 - The portal stores what each host *should* have. The agent makes it so, watches the host, and reports back.
+
+### Technology stack
+
+| Layer | Technology | Version / notes |
+|---|---|---|
+| Portal language | **Python** | 3.12 (`python:3.12-slim` image). No PHP anywhere |
+| Web framework | **FastAPI** on **Uvicorn** (ASGI) | 0.115 / 0.34 |
+| Pages | **Jinja2** server-side templates, **Bootstrap** 5.3.3, **Bootstrap Icons** 1.11.3, small vanilla JavaScript (`static/app.js`), Google Font *Noto Sans Bengali* for বাক | no JS framework, no build step |
+| Database | **MariaDB** | `mariadb:lts` container, database `baaknet`, Docker volume |
+| ORM / driver | **SQLAlchemy** 2 + **PyMySQL** | schema created and migrated by `migrate.py` (no Alembic) |
+| Web server / TLS | **nginx** | `nginx:stable-alpine` reverse proxy, TLS termination, 100 MB upload limit |
+| Background jobs | the same Python image as `worker` | emails, offline detection, auto-push, approval auto-submit, automatic backups |
+| Login | **Authlib** (Google OpenID Connect), local passwords hashed with **scrypt**, signed session cookie (**itsdangerous** / Starlette), CSRF token per form | |
+| Email | Python **smtplib** | plain SMTP, STARTTLS or SSL, optional auth, HTML + text |
+| Containers | **Docker Engine** + **Docker Compose v2** | services `db`, `portal`, `worker`, `web` |
+| Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `backup.sh`, `restore.sh`, `baaknet-admin.sh`, `uninstall.sh` |
+| Certificates | **OpenSSL** (self-signed) or your own certificate | the agent pins it |
+| Client agent | **Python 3.6+**, standard library only | runs on CentOS 7 / Issabel, Debian, Ubuntu, Mint |
+| Client firewall | **iptables** (legacy or nf_tables backend): `iptables`, `iptables-save`, `iptables-restore` | IPv4 |
+| Client service / audit | **systemd** unit, **auditd** (who-did-it) | |
+| Data formats | JSON (agent API, backups, gzip), CSV (import / export) | |
 
 ## 4. Server (portal): new install
 
@@ -119,14 +144,6 @@ Run `sudo ./install.sh --help` for every flag, including `--tls custom --cert ..
 
 Afterwards, create your own superadmin (see [§7](#7-login-local-superadmins-and-google)) and sign in at the printed URL.
 
-## 5. Upgrade:
-On workstatuion
-```bash
-$ cd /e/NewDocuments20261019/GitProjects/baaknet (main)
-$ tar -xzf baaknet-1.6.0.tar.gz --strip-components=1 -C .
-$ git add -A && git update-index --chmod=+x *.sh agent/*.sh && git commit -m "v1.6.0" && git push
-```
-
 ## 5. Server (portal): upgrade an existing install
 
 ```bash
@@ -140,6 +157,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **1.7.0**: upgrade the **agents** too (§9): interface rules need agent 1.7.0, older agents skip them (the host page warns). Existing *Admin* roles do not get `ruddho.approvals.manage` automatically. Approval (§10.8) is off until you name approvers on a role (Roles → edit → *Approval of firewall changes*).
 - **1.6.0**: `install.sh` creates `/opt/baaknet/backups` (owned by the portal user, uid 10001) and mounts it in the portal and worker. Existing *Admin* roles do not get `backup.manage` automatically (superadmins always have it): add it under *Roles* if needed. Optional nightly server backup: `sudo /opt/baaknet/backup.sh --install-cron 02:30`. No agent upgrade is needed (agent stays 1.5.0).
 - **1.5.0**: existing *Admin* roles do not get the new permission `ruddho.access.manage` automatically (superadmins always have it). Add it under *Roles* if admins should manage host groups and grants.
 - The agent program is served by the portal, so after a portal upgrade, upgrade the agents too (see [§9](#9-client-hosts-agent-upgrade)).
@@ -331,7 +349,24 @@ Recipients are the addresses in Settings → *Extra notification emails*, plus e
 
 A user's rights are the union of their role and all matching grants. Example for "operators who must not edit hosts but may manage the *Customer SIP* profile on softswitches": a role with **no** Baak Ruddho permissions, plus a grant *role Field Ops → group Softswitches → profile Customer SIP → edit*. Users with only grants see the Baak Ruddho menu, only their hosts, profiles and events, and a dashboard limited to them.
 
-### 10.7 Security model
+**Per object**: the host page, the host group page (*Host groups & access* → group name) and the profile page each have a **Who can access** card (shown to users with `ruddho.access.manage`). It lists the grants that cover that object (*inherited* = set on a wider scope) and adds a grant scoped to it. Typical setup for "the NOC may look at host X and every profile on it, but change only profile *Customer SIP*":
+1. Host X → Who can access → role *NOC*, **View only**, *on all profiles of this host*.
+2. Profile *Customer SIP* → Who can access → role *NOC*, **Edit rules + apply**, *only on host X*.
+
+### 10.7 In / out interface per rule
+A rule can name an **in interface** (`-i`, allowed in INPUT, FORWARD, PREROUTING) and / or an **out interface** (`-o`, allowed in OUTPUT, FORWARD, POSTROUTING). Blank means any interface. Names like `eth0`, `ens192`, `bond0.100`; a trailing `+` is a wildcard (`ppp+` = every ppp interface). The portal and the agent both validate the name. Agents older than 1.7.0 would ignore the interface and accept on **every** interface, so the portal does not send interface rules to them (the host page shows how many were held back) until the agent is upgraded.
+
+### 10.8 Approval of changes
+1. **Who needs approval**: Roles → edit a role → *Approval of firewall changes*: one approver per line, `role:Admin`, `email:noc.lead@company.com` or `domain:company.com`. Empty = members change hosts directly. Superadmins never need approval.
+2. **What is held**: anything a member does that changes what reaches a host: apply, remove, enable / disable on a host, reorder, push, baseline, CSV import of host profiles, and the **auto-push** of a profile they edited. Rule edits themselves are saved on the profile (visible on the profile page) but reach hosts only through an approved push. Such members cannot *disable everywhere* or delete an applied profile.
+3. **Holding**: the first held change opens a **change request** for that host (draft) and freezes what the agent receives: it keeps getting the last approved desired state until the request is decided. Later changes on the same host, by anyone, join the same request. The host page shows a yellow banner with a link.
+4. **Submit**: *Submit for approval* on the request page, or automatically after *approval_submit_minutes* quiet minutes (Settings, default 5; 0 = button only). The approvers (role members, the listed emails, active users of a listed domain; superadmins if nobody matches) get one email with: the change list, the **difference** between the live ruleset and the result, the **complete expected `iptables-save`** (live ruleset with the Baak Ruddho chains replaced, same placement rules as the agent), and the link `https://<portal>/ruddho/approvals/<id>`. The link opens the login page first and returns to the request.
+5. **Decide**: an approver opens the request and clicks **Approve** (optional note) or **Reject** (reason). Nobody approves their own request; `ruddho.approvals.manage` and superadmins can approve any. If the request changed after the page was opened, Approve asks to review again. Approve → the hold is lifted, the revision goes up and the agent applies on its next poll (≈15 s). Reject → the host's profiles and baseline are restored exactly as before. The requester can **Discard** a request. The requester gets an email with the decision. Everything is in the audit log (`approval.*`).
+6. Menu **Approvals** lists open and past requests; *you can approve* marks the ones waiting for you.
+
+The expected `iptables-save` is computed by the portal from the ruleset the agent last reported; the agent still decides the final placement on the host, so treat it as a very close preview. The live result is visible afterwards with *Live iptables-save*.
+
+### 10.9 Security model
 - Agent key: random, stored hashed (SHA-256) in the database. The enrollment token is one-time and expires after 24 hours.
 - TLS: nginx terminates TLS, and agents pin the portal certificate.
 - Sessions: a signed cookie that is HttpOnly, SameSite=Lax, Secure under https, and lasts 8 hours. Every form carries a CSRF token.
@@ -361,7 +396,7 @@ A user's rights are the union of their role and all matching grants. Example for
 | `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz`, `/favicon.ico` |
 | `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version) |
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
-| `models.py` | All tables. Core: `User`, `Role`, `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host`, `Profile`, `ProfileRule`, `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent` |
+| `models.py` | All tables. Core: `User`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent`, `HostGroup`, `AccessGrant`, `ChangeRequest` |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
 | `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` |
 | `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
@@ -373,15 +408,16 @@ A user's rights are the union of their role and all matching grants. Example for
 | `worker.py` | Background loop: offline detection, email sending, auto-push of edited profiles, automatic backups (`auto_backup`) |
 | `backup.py` | Portal backup format (`baaksal-backup`, version 1): `export()` per section, `dumps`/`loads` (gzip), `restore()` in merge / replace mode with a `Report`, files in `BACKUP_DIR` (`/backups`). Rows are matched by names (host name, profile name, email), never ids. **When you add a table or column that should survive a restore, add it to `export()` and `restore()`** |
 | `backup_routes.py` | `/admin/backup`: create (download / save), list, download and delete stored files, restore (upload or stored file, dry run, safety copy) |
-| `cli.py` | `create-superadmin`, `set-password`, `list-users` |
+| `cli.py` | `create-superadmin`, `set-password`, `list-users`, `mail-test` (SMTP step by step) |
 
 ### 11.3 Module 1: `portal/app/modules/ruddho/`
 
 | File | Responsibility |
 |---|---|
-| `rules.py` | Validates rule input (`validate_rule`), names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
+| `rules.py` | Validates rule input (`validate_rule`, `norm_iface`), `agent_supports_iface()`, `expected_save()` (expected iptables-save for approvals), `desired_hash()`,, names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
 | `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
 | `csvio.py` | CSV columns per kind, `export_csv()`, `import_csv()` (detects the kind from the header and `,` or `;` delimiter, add / update, dry run through the caller's rollback). Routes `/ruddho/transfer`, `/ruddho/export/<kind>.csv`, `/ruddho/import` live in `routes.py` |
+| `approvals.py` | Change approval: `needs_approval()`, `begin_change()` (call **before** a change that reaches a host: opens the request and freezes `Host.held_desired_json`), `record_change()` (call **after**: logs it, or bumps the revision when not held), `submit()` / `approve()` / `reject()`, `auto_submit()` (worker), pages `/ruddho/approvals*`. Any new route that changes host assignments or baseline must call both |
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
 | `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync`, agent settings, event → email batching |
 
@@ -398,7 +434,7 @@ A user's rights are the union of their role and all matching grants. Example for
 - `base.html`: the layout (navbar with বাক SAL, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
 - `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
 - Core pages: `dashboard`, `access`, `users`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
-- `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events), `profiles`, `profile_detail`, `events`, `_macros`.
+- `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `approvals`, `approval_detail`, `transfer`, `_macros`.
 - Themes: `base.html` sets `data-bs-theme` (Bootstrap light/dark) and `data-theme` (system/light/dark/midnight) from `users.theme`; a small inline script follows the OS for *system*. Colours are CSS variables at the top of `static/app.css` (one block per theme). The navbar *Theme* menu posts to `/account/theme` (`core_routes.py`).
 - Favicon: `static/favicon.svg` (vector বাক, Noto Sans Bengali 800 converted to paths), `favicon-32.png`, `favicon.ico`, `apple-touch-icon.png`, `icon-512.png`.
 - `static/app.js`: copy buttons, the table → chain select, and select-all / filter on the apply list.
@@ -425,7 +461,8 @@ To test the agent safely, use a throwaway network namespace: `sudo unshare --net
 cd /opt/baaknet
 sudo docker compose ps                         # container health
 sudo docker compose logs -f portal             # web app (logins, errors, agent syncs)
-sudo docker compose logs -f worker             # emails, offline detection
+sudo docker compose logs -f worker             # emails, offline detection, auto-push, approval auto-submit
+sudo ./baaknet-admin.sh mail-test --to you@company.com   # SMTP step by step
 sudo docker compose logs -f web                # nginx access / TLS
 sudo docker compose logs --tail=200 db         # MariaDB
 ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log
@@ -464,7 +501,10 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Restored hosts show *pending* | The backup had no secrets (no agent keys) or the host was never enrolled: use **Re-enroll agent** on the host page. Hosts restored with secrets keep working; their agents re-apply on the next poll |
 | "x is not allowed to sign in" | Add the email or domain under Login allowlist, or create a local user |
 | Locked out after failed logins | Wait 10 minutes, or reset with `sudo ./baaknet-admin.sh set-password --email ...` |
-| No emails | Settings → *Send test email*; the message shows the host:port and security used. Then *Retry failed* to resend queued alerts |
+| No emails | Run `cd /opt/baaknet && sudo ./baaknet-admin.sh mail-test --to you@company.com` (add `--send` for a real message). It uses the portal's saved settings and prints each step (DNS, TCP, EHLO, STARTTLS, AUTH, MAIL FROM, RCPT TO) with the server's answer and the last failed outbox rows. Settings → *Send test email* and *Retry failed* work from the browser |
+| A change is not reaching the host / host shows *Change request #n* | The user's role needs approval (§10.8). Open the request: *Submit for approval*, then an approver approves. Pending requests are listed under *Approvals* |
+| Approvers get no approval email | `mail-test` (above); check the role's approver lines resolve to users with real emails (local `@local` accounts get none); without matches the superadmins are emailed |
+| Host page: *N rule(s) with an in/out interface are not applied* | The agent is older than 1.7.0. Upgrade it (§9) |
 | Emails fail with `454 4.7.1 ... Relay access denied` | The mail server answered but refuses to relay for **this server's IP**. Relays like Postfix only forward mail for addresses in their `mynetworks` (the Zabbix server is in it; the Baak SAL server is not yet). The From address does not matter (it need not be a real mailbox). Fix one of: ask the mail admin to add the Baak SAL server's outgoing IP to the relay allow list (Postfix: `mynetworks`); or use an SMTP account (username + password, usually port 587 + STARTTLS); or relay through a host already allowed. Find the IP the mail server sees in its log (`grep 'Relay access denied' /var/log/maillog`). Test: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;s=smtplib.SMTP('mx.example.com',25,timeout=10);s.ehlo('example.com');print(s.mail('alert@example.com'));print(s.rcpt('you@example.com'))"` (rcpt must return 250) |
 | Emails fail with `[Errno 111] Connection refused` | Nothing listens on that host:port, usually the default port **587**. For a relay like Zabbix's (`mx.example.com`, port 25, no security, no auth): SMTP host `mx.example.com`, port `25`, Connection security **None**, HELO `example.com`, username empty, From `IPT Alert <iptalert@example.com>`, format HTML. Check reachability from the container: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;print(smtplib.SMTP('mx.example.com',25,timeout=10).noop())"` |
 | A user sees no hosts | They need a role with `ruddho.hosts.view`, or an access grant (*Host groups & access*) that matches their email, domain or role |
@@ -523,7 +563,7 @@ Permission: what you can see is what you can export. Importing hosts needs `rudd
 |---|---|---|
 | `hosts.csv` | `name,ip,description,groups,profiles,baseline_drop,accept_established,accept_loopback,accept_icmp` | `groups` = `Softswitches;Dhaka` (created if missing; setting groups needs `ruddho.access.manage`). `profiles` = `Web Servers;!Customer SIP` in apply order, `!` = applied but disabled; profiles are added, never removed by an import. `baseline_drop` = `auto`/`always`/`off`, the others `yes`/`no`. Only `name` and `ip` are required. New hosts appear *pending* with an enrollment command on their page |
 | `groups.csv` | `name,description,hosts` | `hosts` = `web-01;web-02`; in *update* mode the list replaces the members |
-| `profiles.csv` | `profile,description,enabled,table,chain,src,sport,dst,protocol,dport,date,reference` | One row per rule; repeat the profile name. Same validation as the rule form. `date` = `YYYY-MM-DD` (empty = today). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
+| `profiles.csv` | `profile,description,enabled,table,chain,src,sport,dst,in_iface,out_iface,protocol,dport,date,reference` | One row per rule; repeat the profile name. Same validation as the rule form; `in_iface` / `out_iface` blank = any (files without these columns still import). `date` = `YYYY-MM-DD` (empty = today). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
 
 - **Export**: the three buttons export everything, or *Export a selection* (tick hosts, profiles or groups; or all hosts of one group). Direct links also work: `/ruddho/export/hosts.csv?group=<id>`, `/ruddho/export/profiles.csv?ids=3,5`.
 - **Import**: choose the file, *Add new only* or *Add new and update existing*, keep **Dry run** ticked first and read the report (line-by-line errors), then untick and import. The kind is detected from the header; `,` and `;` delimiters (Excel in some locales) and UTF-8 with or without BOM are accepted. A file with errors imports the valid lines and lists the rest.

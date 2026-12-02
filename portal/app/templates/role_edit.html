@@ -16,6 +16,17 @@
       <label class="form-check-label" for="p-{{ key }}"><code>{{ key }}</code> <span class="small text-secondary">{{ desc }}</span></label>
     </div></div>{% endfor %}</div>
   {% endfor %}
+  <h2 class="h6 mt-4"><i class="bi bi-check2-square"></i> Approval of firewall changes</h2>
+  <div class="row g-3"><div class="col-md-6">
+    <textarea name="approvers" class="form-control font-monospace" rows="4" placeholder="role:Admin&#10;email:noc.lead@company.com&#10;domain:company.com">{% if role %}{% for a in role.approvers %}{{ a.kind }}:{{ a.value }}
+{% endfor %}{% endif %}</textarea></div>
+  <div class="col-md-6 small text-secondary">
+    One approver per line: <code>role:&lt;role name&gt;</code>, <code>email:&lt;address&gt;</code> or <code>domain:&lt;domain&gt;</code>.
+    <b>Empty = members of this role change hosts directly.</b> With approvers, everything a member changes that reaches a host
+    (apply / remove / enable / disable / reorder / push of profiles, baseline, auto-push of profiles they edited, CSV import) is held
+    in a change request; the approvers get an email with the full expected <code>iptables-save</code> and a link to approve. The host keeps its current rules until then.
+    Roles: {% for r in all_roles %}<code>{{ r.name }}</code>{{ ', ' if not loop.last }}{% endfor %}.
+  </div></div>
   <div class="mt-4"><button class="btn btn-baak">Save role</button> <a href="/admin/roles" class="btn btn-link">Cancel</a></div>
 </div></form>
 {% endblock %}

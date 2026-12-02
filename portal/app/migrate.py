@@ -22,6 +22,13 @@ ADDED_COLUMNS = {
     "br_host_profiles": {
         "enabled": "BOOLEAN NOT NULL DEFAULT 1",
     },
+    "roles": {
+        "approvers_json": "TEXT NULL",
+    },
+    "br_profile_rules": {
+        "in_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
+        "out_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
+    },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
@@ -31,6 +38,7 @@ ADDED_COLUMNS = {
         "base_loopback": "BOOLEAN NOT NULL DEFAULT 1",
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
         "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
+        "held_desired_json": "MEDIUMTEXT NULL",
     },
 }
 

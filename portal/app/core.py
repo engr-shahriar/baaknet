@@ -49,6 +49,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
     "auto_push_minutes": "5",
+    "approval_submit_minutes": "5",
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
     "auto_backup_last": "",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
@@ -135,7 +136,13 @@ def html_body(subject: str, body: str) -> str:
             "font:600 15px Arial,sans-serif\"><span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SAL "
             f"&middot; {_h.escape(subject)}</div>"
             "<pre style=\"margin:0;padding:16px;font:13px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;"
-            f"color:#1f2430\">{_h.escape(body)}</pre></div></body></html>")
+            f"color:#1f2430\">{_link(_h.escape(body))}</pre></div></body></html>")
+
+
+def _link(escaped: str) -> str:
+    """Make https:// links clickable in the HTML version (e.g. approval links)."""
+    import re as _re
+    return _re.sub(r"(https?://[^\s<]+)", r'<a href="\1" style="color:#1d4ed8">\1</a>', escaped)
 
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:
