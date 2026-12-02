@@ -464,6 +464,8 @@ step "Building the portal image"
 docker compose build --pull
 step "Starting the stack"
 docker compose up -d --remove-orphans
+# nginx reads its config from a bind-mounted file that was just replaced: recreate it so it loads the new one
+docker compose up -d --force-recreate --no-deps web
 
 step "Waiting for the portal to become healthy"
 # shellcheck disable=SC1091
@@ -505,6 +507,8 @@ fi
 
 # ----------------------------------------------------------------- summary
 chown -R root:root "$INSTALL_DIR"
+# ...except the folders the portal / worker (uid 10001) write to
+chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs"
 echo
 echo -e "${C_G}=====================================================================${C_0}"
 echo -e "${C_G}  Baak SAL is running${C_0}"

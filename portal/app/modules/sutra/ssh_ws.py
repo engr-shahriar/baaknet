@@ -126,13 +126,27 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
     live.closing = asyncio.get_running_loop().create_future()
     logf, log_bytes, log_name = None, 0, ""
     if want_log:
-        log_name = logs.new_log_name(host.name)
-        logf = open(os.path.join(logs.log_dir(), log_name), "ab")  # noqa: SIM115 - closed in finally
-        local, label = to_local(utcnow())
-        logf.write(f"# Baak Sutra session log\n# host: {host.name} ({host.address}:{host.ssh_port})\n"
-                   f"# user: {user.email} as {cred['username']}  from {client_ip}\n"
-                   f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
-        live.set_log(log_name)
+        try:
+            log_name = logs.new_log_name(host.name)
+            logf = open(os.path.join(logs.log_dir(), log_name), "ab")  # noqa: SIM115 - closed in finally
+        except OSError as exc:
+            log.error("cannot write session log in %s: %s", logs.config.sutra_log_dir, exc)
+            logf, log_name = None, ""
+            if force_log:  # logging is mandatory: no session without its log
+                live.finish("failed", "session log not writable")
+                conn.close()
+                await _send(ws, t="error", msg=f"Session log folder is not writable ({exc.strerror}); "
+                                               "logging is mandatory, so the session was not opened. Admin: "
+                                               "sudo chown -R 10001:10001 /opt/baaknet/sutra-logs")
+                await ws.close(4500)
+                return
+            await _send(ws, t="status", msg=f"Warning: no session log, the log folder is not writable ({exc.strerror})")
+        if logf:
+            local, label = to_local(utcnow())
+            logf.write(f"# Baak Sutra session log\n# host: {host.name} ({host.address}:{host.ssh_port})\n"
+                       f"# user: {user.email} as {cred['username']}  from {client_ip}\n"
+                       f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
+            live.set_log(log_name)
     sftp = None
     proc = None
     status, reason = "ended", "closed by the user"
