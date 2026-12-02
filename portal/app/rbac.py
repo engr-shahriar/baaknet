@@ -13,6 +13,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "audit.view": ("admin", "View the audit log"),
     "alerts.receive": ("admin", "Receive alert / notification emails"),
     "backup.manage": ("admin", "Download, store and restore backups (full or partial, including settings and users)"),
+    "system.view": ("admin", "See the Server and Docker widgets on the dashboard (live CPU, memory, storage, containers) and get the server resource alerts"),
     # Module 1: Baak Ruddho
     "ruddho.hosts.view": ("ruddho", "View target hosts, status and events"),
     "ruddho.hosts.manage": ("ruddho", "Add / edit / delete target hosts and enroll agents"),
@@ -115,6 +116,11 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "boraddo"})
         set_setting(db, "roles_upgraded_v3", "true")
+    if get_setting(db, "roles_upgraded_v33") != "true":  # v3.3: new permission system.view for the built-in Admin, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {"system.view"})
+        set_setting(db, "roles_upgraded_v33", "true")
     db.commit()
 
 

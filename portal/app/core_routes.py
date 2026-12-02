@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import config
-from .core import (SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get_setting, normalize_domain, queue_email,
+from .core import (SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get_int, get_setting, normalize_domain, queue_email,
                    set_setting, smtp_send, smtp_target)
 from .db import get_db
 from .models import AccessGrant, AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, ProfileEditor, Role, User, UserGroup
@@ -275,6 +275,15 @@ def notifications_json(user: User = Depends(current_user), db: Session = Depends
     rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
                       .order_by(Notification.id.desc()).limit(15)).all()
     return {"unread": unread, "items": [_note_json(n) for n in rows]}
+
+
+@router.get("/api/sysinfo")
+def sysinfo_json(user: User = Depends(require("system.view")), db: Session = Depends(get_db)):
+    """Latest server / Docker snapshot from the sysmon container, plus the alert thresholds for colouring."""
+    from . import sysmon
+    data = sysmon.read()
+    data["limits"] = {k: get_int(db, f"sys_alert_{k}", 80) for k in ("cpu", "mem", "disk")}
+    return data
 
 
 @router.post("/notifications/read")
@@ -565,6 +574,12 @@ SETTINGS_FORM = [
         ("sutra_log_keep_count", "Keep at most this many session logs, oldest deleted first (0 = no limit)", "number"),
         ("sutra_sftp_max_mb", "Largest file moved through the SFTP browser (MB)", "number"),
         ("sutra_session_alert", "Email the session administrators (permission sutra.sessions.manage) when one user has this many sessions open at once (0 = off)", "number"),
+    ]),
+    ("Server monitor", [
+        ("sys_alert_cpu", "Alert when CPU use (1-minute average) reaches (%, 0 = off)", "number"),
+        ("sys_alert_mem", "Alert when memory use reaches (%, 0 = off)", "number"),
+        ("sys_alert_disk", "Alert when the root storage reaches (%, 0 = off)", "number"),
+        ("sys_alert_repeat_minutes", "Repeat the alert while it lasts every (minutes, 0 = only once)", "number"),
     ]),
     ("Backups", [
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),

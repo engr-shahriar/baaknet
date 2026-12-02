@@ -37,10 +37,12 @@ services:
       GUACD_HOST: guacd
       BAAKNET_WINBOX_GATEWAY: http://winbox:8080
       BAAKNET_WINBOX_VNC_HOST: winbox
+      BAAKNET_SYSMON_SOCKET: /run/sysmon/sysmon.sock
     volumes:
       - ./certs:/certs:ro
       - ./backups:/backups
       - ./sutra-logs:/sutra-logs
+      - sysmon_run:/run/sysmon
     depends_on:
       db:
         condition: service_healthy
@@ -58,15 +60,40 @@ services:
       DATABASE_URL: mysql+pymysql://baaknet:${DB_PASSWORD}@db:3306/baaknet?charset=utf8mb4
       BAAKNET_BACKUP_DIR: /backups
       BAAKNET_SUTRA_LOG_DIR: /sutra-logs
+      BAAKNET_SYSMON_SOCKET: /run/sysmon/sysmon.sock
     volumes:
       - ./backups:/backups
       - ./sutra-logs:/sutra-logs
+      - sysmon_run:/run/sysmon
     healthcheck:
       disable: true
     depends_on:
       portal:
         condition: service_healthy
     networks: [backend]
+
+  # Server monitor for the dashboard widgets and the resource alerts: reads the host (read-only root file system,
+  # host network for the IP addresses) and the Docker socket (read-only), and publishes one JSON snapshot on a
+  # unix socket in the sysmon_run volume. It opens no port.
+  sysmon:
+    build:
+      context: .
+      dockerfile: portal/Dockerfile
+    image: baaknet/portal:${BAAKNET_VERSION:-1.0.0}
+    restart: unless-stopped
+    command: ["python", "-m", "app.sysmon"]
+    user: "0:0"
+    network_mode: host
+    environment:
+      SYSMON_HOSTROOT: /hostroot
+      SYSMON_SOCKET: /run/sysmon/sysmon.sock
+      SYSMON_PUBLIC_IP_URL: ${SYSMON_PUBLIC_IP_URL:-https://api.ipify.org}
+    volumes:
+      - /:/hostroot:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - sysmon_run:/run/sysmon
+    healthcheck:
+      disable: true
 
   # Baakkalap only (COMPOSE_PROFILES=sutra, set by install.sh): Apache Guacamole proxy for RDP / VNC.
   # Reachable only from the portal on the backend network; it opens the RDP / VNC connections to the hosts.
@@ -112,6 +139,7 @@ services:
 volumes:
   db_data:
   winbox_app:
+  sysmon_run:
 
 networks:
   backend:

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <h1 class="h4 mb-3"><i class="bi bi-filetype-csv"></i> Numbers: import / export CSV</h1>
+{% if not prefixes %}<div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> No number prefix is set on this server, so every number would be refused. {% if 'boraddo.settings' in perms %}Add it under <a href="/boraddo/settings">Prefixes &amp; approvers</a> (e.g. prefix <code>09609</code>, number length <code>11</code>).{% else %}Ask an administrator to add it.{% endif %}</div>
+{% else %}<div class="small text-secondary mb-2">Allowed: {% for p in prefixes %}<code>{{ p.prefix }}{{ 'X' * p.suffix_len }}</code> ({{ p.length }} digits){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
 <div class="row g-3">
 <div class="col-lg-5"><div class="card h-100"><div class="card-header"><i class="bi bi-download"></i> Export</div><div class="card-body small">
   <p><a class="btn btn-outline-secondary btn-sm" href="/boraddo/export.csv?scope=booked"><i class="bi bi-download"></i> Every number that is not Free</a>{% if booked is not none %} <span class="text-secondary">({{ '{:,}'.format(booked) }})</span>{% endif %}</p>

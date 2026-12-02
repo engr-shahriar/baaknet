@@ -165,3 +165,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .bor-cmp tr.bor-new td { border-bottom: 2px solid var(--bs-border-color); }
 .bor-cmp tr.bor-cur td { border-bottom: 0; }
 .bor-cmp td.bor-changed { background: rgba(25, 135, 84, .14); }
+
+/* dashboard: Server widget */
+.sys-kv th { width: 8.5em; font-weight: 600; color: var(--bs-secondary-color); white-space: nowrap; }
+.sys-kv td { word-break: break-word; }

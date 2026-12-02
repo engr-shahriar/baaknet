@@ -64,6 +64,12 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
     "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
+    # Server monitor (container sysmon)
+    "sys_alert_cpu": "80",               # alert when CPU (1-minute average) reaches this % (0 = off)
+    "sys_alert_mem": "80",               # alert when memory use reaches this % (0 = off)
+    "sys_alert_disk": "80",              # alert when the root file system reaches this % (0 = off)
+    "sys_alert_repeat_minutes": "60",    # repeat the alert while it lasts every N minutes (0 = only once)
+    "sys_alert_state": "{}",             # internal: which alerts are active
     # Baak Boraddo (number pool)
     "boraddo_prefixes": "[]",           # JSON [{"prefix": "09609", "length": 11, "name": ""}]
     "boraddo_approvers": "role:Number Approver",  # who approves number changes (role:/group:/email:/domain: lines)

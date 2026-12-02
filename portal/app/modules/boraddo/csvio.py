@@ -49,6 +49,10 @@ def parse_import(db: Session, raw: bytes) -> dict:
         return out
     head = [re.sub(r"\s+", " ", h.strip().lower()) for h in rows[0]]
     cols = {i: _COLUMN[h] for i, h in enumerate(head) if h in _COLUMN}
+    if not prefixes(db):
+        out["errors"].append("No number prefix is set on this server yet: add it under Baak Boraddo → Prefixes & "
+                             "approvers (e.g. prefix 09609, number length 11), then import again.")
+        return out
     if "number" not in cols.values():
         out["errors"].append("The first line must be a header with a 'number' column, e.g. "
                              "number,status,channel,client,by,on,shortcode,remarks (download the template).")
@@ -111,7 +115,7 @@ def _expand(raw: str, pfx) -> list[str]:
             b = fix_number(pfx, b)
         p = prefix_of(pfx, a)
         if p is None or not p.owns(b):
-            raise PoolError(f"{raw}: not a range inside one allowed prefix")
+            raise PoolError(f"{raw}: not a range inside one allowed prefix ({_allowed(pfx)})")
         lo, hi = sorted((int(a[len(p.prefix):]), int(b[len(p.prefix):])))
         if hi - lo >= 100000:
             raise PoolError(f"{raw}: ranges up to 100,000 numbers per line")
@@ -120,5 +124,11 @@ def _expand(raw: str, pfx) -> list[str]:
     if not n:
         raise PoolError("no number")
     if prefix_of(pfx, n) is None:
-        raise PoolError(f"{raw} is not a number of an allowed prefix")
+        raise PoolError(f"{raw} ({len(n)} digits) is not a number of an allowed prefix ({_allowed(pfx)})")
     return [n]
+
+
+def _allowed(pfx) -> str:
+    if not pfx:
+        return "no prefix is set on this server: add one under Baak Boraddo → Prefixes & approvers"
+    return "allowed: " + ", ".join(f"{p.prefix}{'X' * p.suffix_len} = {p.length} digits" for p in pfx)

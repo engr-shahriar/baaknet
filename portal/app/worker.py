@@ -124,6 +124,76 @@ def generate_pools(db) -> None:
         log.info("Baak Boraddo: generated %d number(s) as Free", n)
 
 
+SYS_LABELS = {"cpu": "CPU (1-minute average)", "mem": "Memory", "disk": "Storage (root /)"}
+
+
+def check_server(db) -> None:
+    """Resource alerts from the sysmon snapshot: critical bell (system.view) + email when CPU / memory / root
+    storage reaches its threshold, repeated every sys_alert_repeat_minutes while it lasts, and a notice once
+    it is back below."""
+    from . import sysmon
+    from .core import get_setting, notify_perm, queue_email, set_setting
+    snap = sysmon.read()
+    h = snap.get("host") or {}
+    if snap.get("error") or snap.get("stale") or not h:
+        return
+    values = {"cpu": (h.get("cpu") or {}).get("avg1m"), "mem": (h.get("memory") or {}).get("pct"),
+              "disk": (h.get("disk") or {}).get("pct")}
+    detail = {"cpu": f"{(h.get('cpu') or {}).get('count', '?')} cores",
+              "mem": _gb((h.get("memory") or {}).get("used")) + " of " + _gb((h.get("memory") or {}).get("total")),
+              "disk": _gb((h.get("disk") or {}).get("used")) + " of " + _gb((h.get("disk") or {}).get("total"))}
+    try:
+        state = json.loads(get_setting(db, "sys_alert_state") or "{}")
+    except ValueError:
+        state = {}
+    repeat = get_int(db, "sys_alert_repeat_minutes", 60) * 60
+    now = time.time()
+    host = h.get("hostname") or "server"
+    changed = False
+    for key, val in values.items():
+        limit = get_int(db, f"sys_alert_{key}", 80)
+        if val is None:
+            continue
+        active = state.get(key)
+        if limit > 0 and val >= limit:
+            if active and (not repeat or now - active.get("at", 0) < repeat):
+                continue
+            title = f"{host}: {SYS_LABELS[key]} at {val:.0f}% (alert at {limit}%)"
+            what = "still " if active else ""
+            body = (f"EVENT    : {SYS_LABELS[key]} is {what}at {val:.1f}% on {host}, the alert threshold is {limit}%\n"
+                    f"WHO      : server monitor\n"
+                    f"ACTION   : Check what uses it (dashboard: Server and Docker widgets)\n"
+                    f"LINK     : {config.public_url}/\n"
+                    f"Severity : critical\n"
+                    f"----------------------------------------\n"
+                    f"Server   : {host} ({', '.join(x['ip'] for x in h.get('ips') or [])})\n"
+                    f"{SYS_LABELS[key]}: {val:.1f}% ({detail[key]})\n"
+                    f"CPU {values['cpu']}% · memory {values['mem']}% · storage {values['disk']}%\n")
+            notify_perm(db, "system.view", "critical", title, body.split("\n", 1)[0][11:], "/")
+            queue_email(db, f"critical: {title}", body)
+            state[key] = {"at": now, "since": (active or {}).get("since", now), "value": val}
+            changed = True
+            log.warning("server alert: %s", title)
+        elif active and (limit <= 0 or val < limit):
+            title = f"{host}: {SYS_LABELS[key]} back to {val:.0f}% (below {limit}%)" if limit > 0 else \
+                f"{host}: {SYS_LABELS[key]} alert switched off"
+            body = (f"EVENT    : {title}\nWHO      : server monitor\nACTION   : None\nLINK     : {config.public_url}/\n"
+                    f"Severity : info\n")
+            notify_perm(db, "system.view", "info", title, "", "/")
+            if limit > 0:
+                queue_email(db, f"recovered: {title}", body)
+            state.pop(key, None)
+            changed = True
+            log.info("server alert over: %s", title)
+    if changed:
+        set_setting(db, "sys_alert_state", json.dumps(state))
+        db.commit()
+
+
+def _gb(n) -> str:
+    return f"{n / 1024 ** 3:.1f} GB" if isinstance(n, (int, float)) else "?"
+
+
 def main() -> None:
     migrate()
     log.info("worker started")
@@ -138,6 +208,7 @@ def main() -> None:
                     rotate_sutra_logs(db)
                 if "boraddo" in config.modules:
                     generate_pools(db)
+                check_server(db)
                 auto_backup(db)
                 global _last_prune
                 if time.time() - _last_prune > 3600:
