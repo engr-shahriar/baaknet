@@ -8,3 +8,6 @@ __pycache__/
 *.log
 sutra-logs/
 backups/
+*.tar.gz
+*.tgz
+*.zip
