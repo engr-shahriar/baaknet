@@ -46,3 +46,32 @@ document.querySelectorAll('[data-sp-append]').forEach(btn => btn.addEventListene
   if (!lines.includes(line)) lines.push(line);
   ta.value = lines.join('\n'); sel.value = ''; sel.dispatchEvent(new Event('change'));
 }));
+
+// Sidebar module sections: remember which ones the user folded (the section of the current page stays open)
+(function () {
+  let folded = [];
+  try { folded = JSON.parse(localStorage.getItem('navFolded') || '[]'); } catch (e) { folded = []; }
+  document.querySelectorAll('.sidebar-section').forEach(btn => {
+    const id = btn.getAttribute('aria-controls'), box = document.getElementById(id);
+    if (!box) return;
+    if (folded.includes(id) && btn.dataset.active !== '1') { box.classList.remove('show'); btn.classList.add('collapsed'); btn.setAttribute('aria-expanded', 'false'); }
+    box.addEventListener('hidden.bs.collapse', () => { if (!folded.includes(id)) folded.push(id); save(); });
+    box.addEventListener('shown.bs.collapse', () => { folded = folded.filter(x => x !== id); save(); });
+  });
+  function save() { try { localStorage.setItem('navFolded', JSON.stringify(folded)); } catch (e) { /* private mode */ } }
+})();
+
+// Any-text search over a table: <input data-table-filter="#tableId">. Words must all match (row text + data-search).
+document.querySelectorAll('[data-table-filter]').forEach(inp => {
+  const table = document.querySelector(inp.dataset.tableFilter), count = document.querySelector('[data-filter-count="' + inp.dataset.tableFilter + '"]');
+  if (!table) return;
+  const rows = [...table.tBodies[0].rows].filter(r => !r.querySelector('td[colspan]'));
+  const run = () => {
+    const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean); let shown = 0;
+    rows.forEach(r => { const t = (r.textContent + ' ' + (r.dataset.search || '')).toLowerCase(); const ok = words.every(w => t.includes(w)); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
+    if (count) count.textContent = words.length ? shown + ' / ' + rows.length : rows.length + ' host(s)';
+    try { sessionStorage.setItem('filter:' + location.pathname, inp.value); } catch (e) { /* ignore */ }
+  };
+  try { inp.value = sessionStorage.getItem('filter:' + location.pathname) || ''; } catch (e) { /* ignore */ }
+  inp.addEventListener('input', run); run();
+});

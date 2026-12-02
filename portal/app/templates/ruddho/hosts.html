@@ -14,10 +14,13 @@
   <div class="col-md-2"><button class="btn btn-baak w-100">Add</button></div>
 </form></div></div>
 {% endif %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
-<thead><tr><th>Name</th><th>Groups</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th>Profiles</th><th>Last seen</th></tr></thead><tbody>
+<div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+  <input class="form-control" data-table-filter="#hostTable" placeholder="Search any text: name, IP, group, policy, agent version, status, hostname, OS…" autofocus>
+  <span class="input-group-text small text-secondary" data-filter-count="#hostTable"></span></div>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="hostTable">
+<thead><tr><th>Name</th><th>Groups</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th>Policies</th><th>Last seen</th></tr></thead><tbody>
 {% for h in hosts %}{% set st = h.last_status %}
-<tr>
+<tr data-search="{{ h.description }} {{ h.hostname }} {{ h.os_info }} {{ h.status }}">
   <td><a class="fw-semibold" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td>{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
   <td><code>{{ h.ip }}</code></td>

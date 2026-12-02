@@ -32,9 +32,12 @@ services:
       DATABASE_URL: mysql+pymysql://baaknet:${DB_PASSWORD}@db:3306/baaknet?charset=utf8mb4
       BAAKNET_AGENT_CA_FILE: /certs/portal.crt
       BAAKNET_BACKUP_DIR: /backups
+      BAAKNET_SUTRA_LOG_DIR: /sutra-logs
+      GUACD_HOST: guacd
     volumes:
       - ./certs:/certs:ro
       - ./backups:/backups
+      - ./sutra-logs:/sutra-logs
     depends_on:
       db:
         condition: service_healthy
@@ -51,13 +54,23 @@ services:
     environment:
       DATABASE_URL: mysql+pymysql://baaknet:${DB_PASSWORD}@db:3306/baaknet?charset=utf8mb4
       BAAKNET_BACKUP_DIR: /backups
+      BAAKNET_SUTRA_LOG_DIR: /sutra-logs
     volumes:
       - ./backups:/backups
+      - ./sutra-logs:/sutra-logs
     healthcheck:
       disable: true
     depends_on:
       portal:
         condition: service_healthy
+    networks: [backend]
+
+  # Baak Sutra only (COMPOSE_PROFILES=sutra, set by install.sh): Apache Guacamole proxy for RDP / VNC.
+  # Reachable only from the portal on the backend network; it opens the RDP / VNC connections to the hosts.
+  guacd:
+    image: guacamole/guacd:1.5.5
+    profiles: ["sutra"]
+    restart: unless-stopped
     networks: [backend]
 
   web:

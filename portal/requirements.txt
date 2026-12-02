@@ -8,4 +8,5 @@ python-multipart==0.0.20
 Authlib==1.4.0
 httpx==0.28.1
 itsdangerous==2.2.0
+asyncssh==2.18.0
 tzdata==2024.2

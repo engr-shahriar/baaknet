@@ -16,7 +16,7 @@ from .core import (SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get
 from .db import get_db
 from .models import AccessGrant, AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, ProfileEditor, Role, User, UserGroup
 from .passwords import hash_password, password_problem
-from .rbac import PERMISSIONS
+from .rbac import MODULES, PERMISSIONS, enabled_permissions, module_enabled
 from .web import client_ip, current_user, flash, form_data, render, require
 
 router = APIRouter()
@@ -32,9 +32,13 @@ def back(url: str) -> RedirectResponse:
 def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from .dashboard import WIDGET_TYPES, build
     from .models import HostGroup
-    widgets, has_module = build(user, db)
+    widgets, has_module = build(user, db) if module_enabled("ruddho") else ([], False)
+    sutra = None
+    if module_enabled("sutra"):
+        from .modules.sutra.access import dashboard_summary
+        sutra = dashboard_summary(user, db)
     return render(request, "dashboard.html", {
-        "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES,
+        "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES, "sutra": sutra,
         "editing": request.query_params.get("edit") == "1",
         "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
         "all_hosts": db.scalars(select(Host).order_by(Host.name)).all(),
@@ -403,9 +407,11 @@ def role_edit_page(request: Request, rid: int, user: User = Depends(require("rol
                    db: Session = Depends(get_db)):
     role = db.get(Role, rid) if rid else None
     groups: dict[str, list] = {}
-    for key, (group, desc) in PERMISSIONS.items():
-        groups.setdefault(group, []).append((key, desc))
-    return render(request, "role_edit.html", {"role": role, "groups": groups,
+    for mod in ("ruddho", "sutra", "admin"):  # one card per installed module, Administration last
+        items = [(k, d) for k, (m, d) in enabled_permissions().items() if m == mod]
+        if items:
+            groups[mod] = items
+    return render(request, "role_edit.html", {"role": role, "groups": groups, "modules": MODULES,
                                               "all_roles": db.scalars(select(Role).order_by(Role.name)).all()})
 
 
@@ -432,7 +438,9 @@ async def role_save(request: Request, user: User = Depends(require("roles.manage
         role = Role(name=name)
         db.add(role)
     role.name, role.description = name, data.get("description", "").strip()
-    role.permissions = perms
+    # keep permissions of modules that are not installed here (the form does not show them)
+    hidden = {p for p in (role.permissions if role.id else set()) if p in PERMISSIONS and p not in enabled_permissions()}
+    role.permissions = sorted(set(perms) | hidden)
     approvers, bad = [], []
     for line in str(data.get("approvers", "")).replace(",", "\n").splitlines():
         line = line.strip()
@@ -495,9 +503,19 @@ SETTINGS_FORM = [
         ("enforce_managed", "Re-apply Baak Ruddho chains automatically when tampered", "bool"),
         ("agent_auto_upgrade", "Agents upgrade themselves automatically when the portal has a newer agent version (agent 1.9.0 or newer)", "bool"),
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
+        ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
+    ]),
+    ("Baak Sutra: remote sessions", [
+        ("sutra_idle_minutes", "Close SSH / RDP / VNC sessions after this many minutes without keyboard or mouse input (0 = never)", "number"),
+        ("sutra_log_default", "Tick \"keep a session log\" by default for new SSH sessions", "bool"),
+        ("sutra_log_force", "Always log SSH sessions (users cannot switch the log off)", "bool"),
+        ("sutra_log_keep_days", "Delete session logs older than (days, 0 = keep)", "number"),
+        ("sutra_log_keep_count", "Keep at most this many session logs, oldest deleted first (0 = no limit)", "number"),
+        ("sutra_sftp_max_mb", "Largest file moved through the SFTP browser (MB)", "number"),
+    ]),
+    ("Backups", [
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),
         ("auto_backup_keep", "Keep this many automatic backups", "number"),
-        ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
     ]),
     ("Login", [("default_role", "Default role for new users (when allowlist entry has none)", "role")]),
     ("SMTP", [
@@ -512,6 +530,14 @@ SETTINGS_FORM = [
 ]
 
 
+SECTION_MODULE = {"Agent monitoring": "ruddho", "Baak Sutra: remote sessions": "sutra"}
+
+
+def settings_form() -> list:
+    """Settings sections of the installed modules only (hidden sections keep their stored values)."""
+    return [(sec, fields) for sec, fields in SETTINGS_FORM if module_enabled(SECTION_MODULE.get(sec, "admin"))]
+
+
 @router.get("/admin/settings")
 def settings_page(request: Request, user: User = Depends(require("settings.manage")),
                   db: Session = Depends(get_db)):
@@ -520,7 +546,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
         values[k] = values[k] or SETTING_DEFAULTS[k]
     outbox = db.scalars(select(EmailOutbox).order_by(EmailOutbox.id.desc()).limit(10)).all()
     return render(request, "settings.html", {
-        "form": SETTINGS_FORM, "values": values, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "form": settings_form(), "values": values, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox,
     })
 
@@ -529,7 +555,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
 async def settings_save(request: Request, user: User = Depends(require("settings.manage")),
                         db: Session = Depends(get_db)):
     data = await form_data(request)
-    for _, fields in SETTINGS_FORM:
+    for _, fields in settings_form():
         for key, _, kind in fields:
             if kind == "bool":
                 set_setting(db, key, "true" if data.get(key) == "on" else "false")

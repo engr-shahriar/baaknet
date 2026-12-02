@@ -3,7 +3,7 @@
 {% block content %}
 {% set out_of_date = assignments|selectattr('out_of_date')|selectattr('id', 'in', can_push_to)|list %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-  <div><a href="/ruddho/profiles" class="small">&larr; Profiles</a>
+  <div><a href="/ruddho/profiles" class="small">&larr; Policies</a>
   <h1 class="h4 mb-0">{{ p.name }} <span class="badge bg-body-secondary text-body border">v{{ p.version }}</span>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled on all hosts</span>{% endif %}{% if can_edit %} <button class="btn btn-sm btn-link p-0 align-baseline" data-bs-toggle="collapse" data-bs-target="#renameBox" title="Rename"><i class="bi bi-pencil-square"></i> Rename</button>{% endif %}</h1>
   {% if can_edit %}<div class="collapse mt-2" id="renameBox"><form method="post" action="/ruddho/profiles/{{ p.id }}/edit" class="d-flex gap-2 align-items-center">{{ csrf_field() }}
     <input name="name" class="form-control form-control-sm" style="max-width:22em" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" value="{{ p.name }}" aria-label="New name">
@@ -11,14 +11,14 @@
     <button class="btn btn-sm btn-baak">Save name</button><span class="small text-secondary">chains stay <code>BR_{{ p.slug }}_*</code></span></form></div>{% endif %}
   <div class="small text-secondary">Sub-chain(s): {% for c in p.rules|map(attribute='chain')|unique %}<code>{{ chain_name(p.slug, c) }}</code> {% else %}<code>BR_{{ p.slug }}_*</code>{% endfor %} · created by {{ p.created_by }}</div></div>
   <div class="d-flex gap-2">
-    {% if can_edit %}{{ post_button('/ruddho/profiles/%d/toggle' % p.id, 'Enable everywhere' if not p.enabled else 'Disable everywhere', 'btn-outline-success btn-sm' if not p.enabled else 'btn-outline-secondary btn-sm', None if not p.enabled else 'Disable this profile? Its chains are removed from every host; rules and assignments are kept so you can enable it again.', 'play-circle' if not p.enabled else 'pause-circle') }}{% endif %}
-    {% if out_of_date %}{{ post_button('/ruddho/profiles/%d/push' % p.id, 'Push v%d to %d host(s)' % (p.version, out_of_date|length), 'btn-warning btn-sm', 'Deploy the current rules to every host using this profile?', 'cloud-upload') }}{% endif %}
-    {% if 'ruddho.profiles.delete' in perms %}{{ post_button('/ruddho/profiles/%d/delete' % p.id, 'Delete', 'btn-outline-danger btn-sm', 'Delete this profile and remove its chains from ALL hosts?') }}{% endif %}
+    {% if can_edit %}{{ post_button('/ruddho/profiles/%d/toggle' % p.id, 'Enable everywhere' if not p.enabled else 'Disable everywhere', 'btn-outline-success btn-sm' if not p.enabled else 'btn-outline-secondary btn-sm', None if not p.enabled else 'Disable this policy? Its chains are removed from every host; rules and assignments are kept so you can enable it again.', 'play-circle' if not p.enabled else 'pause-circle') }}{% endif %}
+    {% if out_of_date %}{{ post_button('/ruddho/profiles/%d/push' % p.id, 'Push v%d to %d host(s)' % (p.version, out_of_date|length), 'btn-warning btn-sm', 'Deploy the current rules to every host using this policy?', 'cloud-upload') }}{% endif %}
+    {% if 'ruddho.profiles.delete' in perms %}{{ post_button('/ruddho/profiles/%d/delete' % p.id, 'Delete', 'btn-outline-danger btn-sm', 'Delete this policy and remove its chains from ALL hosts?') }}{% endif %}
   </div>
 </div>
-{% if not can_edit %}<div class="alert alert-secondary small"><i class="bi bi-lock"></i> Read only: you are not an editor of this profile.</div>{% endif %}
+{% if not can_edit %}<div class="alert alert-secondary small"><i class="bi bi-lock"></i> Read only: you are not an editor of this policy.</div>{% endif %}
 
-<div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes <code>-j ACCEPT</code> in the profile's sub-chain, in this order)</span></div>
+<div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes <code>-j ACCEPT</code> in the policy's sub-chain, in this order)</span></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
 <thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
 {% for r in p.rules %}
@@ -69,10 +69,10 @@
       <td>{% if not a.enabled %}<span class="badge text-bg-secondary">disabled here</span> {% endif %}{% if a.out_of_date %}<span class="badge text-bg-warning">v{{ p.version }} not pushed</span>{% else %}<span class="badge bg-body-secondary text-body border">current</span>{% endif %}</td>
     </tr>{% else %}<tr><td class="text-secondary small p-3">Not applied anywhere yet. Apply it from a <a href="/ruddho/hosts">host page</a>.</td></tr>{% endfor %}
   </tbody></table>
-  <div class="card-body small text-secondary py-2">Profiles are applied from each host's page (tick several profiles, then Apply).</div>
+  <div class="card-body small text-secondary py-2">Policies are applied from each host's page (tick several policies, then Apply).</div>
   </div></div>
-  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Profile editors</div><div class="card-body">
-    <p class="small text-secondary">Besides admins (<code>ruddho.profiles.edit_all</code>) and the creator, these roles, user groups, users or domains may edit this profile (and rename it).</p>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">Policy editors</div><div class="card-body">
+    <p class="small text-secondary">Besides admins (<code>ruddho.profiles.edit_all</code>) and the creator, these roles, user groups, users or domains may edit this policy (and rename it).</p>
     {% for e in p.editors %}<div class="d-flex justify-content-between align-items-center border-bottom py-1"><span><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(e.kind, e.kind) }}</span> {{ e.value }}</span>
       {% if can_acl %}{{ post_button('/ruddho/profiles/%d/editors/%d/delete' % (p.id, e.id), '', 'btn-outline-danger btn-sm', None, 'x') }}{% endif %}</div>
     {% else %}<div class="small text-secondary">No extra editors.</div>{% endfor %}

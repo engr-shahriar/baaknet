@@ -20,6 +20,14 @@ body { background: var(--app-bg); }
 .sidebar .nav-link.active { background: var(--baak); color: #fff; }
 .sidebar .nav-link i { width: 1.4rem; display: inline-block; }
 .sidebar-heading { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--side-head); margin: 1rem .75rem .3rem; }
+.sidebar-section { display: flex; align-items: center; gap: .5rem; width: 100%; background: none; border: 0; text-align: left;
+  color: var(--side-head); margin: 1rem 0 .25rem; padding: .3rem .75rem; border-radius: .4rem; }
+.sidebar-section:hover { background: var(--side-hover); }
+.sidebar-section > span { flex: 1; line-height: 1.15; }
+.sidebar-section > span > span { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.sidebar-section small { font-size: .7rem; opacity: .8; }
+.sidebar-section .chev { transition: transform .2s; }
+.sidebar-section.collapsed .chev { transform: rotate(-90deg); }
 .sidebar-foot { font-size: .75rem; color: #9aa; margin: 2rem .75rem 0; }
 .card { border-color: var(--line); }
 .card-header { background: var(--card-head); font-weight: 600; font-size: .93rem; }
@@ -34,3 +42,56 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .brand-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #ff4d55; font-size: 1.35rem; line-height: 1; vertical-align: -2px; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
 [data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }
+
+/* ---------- Baak Sutra console: session tabs, terminal, SFTP, remote desktop ---------- */
+.sutra-console { display: flex; flex-direction: column; height: calc(100vh - 56px - 3.2rem); min-height: 460px; }
+.sutra-tabbar { display: flex; align-items: flex-end; gap: .25rem; overflow-x: auto; border-bottom: 3px solid var(--baak); padding: 0 .25rem; flex: 0 0 auto; }
+.sutra-tab { display: flex; align-items: center; gap: .4rem; padding: .4rem .55rem .4rem .7rem; cursor: pointer; white-space: nowrap; user-select: none;
+  border-radius: .45rem .45rem 0 0; border: 1px solid var(--line); border-bottom: 0; font-size: .88rem;
+  background: var(--bs-secondary-bg); color: var(--bs-secondary-color); max-width: 16rem; transition: background .15s; }
+.sutra-tab:hover { background: var(--side-hover); color: var(--bs-body-color); }
+.sutra-tab.active { background: var(--baak); color: #fff; border-color: var(--baak); font-weight: 600; box-shadow: 0 -2px 6px rgba(0,0,0,.12); }
+.sutra-tab.ended:not(.active) { opacity: .65; text-decoration: line-through; }
+.sutra-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.sutra-tab-proto { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; padding: 0 .3rem; border-radius: .25rem; background: rgba(127,127,127,.2); }
+.sutra-tab.active .sutra-tab-proto { background: rgba(255,255,255,.22); }
+.sutra-tab-x { border: 0; background: none; color: inherit; padding: 0 .15rem; line-height: 1; opacity: .6; font-size: .75rem; }
+.sutra-tab-x:hover { opacity: 1; color: #ff6b6b; }
+.sutra-dot { width: .55rem; height: .55rem; border-radius: 50%; flex: 0 0 auto; background: #8b98a5; }
+.sutra-dot.connecting { background: #f0ad4e; animation: sutra-blink 1s infinite; }
+.sutra-dot.live { background: #3fb950; box-shadow: 0 0 0 2px rgba(63,185,80,.25); }
+.sutra-dot.error { background: #f85149; }
+@keyframes sutra-blink { 50% { opacity: .3; } }
+.sutra-tab-new { border: 1px dashed var(--line); background: none; color: var(--side-link); border-radius: .45rem .45rem 0 0; padding: .35rem .7rem; font-size: .88rem; white-space: nowrap; }
+.sutra-tab-new:hover { background: var(--side-hover); }
+.sutra-panes { position: relative; flex: 1 1 auto; min-height: 0; background: #0d1117; border-radius: 0 0 .4rem .4rem; overflow: hidden; }
+.sutra-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  background: var(--bs-body-bg); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 .4rem .4rem; color: var(--bs-body-color); }
+.sutra-empty .bi-terminal { color: var(--baak); }
+.sutra-pane { position: absolute; inset: 0; display: none; flex-direction: column; outline: none; }
+.sutra-pane.active { display: flex; }
+.sutra-ssh-main { flex: 1 1 auto; display: flex; min-height: 0; }
+.sutra-term { flex: 1 1 auto; min-width: 0; padding: 4px 0 0 6px; }
+.sutra-statusbar { flex: 0 0 auto; display: flex; align-items: center; gap: .5rem; font-size: .76rem; color: #9aa7b4; background: #161b22; padding: .15rem .6rem; border-top: 1px solid #30363d; }
+.sutra-statusbar .btn-link { color: #9ecbff; text-decoration: none; font-size: .76rem; }
+.sutra-ended { position: absolute; left: 50%; bottom: 2.2rem; transform: translateX(-50%); background: rgba(22,27,34,.95); color: #f0f6fc;
+  border: 1px solid #30363d; border-radius: .5rem; padding: .5rem .8rem; display: flex; gap: .5rem; align-items: center; z-index: 5; font-size: .88rem; max-width: 95%; }
+.sutra-sftp { flex: 0 0 340px; display: flex; flex-direction: column; background: var(--bs-body-bg); color: var(--bs-body-color); border-left: 1px solid var(--line); min-height: 0; }
+.sutra-sftp.drop { outline: 3px dashed var(--baak); outline-offset: -6px; }
+.sftp-head { padding: .4rem; border-bottom: 1px solid var(--line); }
+.sftp-list { flex: 1 1 auto; overflow: auto; font-size: .84rem; }
+.sftp-row { display: flex; align-items: center; gap: .4rem; padding: .18rem .5rem; cursor: default; }
+.sftp-row:hover { background: var(--list-hover); }
+.sftp-row .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sftp-row .sz { color: var(--bs-secondary-color); font-size: .75rem; white-space: nowrap; }
+.sftp-row .acts { display: none; gap: .1rem; }
+.sftp-row:hover .acts { display: inline-flex; }
+.sftp-row .acts button { border: 0; background: none; color: var(--bs-secondary-color); padding: 0 .2rem; }
+.sftp-row .acts button:hover { color: var(--baak); }
+.sftp-status { padding: .25rem .5rem; border-top: 1px solid var(--line); min-height: 1.6rem; }
+.sutra-guac { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; align-items: flex-start; justify-content: center; background: #000; }
+.sutra-guac-display { cursor: none; }
+.sutra-pane-rdp:focus .sutra-statusbar, .sutra-pane-vnc:focus .sutra-statusbar { border-top-color: var(--baak-2); }
+.sutra-clip { position: absolute; right: .6rem; bottom: 2rem; width: min(420px, 90%); background: var(--bs-body-bg); padding: .5rem; border-radius: .4rem; border: 1px solid var(--line); z-index: 6; }
+.sf-proto.active { background: var(--baak); color: #fff; border-color: var(--baak); }
+@media (max-width: 767px) { .sutra-sftp { flex-basis: 220px; } .sutra-console { height: calc(100vh - 140px); } }

@@ -2,9 +2,9 @@
 {% from "_subject_picker.html" import subject_picker %}
 {% block content %}
 <h1 class="h4"><i class="bi bi-diagram-2"></i> Host groups &amp; scoped access</h1>
-<p class="text-secondary small mb-4">Roles give rights on <b>all</b> hosts and profiles. Use the grants below to let a role, a user group, a person or a whole domain
-<b>view</b>, <b>apply</b> (apply / remove / enable / disable / push) or <b>edit</b> only <b>some</b> profiles on <b>some</b> hosts,
-for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.</p>
+<p class="text-secondary small mb-4">Roles give rights on <b>all</b> hosts and policies. Use the grants below to let a role, a user group, a person or a whole domain
+<b>view</b>, <b>apply</b> (apply / remove / enable / disable / push) or <b>edit</b> only <b>some</b> policies on <b>some</b> hosts,
+for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.</p>
 
 <div class="row g-3">
 <div class="col-xl-5">
@@ -36,7 +36,7 @@ for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i
 <div class="col-xl-7">
 <div class="card mb-3"><div class="card-header">Access grants</div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-<thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Profiles</th><th></th></tr></thead><tbody>
+<thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Policies</th><th></th></tr></thead><tbody>
 {% for g, d in grants %}
 <tr><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
@@ -53,9 +53,9 @@ for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i
     <select name="group_id" class="form-select"><option value="">-</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><label class="form-label small">Host</label>
     <select name="host_id" class="form-select"><option value="">-</option>{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-4"><label class="form-label small">Profiles</label>
-    <select name="profile_scope" class="form-select"><option value="all">All profiles</option><option value="profile">One profile</option></select></div>
-  <div class="col-md-4"><label class="form-label small">Profile</label>
+  <div class="col-md-4"><label class="form-label small">Policies</label>
+    <select name="profile_scope" class="form-select"><option value="all">All policies</option><option value="profile">One policy</option></select></div>
+  <div class="col-md-4"><label class="form-label small">Policy</label>
     <select name="profile_id" class="form-select"><option value="">-</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><label class="form-label small">Level</label>
     <select name="level" class="form-select"><option value="view">View</option><option value="apply" selected>Apply (apply / remove / enable / disable / push)</option><option value="edit">Edit rules + apply</option></select></div>
@@ -63,7 +63,7 @@ for example "role <i>Field Ops</i> may apply and edit profile <i>Customer SIP</i
   <div class="col-12"><button class="btn btn-baak">Add grant</button></div>
 </form></div>
 <div class="small text-secondary">A user gets the union of their role and every grant that matches their email, their email domain, their role or their user groups (and the roles those groups carry).
-Profiles become visible to a user when they have any grant on them; creating profiles still needs <code>ruddho.profiles.create</code>.</div>
+Policies become visible to a user when they have any grant on them; creating policies still needs <code>ruddho.profiles.create</code>.</div>
 </div>
 </div>
 {% endblock %}

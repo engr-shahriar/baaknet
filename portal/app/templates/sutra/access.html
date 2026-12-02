@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_subject_picker.html" import subject_picker %}
+{% block content %}
+<h1 class="h4 mb-3"><i class="bi bi-diagram-3"></i> Host groups &amp; access <small class="text-secondary fs-6">Baak Sutra</small></h1>
+<div class="alert alert-light border small mb-3"><b>How access works.</b> Role permissions (Administration → Roles) cover <i>all</i> remote hosts:
+<code>sutra.hosts.view</code>, <code>sutra.connect</code>, <code>sutra.hosts.manage</code>. Grants below give a role, user group, domain or single user rights on
+<i>some</i> hosts only: <b>view</b> &lt; <b>connect</b> &lt; <b>manage</b> (connect + edit the host), limited to the ticked protocols.
+Saved logins are never shared: each user's credentials stay private to that user.</div>
+
+<div class="row g-3">
+<div class="col-xl-5">
+<div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-collection"></i> Host groups</span>
+<button class="btn btn-baak btn-sm" data-bs-toggle="collapse" data-bs-target="#grp-new"><i class="bi bi-plus-lg"></i> New group</button></div>
+<div class="list-group list-group-flush">
+{% for g in groups + [None] %}{% set gid = g.id if g else 'new' %}
+{% if g %}<div class="list-group-item d-flex justify-content-between align-items-center">
+  <div><span class="fw-semibold">{{ g.name }}</span> <span class="small text-secondary">{{ g.description }}</span>
+  <div class="small">{% for h in g.hosts %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a> {% else %}<span class="text-secondary">no hosts</span>{% endfor %}</div></div>
+  <div class="text-nowrap"><button class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#grp-{{ gid }}"><i class="bi bi-pencil"></i></button>
+  {{ post_button('/sutra/access/groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete this host group and the grants on it?', 'trash') }}</div>
+</div>{% endif %}
+<div class="collapse {% if not g and not groups %}show{% endif %}" id="grp-{{ gid }}"><div class="list-group-item bg-body-tertiary">
+<form method="post" action="/sutra/access/groups/save" class="row g-2">{{ csrf_field() }}
+  {% if g %}<input type="hidden" name="group_id" value="{{ g.id }}">{% endif %}
+  <div class="col-md-5"><input name="name" class="form-control form-control-sm" placeholder="Group name" value="{{ g.name if g else '' }}" required maxlength="64"></div>
+  <div class="col-md-7"><input name="description" class="form-control form-control-sm" placeholder="Description" value="{{ g.description if g else '' }}" maxlength="255"></div>
+  <div class="col-12"><input class="form-control form-control-sm mb-1" placeholder="Filter hosts…" data-check-filter="#hl-{{ gid }}">
+  <div class="border rounded p-2 bg-body" style="max-height:12em;overflow:auto" id="hl-{{ gid }}">{% for h in hosts %}<div class="form-check" data-search="{{ h.name }} {{ h.address }}"><input class="form-check-input" type="checkbox" name="hosts[]" value="{{ h.id }}" id="g{{ gid }}h{{ h.id }}" {{ 'checked' if g and h in g.hosts }}><label class="form-check-label small" for="g{{ gid }}h{{ h.id }}">{{ h.name }} <span class="text-secondary">{{ h.address }}</span></label></div>{% else %}<span class="small text-secondary">No hosts yet.</span>{% endfor %}</div></div>
+  <div class="col-12"><button class="btn btn-baak btn-sm">{{ 'Save group' if g else 'Create group' }}</button></div>
+</form></div></div>
+{% endfor %}
+</div></div>
+</div>
+
+<div class="col-xl-7">
+<div class="card"><div class="card-header"><i class="bi bi-person-lock"></i> Access grants</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Who</th><th>Level</th><th>Protocols</th><th>Hosts</th><th>By</th><th></th></tr></thead><tbody>
+{% for g, scope in grants %}<tr><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
+<td><span class="badge {{ {'view':'text-bg-secondary','connect':'text-bg-primary','manage':'text-bg-warning'}[g.level] }}">{{ g.level }}</span></td>
+<td class="small">{{ g.protocols|upper }}</td><td class="small">{{ scope }}</td><td class="small text-secondary">{{ g.created_by }}</td>
+<td class="text-end"><form method="post" action="/sutra/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this grant?')">{{ csrf_field() }}<button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form></td></tr>
+{% else %}<tr><td colspan="6" class="small text-secondary p-3">No grants yet. Only roles with the global Baak Sutra permissions can reach hosts.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/sutra/access/grants" class="border-top p-3 row g-2">{{ csrf_field() }}
+  <div class="col-md-6">{{ subject_picker() }}</div>
+  <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm"><option value="all">on all remote hosts</option>{% for g in groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="connect">Connect</option><option value="view">View only</option><option value="manage">Connect + edit host</option></select></div>
+  <div class="col-md-6">{% for p in ['ssh','rdp','vnc'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="ap{{ p }}" checked><label class="form-check-label small" for="ap{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Add</button></div>
+  <div class="col-12 form-text">Example: user group <i>NOC</i> → <b>connect</b>, SSH only, on group <i>Core routers</i>. User <i>vendor@partner.com</i> → <b>connect</b>, RDP only, on host <i>billing-win</i>.</div>
+</form></div>
+</div></div>
+{% endblock %}
+{% block scripts %}<script>
+document.querySelectorAll('[data-check-filter]').forEach(inp => inp.addEventListener('input', () => {
+  const q = inp.value.toLowerCase();
+  document.querySelectorAll(inp.dataset.checkFilter + ' [data-search]').forEach(el => {
+    el.style.display = !q || el.dataset.search.toLowerCase().includes(q) ? '' : 'none';
+  });
+}));
+</script>{% endblock %}

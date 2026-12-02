@@ -47,6 +47,9 @@ if [ "$DO_CFG" = 1 ]; then
   if [ -d "$WORK/portal-backups" ]; then
     mkdir -p backups; cp -an "$WORK/portal-backups/." backups/ ; chown -R 10001:10001 backups
   fi
+  if [ -d "$WORK/sutra-logs" ]; then  # Baak Sutra session logs (backup.sh --with-session-logs)
+    mkdir -p sutra-logs; cp -an "$WORK/sutra-logs/." sutra-logs/ ; chown -R 10001:10001 sutra-logs
+  fi
   echo "config restored (previous .env kept as .env.pre-restore-$TS)"
 fi
 

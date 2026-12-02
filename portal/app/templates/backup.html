@@ -55,13 +55,13 @@ For a complete server backup (database dump + <code>.env</code> + certificates) 
   </select>
   <div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="rdry" checked><label class="form-check-label small" for="rdry">Dry run: show what would change, save nothing</label></div>
   <button class="btn btn-warning mt-2"><i class="bi bi-arrow-counterclockwise"></i> Restore</button>
-  <div class="form-text">Before a real restore the current state is saved to the server automatically (<code>baaksal-pre-restore-*</code>). Restored hosts get a new revision so their agents re-apply the restored profiles.</div>
+  <div class="form-text">Before a real restore the current state is saved to the server automatically (<code>baaksal-pre-restore-*</code>). Restored hosts get a new revision so their agents re-apply the restored policies.</div>
 </form></div></div>
 <div class="card"><div class="card-header">All the ways to back up</div><div class="card-body small">
 <ol class="mb-0">
   <li><b>Portal backup</b> (this page): download or store on the server, full or partial, with or without secrets.</li>
   <li><b>Automatic</b>: the worker stores a full backup (with secrets, events and audit of 30 days) every N hours in <code>/opt/baaknet/backups</code> and keeps the newest ones.</li>
-  <li><b>CSV</b>: hosts, host groups and profiles for spreadsheets (<a href="/ruddho/transfer">Import / export CSV</a>).</li>
+  <li><b>CSV</b>: hosts, host groups and policies for spreadsheets (<a href="/ruddho/transfer">Import / export CSV</a>).</li>
   <li><b>Server backup</b>: <code>sudo /opt/baaknet/backup.sh</code> = MariaDB dump + <code>.env</code> + certificates + stored backups in one <code>.tar.gz</code>; <code>--install-cron</code> runs it nightly. <code>sudo /opt/baaknet/restore.sh FILE</code> restores it (whole server / disaster recovery).</li>
   <li><b>Agents</b> keep their own last good ruleset at <code>/var/lib/baakruddho/last_good.rules</code> on each host.</li>
 </ol></div></div>

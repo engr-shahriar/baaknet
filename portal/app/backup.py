@@ -28,16 +28,18 @@ from .config import config
 from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
                      ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
-SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "events", "audit"]
+SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "events", "audit"]
 SECTION_LABELS = {
     "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
     "roles": "Roles and their permissions",
     "users": "Users (role, superadmin flag, theme, dashboard; password hashes only with secrets) and user groups",
     "allowlist": "Login allowlist (emails / domains)",
-    "profiles": "Whitelist profiles with rules and editor ACLs",
-    "hosts": "Hosts with baseline, applied profiles (snapshots, order, enabled) and agent identity",
+    "profiles": "Whitelist policies with rules and editor ACLs",
+    "hosts": "Hosts with baseline, applied policies (snapshots, order, enabled) and agent identity",
     "groups": "Host groups and their members",
     "grants": "Scoped access grants",
+    "sutra": "Baak Sutra: remote hosts (with trusted SSH host keys), host groups and access grants. "
+             "Users' saved credentials and session logs are never in a backup",
     "events": "Firewall events (can be large)",
     "audit": "Audit log (can be large)",
 }
@@ -138,6 +140,21 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                          "host": ref_name, "profile_scope": g.profile_scope, "profile": prof, "level": g.level,
                          "manage_host": bool(g.manage_host), "created_by": g.created_by})
         out["grants"] = rows
+    if "sutra" in sections:
+        from .models import SutraGrant, SutraHost, SutraHostGroup
+        shosts = db.scalars(select(SutraHost).order_by(SutraHost.name)).all()
+        sgroups = db.scalars(select(SutraHostGroup).order_by(SutraHostGroup.name)).all()
+        hname, gname = {h.id: h.name for h in shosts}, {g.id: g.name for g in sgroups}
+        out["sutra"] = {
+            "hosts": [{k: getattr(h, k) for k in ("name", "address", "protocol", "ssh_port", "rdp_port", "vnc_port",
+                                                   "rdp_security", "rdp_ignore_cert", "description", "ssh_host_key",
+                                                   "created_by")} for h in shosts],
+            "groups": [{"name": g.name, "description": g.description, "hosts": [h.name for h in g.hosts]} for g in sgroups],
+            "grants": [{"subject_kind": g.subject_kind, "subject_value": g.subject_value, "host_scope": g.host_scope,
+                        "ref": (gname if g.host_scope == "group" else hname).get(g.host_ref) if g.host_ref else None,
+                        "level": g.level, "protocols": g.protocols, "created_by": g.created_by}
+                       for g in db.scalars(select(SutraGrant).order_by(SutraGrant.id))],
+        }
     if "events" in sections:
         stmt = select(HostEvent).order_by(HostEvent.id)
         if event_days > 0:
@@ -355,11 +372,11 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 try:
                     slug = r.get("slug") or make_slug(r["name"])
                 except RuleError as exc:
-                    rep.warn(f"profile {r['name']}: {exc}")
+                    rep.warn(f"policy {r['name']}: {exc}")
                     sk += 1
                     continue
                 if db.scalar(select(Profile).where(Profile.slug == slug)):
-                    rep.warn(f"profile {r['name']}: chain id {slug} already used by another profile; skipped")
+                    rep.warn(f"policy {r['name']}: chain id {slug} already used by another policy; skipped")
                     sk += 1
                     continue
                 p = Profile(name=r["name"], slug=slug, created_by=r.get("created_by") or actor.email,
@@ -383,7 +400,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                                           "out_iface": rr.get("out_iface", ""), "rule_date": rr.get("date", ""),
                                           "reference": rr.get("reference", "")})
                 except RuleError as exc:
-                    rep.warn(f"profile {r['name']} rule {i}: {exc}")
+                    rep.warn(f"policy {r['name']} rule {i}: {exc}")
                     continue
                 rule = ProfileRule(position=i, created_by=rr.get("created_by") or actor.email)
                 for k, v in vals.items():
@@ -439,7 +456,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
             for a in r.get("assignments") or []:
                 p = pmap.get(a.get("profile"))
                 if p is None:
-                    rep.warn(f"host {h.name}: profile '{a.get('profile')}' not found; assignment skipped")
+                    rep.warn(f"host {h.name}: policy '{a.get('profile')}' not found; assignment skipped")
                     continue
                 h.assignments.append(HostProfile(
                     profile=p, position=int(a.get("position") or 0), enabled=bool(a.get("enabled", True)),
@@ -514,6 +531,9 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
         db.flush()
         rep.add("grants", c, 0, d, sk)
 
+    if "sutra" in sections:
+        _restore_sutra(db, data.get("sutra") or {}, replace, actor, rep)
+
     if "events" in sections:
         c = d = 0
         if replace:
@@ -548,3 +568,71 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
         db.flush()
         rep.lines.append(f"audit: {c} added, {d} already present (the audit log is never deleted)")
     return rep
+
+
+def _restore_sutra(db: Session, data: dict, replace: bool, actor: User, rep: Report) -> None:
+    """Baak Sutra hosts, host groups and grants (matched by names). Credentials / sessions are untouched."""
+    from .models import SutraGrant, SutraHost, SutraHostGroup
+    d = 0
+    if replace:
+        d = len(db.scalars(select(SutraGrant)).all())
+        db.execute(delete(SutraGrant))
+        for g in db.scalars(select(SutraHostGroup)):
+            db.delete(g)
+        for h in db.scalars(select(SutraHost)):
+            db.delete(h)
+        db.flush()
+    c = u = 0
+    hosts = {h.name.lower(): h for h in db.scalars(select(SutraHost))}
+    for r in data.get("hosts") or []:
+        h = hosts.get(str(r.get("name", "")).lower())
+        if h is None:
+            h = SutraHost(name=r["name"], created_by=r.get("created_by") or actor.email)
+            db.add(h)
+            hosts[h.name.lower()] = h
+            c += 1
+        else:
+            u += 1
+        for k in ("address", "protocol", "ssh_port", "rdp_port", "vnc_port", "rdp_security", "rdp_ignore_cert",
+                  "description", "ssh_host_key"):
+            if k in r:
+                setattr(h, k, r[k])
+    db.flush()
+    rep.add("sutra hosts", c, u)
+    c = u = 0
+    groups = {g.name.lower(): g for g in db.scalars(select(SutraHostGroup))}
+    for r in data.get("groups") or []:
+        g = groups.get(str(r.get("name", "")).lower())
+        if g is None:
+            g = SutraHostGroup(name=r["name"])
+            db.add(g)
+            groups[g.name.lower()] = g
+            c += 1
+        else:
+            u += 1
+        g.description = r.get("description", "")
+        g.hosts = [hosts[n.lower()] for n in r.get("hosts") or [] if n.lower() in hosts]
+    db.flush()
+    rep.add("sutra groups", c, u)
+    c = sk = 0
+    for r in data.get("grants") or []:
+        scope, ref = r.get("host_scope", "all"), None
+        if scope in ("group", "host"):
+            obj = (groups if scope == "group" else hosts).get(str(r.get("ref") or "").lower())
+            if obj is None:
+                rep.warn(f"sutra grant {r.get('subject_kind')}:{r.get('subject_value')}: {scope} '{r.get('ref')}' missing; skipped")
+                sk += 1
+                continue
+            ref = obj.id
+        dup = db.scalar(select(SutraGrant).where(
+            SutraGrant.subject_kind == r["subject_kind"], SutraGrant.subject_value == r["subject_value"],
+            SutraGrant.host_scope == scope, SutraGrant.host_ref == ref, SutraGrant.level == r.get("level", "connect")))
+        if dup:
+            dup.protocols = r.get("protocols") or dup.protocols
+            continue
+        db.add(SutraGrant(subject_kind=r["subject_kind"], subject_value=r["subject_value"], host_scope=scope,
+                          host_ref=ref, level=r.get("level", "connect"), protocols=r.get("protocols") or "ssh,rdp,vnc",
+                          created_by=r.get("created_by") or actor.email))
+        c += 1
+    db.flush()
+    rep.add("sutra grants", c, 0, d, sk)

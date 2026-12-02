@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  Baak SAL - full server backup: MariaDB dump + .env + certificates + stored
-#  portal backups, in one tar.gz. Use restore.sh to restore it.
+#  portal backups (+ Baak Sutra session logs with --with-session-logs), in one tar.gz.
+#  Use restore.sh to restore it.
 #
 #    sudo ./backup.sh                         # -> /var/backups/baaknet/baaksal-server-<ts>.tar.gz
 #    sudo ./backup.sh --dir /mnt/nas --keep 30
 #    sudo ./backup.sh --install-cron 02:30    # nightly via /etc/cron.d/baaksal-backup
 #    sudo ./backup.sh --remove-cron
+#    sudo ./backup.sh --with-session-logs     # also /opt/baaknet/sutra-logs (can be large)
 # =============================================================================
 set -Eeuo pipefail
-INSTALL_DIR="/opt/baaknet" DEST="/var/backups/baaknet" KEEP=14 CRON="" REMOVE_CRON=0 WITH_PORTAL=1
+INSTALL_DIR="/opt/baaknet" DEST="/var/backups/baaknet" KEEP=14 CRON="" REMOVE_CRON=0 WITH_PORTAL=1 WITH_LOGS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DEST="$2"; shift 2;;
@@ -18,7 +20,8 @@ while [ $# -gt 0 ]; do
     --install-cron) CRON="${2:-02:30}"; [ $# -ge 2 ] && shift 2 || shift;;
     --remove-cron) REMOVE_CRON=1; shift;;
     --no-portal-backups) WITH_PORTAL=0; shift;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0;;
+    --with-session-logs) WITH_LOGS=1; shift;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0;;
     *) echo "Unknown option $1"; exit 1;;
   esac
 done
@@ -31,7 +34,7 @@ if [ -n "$CRON" ]; then
   H=$((10#${BASH_REMATCH[1]})) M=$((10#${BASH_REMATCH[2]}))
   cat > /etc/cron.d/baaksal-backup <<CRONEOF
 # Baak SAL nightly server backup (created by backup.sh)
-$M $H * * * root $SELF --dir $DEST --keep $KEEP --install-dir $INSTALL_DIR >> /var/log/baaksal-backup.log 2>&1
+$M $H * * * root $SELF --dir $DEST --keep $KEEP --install-dir $INSTALL_DIR$( [ "$WITH_LOGS" = 1 ] && echo " --with-session-logs") >> /var/log/baaksal-backup.log 2>&1
 CRONEOF
   chmod 644 /etc/cron.d/baaksal-backup
   echo "Nightly backup at $(printf %02d:%02d "$H" "$M") -> $DEST (keep $KEEP). Log: /var/log/baaksal-backup.log"
@@ -51,6 +54,7 @@ cp -a .env "$WORK/env"
 cp -a certs "$WORK/certs" 2>/dev/null || true
 cp -a docker-compose.yml "$WORK/" 2>/dev/null || true
 [ "$WITH_PORTAL" = 1 ] && [ -d backups ] && cp -a backups "$WORK/portal-backups"
+[ "$WITH_LOGS" = 1 ] && [ -d sutra-logs ] && cp -a sutra-logs "$WORK/sutra-logs"
 { echo "created=$TS"; echo "host=$(hostname -f 2>/dev/null || hostname)"; grep -E '^(BAAKNET_VERSION|BAAKNET_PUBLIC_URL)=' .env || true; } > "$WORK/BACKUP_INFO"
 OUT="$DEST/baaksal-server-$TS.tar.gz"
 tar -C "$WORK" -czf "$OUT" .

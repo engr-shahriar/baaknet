@@ -56,7 +56,14 @@ SETTING_DEFAULTS: dict[str, str] = {
     "notify_portal_changes": "true",   # email every change made in the portal
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
-    "auto_backup_last": "",            # push edited profiles to their hosts after N quiet minutes (0 = manual)
+    "auto_backup_last": "",
+    # Baak Sutra (remote access)
+    "sutra_idle_minutes": "15",          # close SSH / RDP / VNC sessions after N minutes without input (0 = never)
+    "sutra_log_default": "true",         # "keep a session log" ticked by default for new SSH sessions
+    "sutra_log_force": "false",          # always log SSH sessions (users cannot untick)
+    "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
+    "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
+    "sutra_sftp_max_mb": "200",          # largest file moved through the SFTP browser            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 
 
@@ -340,6 +347,8 @@ def fmt_ts(value, short: bool = False) -> str:
             value = dt.datetime.fromisoformat(value.replace("Z", ""))
         except ValueError:
             return value
+    if isinstance(value, (int, float)):  # epoch seconds (live session registry)
+        value = dt.datetime.fromtimestamp(value, dt.timezone.utc).replace(tzinfo=None)
     local, label = to_local(value)
     return local.strftime("%Y-%m-%d %H:%M" if short else "%Y-%m-%d %H:%M:%S") + f" ({label})"
 
@@ -382,7 +391,7 @@ ACTION_HINTS = {
     "agent_stopped": "Start the agent: systemctl start baakruddho-agent",
     "agent_disabled": "Enable the agent: systemctl enable --now baakruddho-agent",
     "offline": "Check the host and the agent: systemctl status baakruddho-agent",
-    "apply_failed": "Open the host's events for the error; fix the profile and push again.",
+    "apply_failed": "Open the host's events for the error; fix the policy and push again.",
     "agent_upgrade_failed": "The agent keeps running its current version. Check the details; upgrade by hand if needed (README section 9).",
 }
 

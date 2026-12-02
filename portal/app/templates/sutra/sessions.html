@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-activity"></i> Sessions &amp; logs</h1>
+  <span class="small text-secondary">Idle timeout {{ idle }} min · logs kept {{ keep_days }} days, at most {{ keep_count }} files</span>
+</div>
+
+<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-broadcast"></i> Active sessions <span class="badge text-bg-success" id="liveCount">{{ live|length }}</span>{% if not manage %} <span class="small text-secondary">(yours)</span>{% endif %}</span>
+  <a href="/sutra/sessions" class="small"><i class="bi bi-arrow-clockwise"></i> refresh</a></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>User</th><th>Host</th><th>Protocol / login</th><th>Started</th><th>Idle</th><th></th></tr></thead><tbody>
+{% for x in live %}<tr><td class="small">{{ x.user_email }}</td><td>{{ x.host_name }}</td><td class="small">{{ x.protocol|upper }} {{ x.login }}</td>
+<td class="small">{{ x.started|ts }}</td><td class="small">{{ ((now - x.last_input) // 60)|int }} min</td>
+<td class="text-end">{{ post_button('/sutra/sessions/%s/terminate' % x.id, 'Terminate', 'btn-outline-danger btn-sm', 'Terminate this session now? The user is disconnected.', 'x-octagon') }}</td></tr>
+{% else %}<tr><td colspan="6" class="small text-secondary p-3">No active sessions.</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<form method="get" class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+  <input class="form-control" name="q" value="{{ q }}" placeholder="Search history: host, user, login, protocol, status, client IP, log file…">
+  <button class="btn btn-outline-secondary">Search</button>{% if q %}<a class="btn btn-outline-secondary" href="/sutra/sessions">Clear</a>{% endif %}</form>
+<form method="post" action="/sutra/logs/export">{{ csrf_field() }}
+<div class="card"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-clock-history"></i> Session history{% if not (manage or logs_all) %} <span class="small text-secondary">(yours)</span>{% endif %}</span>
+  <button class="btn btn-baak btn-sm"><i class="bi bi-file-earmark-zip"></i> Export ticked logs</button></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th><input type="checkbox" class="form-check-input" onclick="document.querySelectorAll('.log-tick').forEach(c=>c.checked=this.checked)"></th><th>Started</th><th>Ended</th><th>User</th><th>Host</th><th>Protocol / login</th><th>From</th><th>Status</th><th>Log</th></tr></thead><tbody>
+{% for s in history %}{% set has = s.log_file and log_exists.get(s.log_file) %}
+<tr><td>{% if has %}<input type="checkbox" class="form-check-input log-tick" name="logs[]" value="{{ s.log_file }}">{% endif %}</td>
+<td class="small text-nowrap">{{ s.started_at|ts(True) }}</td><td class="small text-nowrap">{{ s.ended_at|ts(True) }}</td>
+<td class="small">{{ s.user_email }}</td><td class="text-nowrap">{{ s.host_name }}</td><td class="small">{{ s.protocol|upper }} {{ s.login }}</td><td class="small"><code>{{ s.client_ip }}</code></td>
+<td><span class="badge {{ {'idle':'text-bg-warning','killed':'text-bg-danger','failed':'text-bg-danger'}.get(s.status, 'text-bg-secondary') }}">{{ s.status }}</span> <div class="small text-secondary">{{ s.end_reason }}</div></td>
+<td class="small text-nowrap">{% if has %}<a href="/sutra/logs/{{ s.log_file }}?view=1" target="_blank" title="View (plain text)"><i class="bi bi-eye"></i></a>
+  <a href="/sutra/logs/{{ s.log_file }}" title="Download plain text"><i class="bi bi-download"></i></a>
+  <a href="/sutra/logs/{{ s.log_file }}?raw=1" title="Download raw (with colours, replay with cat)"><i class="bi bi-palette"></i></a>
+  <span class="text-secondary">{{ s.log_file }} ({{ (s.log_bytes / 1024)|round(1) }} KB)</span>
+  {% if 'sutra.logs.view' in perms %}<button class="btn btn-link btn-sm text-danger p-0" formaction="/sutra/logs/{{ s.log_file }}/delete" onclick="return confirm('Delete this log file?')" title="Delete log"><i class="bi bi-trash"></i></button>{% endif %}
+{% elif s.log_file %}<span class="text-secondary" title="Deleted by rotation">{{ s.log_file }} (rotated)</span>{% elif s.protocol == 'ssh' %}<span class="text-secondary">off</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="small text-secondary p-3">No sessions{% if q %} match{% endif %}.</td></tr>{% endfor %}
+</tbody></table></div></div></form>
+{% endblock %}

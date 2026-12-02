@@ -16,11 +16,11 @@ from .models import HostEvent, HostGroup, User, utcnow
 from .modules.ruddho.access import Access
 
 WIDGET_TYPES = {
-    "summary": ("Summary", "speedometer2", "Counters: hosts, online, offline, awaiting agent, profiles, critical events (24 h)"),
-    "hosts": ("Hosts", "hdd-network", "Host list with status, DROP check and profiles"),
+    "summary": ("Summary", "speedometer2", "Counters: hosts, online, offline, awaiting agent, policies, critical events (24 h)"),
+    "hosts": ("Hosts", "hdd-network", "Host list with status, DROP check and policies"),
     "groups": ("Host groups", "collection", "Online / offline / problem count per host group"),
     "events": ("Firewall events", "bell", "Latest events, optionally only warnings or critical"),
-    "profiles": ("Profiles", "shield-check", "Profiles with rule count, hosts and pending pushes"),
+    "profiles": ("Policies", "shield-check", "Policies with rule count, hosts and pending pushes"),
 }
 DEFAULT_LAYOUT = [
     {"type": "summary", "title": "Summary", "scope": "all", "width": "full"},
@@ -96,8 +96,8 @@ def build(user: User, db: Session) -> tuple[list[dict], bool]:
                 ("Offline", sum(h.status == "offline" for h in hosts), "danger", "x-octagon", "/ruddho/hosts"),
                 ("Awaiting agent", sum(h.status == "pending" for h in hosts), "secondary", "hourglass-split", "/ruddho/hosts"),
                 ("No DROP in INPUT", sum(bool(h.last_status) and not h.last_status.get("has_input_drop") for h in hosts), "warning", "exclamation-triangle", "/ruddho/hosts"),
-                ("Profiles", len(profiles), "info", "shield-check", "/ruddho/profiles"),
-                ("Disabled profiles", sum(not p.enabled for p in profiles), "secondary", "pause-circle", "/ruddho/profiles"),
+                ("Policies", len(profiles), "info", "shield-check", "/ruddho/profiles"),
+                ("Disabled policies", sum(not p.enabled for p in profiles), "secondary", "pause-circle", "/ruddho/profiles"),
                 ("Critical events (24 h)", len(crit), "danger", "bell", "/ruddho/events?severity=critical"),
             ]}
         elif t == "hosts":

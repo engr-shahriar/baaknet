@@ -6,46 +6,88 @@ from .models import Role
 
 PERMISSIONS: dict[str, tuple[str, str]] = {
     # key: (group, description)
-    "access.manage": ("Core", "Manage the login allowlist (emails / domains)"),
-    "users.manage": ("Core", "Manage users: role, activate / deactivate"),
-    "roles.manage": ("Core", "Create / edit roles and their permissions"),
-    "settings.manage": ("Core", "Change SMTP, notification and agent settings"),
-    "audit.view": ("Core", "View the audit log"),
-    "alerts.receive": ("Core", "Receive alert / notification emails"),
-    "backup.manage": ("Core", "Download, store and restore backups (full or partial, including settings and users)"),
+    "access.manage": ("admin", "Manage the login allowlist (emails / domains)"),
+    "users.manage": ("admin", "Manage users: role, activate / deactivate"),
+    "roles.manage": ("admin", "Create / edit roles and their permissions"),
+    "settings.manage": ("admin", "Change SMTP, notification and agent settings"),
+    "audit.view": ("admin", "View the audit log"),
+    "alerts.receive": ("admin", "Receive alert / notification emails"),
+    "backup.manage": ("admin", "Download, store and restore backups (full or partial, including settings and users)"),
     # Module 1: Baak Ruddho
-    "ruddho.hosts.view": ("Baak Ruddho", "View target hosts, status and events"),
-    "ruddho.hosts.manage": ("Baak Ruddho", "Add / edit / delete target hosts and enroll agents"),
-    "ruddho.profiles.view": ("Baak Ruddho", "View whitelist profiles"),
-    "ruddho.profiles.create": ("Baak Ruddho", "Create whitelist profiles"),
-    "ruddho.profiles.edit": ("Baak Ruddho", "Edit profiles they created or are allowed on (profile ACL)"),
-    "ruddho.profiles.edit_all": ("Baak Ruddho", "Edit any profile and manage profile editor ACLs"),
-    "ruddho.profiles.delete": ("Baak Ruddho", "Delete whitelist profiles"),
-    "ruddho.apply": ("Baak Ruddho", "Apply / remove / push / disable profiles on ALL target hosts"),
-    "ruddho.access.manage": ("Baak Ruddho", "Manage host groups and scoped access grants (who may apply/edit which profiles on which hosts)"),
-    "ruddho.approvals.manage": ("Baak Ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
+    "ruddho.hosts.view": ("ruddho", "View target hosts, status and events"),
+    "ruddho.hosts.manage": ("ruddho", "Add / edit / delete target hosts and enroll agents"),
+    "ruddho.profiles.view": ("ruddho", "View whitelist policies"),
+    "ruddho.profiles.create": ("ruddho", "Create whitelist policies"),
+    "ruddho.profiles.edit": ("ruddho", "Edit policies they created or are allowed on (policy ACL)"),
+    "ruddho.profiles.edit_all": ("ruddho", "Edit any policy and manage policy editor ACLs"),
+    "ruddho.profiles.delete": ("ruddho", "Delete whitelist policies"),
+    "ruddho.apply": ("ruddho", "Apply / remove / push / disable policies on ALL target hosts"),
+    "ruddho.access.manage": ("ruddho", "Manage host groups and scoped access grants (who may apply/edit which policies on which hosts)"),
+    "ruddho.approvals.manage": ("ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
 }
+
+MODULES: dict[str, dict] = {
+    # key: shown in the sidebar (collapsible section) and on the role page
+    "ruddho": {"title": "Baak Ruddho", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
+    "sutra": {"title": "Baak Sutra", "subtitle": "Accessing Remote Host", "icon": "terminal"},
+    "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},
+}
+
+# Module 2: Baak Sutra
+PERMISSIONS.update({
+    "sutra.hosts.view": ("sutra", "See ALL remote-access hosts"),
+    "sutra.connect": ("sutra", "Connect (SSH / RDP / VNC) to ALL remote-access hosts (others only through access grants)"),
+    "sutra.hosts.manage": ("sutra", "Add / edit / delete remote-access hosts, import / export CSV"),
+    "sutra.access.manage": ("sutra", "Manage remote-access host groups and access grants"),
+    "sutra.sessions.manage": ("sutra", "See every active session and terminate any of them"),
+    "sutra.logs.view": ("sutra", "Read and export every user's session logs (everyone can read their own)"),
+})
+
+
+def module_enabled(key: str) -> bool:
+    from .config import config
+    return key == "admin" or key in config.modules
+
+
+def enabled_permissions() -> dict[str, tuple[str, str]]:
+    return {k: v for k, v in PERMISSIONS.items() if module_enabled(v[0])}
+
 
 DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
     "Admin": ("Full administration except the login allowlist (superadmin only by default)",
               [p for p in PERMISSIONS if p != "access.manage"]),
-    "Network Operator": ("Manage hosts, profiles and apply them",
+    "Network Operator": ("Manage hosts, policies and apply them",
                          ["ruddho.hosts.view", "ruddho.hosts.manage", "ruddho.profiles.view",
                           "ruddho.profiles.create", "ruddho.profiles.edit", "ruddho.apply"]),
-    "Profile Editor": ("Create and edit whitelist profiles, no apply",
+    "Policy Editor": ("Create and edit whitelist policies, no apply",
                        ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.profiles.create",
                         "ruddho.profiles.edit"]),
-    "Viewer": ("Read only", ["ruddho.hosts.view", "ruddho.profiles.view"]),
+    "Viewer": ("Read only", ["ruddho.hosts.view", "ruddho.profiles.view", "sutra.hosts.view"]),
+    "Remote Access User": ("Baak Sutra: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect"]),
 }
 
 
 def seed_roles(db: Session) -> None:
     existing = {r.name for r in db.scalars(select(Role))}
+    if "Profile Editor" in existing and "Policy Editor" not in existing:  # v2.0 wording: profiles are policies
+        from .core_routes import _rename_subject
+        r = db.scalar(select(Role).where(Role.name == "Profile Editor"))
+        r.name = "Policy Editor"
+        r.description = DEFAULT_ROLES["Policy Editor"][0]
+        _rename_subject(db, "role", "Profile Editor", "Policy Editor")
+        existing = {r.name for r in db.scalars(select(Role))}
     for name, (desc, perms) in DEFAULT_ROLES.items():
         if name not in existing:
             r = Role(name=name, description=desc, is_system=True)
             r.permissions = perms
             db.add(r)
+    db.flush()
+    from .core import get_setting, set_setting
+    if get_setting(db, "roles_upgraded_v2") != "true":  # v2.0: the built-in Admin role also gets Baak Sutra, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "sutra"})
+        set_setting(db, "roles_upgraded_v2", "true")
     db.commit()
 
 

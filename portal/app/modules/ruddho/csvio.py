@@ -31,6 +31,11 @@ COLUMNS = {
 }
 
 
+# The UI calls profiles "policies" (v2.0): files use the new names, old names still import.
+HEADER_OUT = {"profile": "policy", "profiles": "policies"}
+HEADER_IN = {"policy": "profile", "policies": "profiles"}
+
+
 def _yn(v: bool) -> str:
     return "yes" if v else "no"
 
@@ -49,7 +54,7 @@ def _list(v) -> list[str]:
 def _csv(rows: list[list], header: list[str]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(header)
+    w.writerow([HEADER_OUT.get(c, c) for c in header])
     w.writerows(rows)
     return "﻿" + buf.getvalue()  # BOM: Excel opens UTF-8 correctly
 
@@ -114,7 +119,8 @@ class ImportReport:
 
     @property
     def summary(self) -> str:
-        return f"{self.kind}: {self.created} created, {self.updated} updated, {self.skipped} skipped"
+        label = {"profiles": "policies"}.get(self.kind, self.kind)  # UI word since 2.0
+        return f"{label}: {self.created} created, {self.updated} updated, {self.skipped} skipped"
 
 
 def read_rows(text: str) -> tuple[list[str], list[dict]]:
@@ -125,7 +131,7 @@ def read_rows(text: str) -> tuple[list[str], list[dict]]:
     except csv.Error:
         dialect = csv.excel
     reader = csv.DictReader(io.StringIO(text), dialect=dialect)
-    header = [c.strip().lower() for c in (reader.fieldnames or [])]
+    header = [HEADER_IN.get(c.strip().lower(), c.strip().lower()) for c in (reader.fieldnames or [])]
     reader.fieldnames = header
     return header, [{k: (v or "").strip() for k, v in row.items() if k} for row in reader]
 
@@ -136,7 +142,7 @@ def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None =
     kind = kind or detect_kind(header)
     if kind not in COLUMNS:
         raise ValueError("Cannot tell what the CSV contains. Use the header row of an exported file "
-                         "(hosts: name,ip,...; groups: name,description,hosts; profiles: profile,...,src,...).")
+                         "(hosts: name,ip,...; groups: name,description,hosts; policies: policy,...,src,...).")
     acc = Access(user, db)
     rep = ImportReport(kind)
     update = mode == "update"
@@ -160,15 +166,15 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
         p = db.scalar(select(Profile).where(Profile.name == name))
         if p is not None and not update:
             rep.skipped += 1
-            rep.msg(line, f"profile '{name}' exists (mode 'add only')")
+            rep.msg(line, f"policy '{name}' exists (mode 'add only')")
             continue
         if p is None and not can_create:
             rep.skipped += 1
-            rep.msg(line, f"profile '{name}': you may not create profiles (ruddho.profiles.create)")
+            rep.msg(line, f"policy '{name}': you may not create policies (ruddho.profiles.create)")
             continue
         if p is not None and not acc.can_edit_profile(p):
             rep.skipped += 1
-            rep.msg(line, f"profile '{name}': you may not edit it")
+            rep.msg(line, f"policy '{name}': you may not edit it")
             continue
         rules, bad = [], False
         for i, r in items:
@@ -184,22 +190,22 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                                             "reference": r.get("reference", "").strip()
                                             or f"CSV import by {user.email.split('@')[0]}"}))
             except RuleError as exc:
-                rep.msg(i, f"profile '{name}': {exc}")
+                rep.msg(i, f"policy '{name}': {exc}")
                 bad = True
         if bad:
             rep.skipped += 1
-            rep.msg(line, f"profile '{name}' not imported because of the errors above")
+            rep.msg(line, f"policy '{name}' not imported because of the errors above")
             continue
         if p is None:
             try:
                 slug = make_slug(name)
             except RuleError as exc:
                 rep.skipped += 1
-                rep.msg(line, f"profile '{name}': {exc}")
+                rep.msg(line, f"policy '{name}': {exc}")
                 continue
             if db.scalar(select(Profile).where(Profile.slug == slug)):
                 rep.skipped += 1
-                rep.msg(line, f"profile '{name}': chain id {slug} is used by another profile")
+                rep.msg(line, f"policy '{name}': chain id {slug} is used by another policy")
                 continue
             p = Profile(name=name, slug=slug, created_by=user.email, updated_by=user.email)
             db.add(p)
@@ -319,7 +325,7 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
             pname = item.lstrip("!").strip()
             p = pmap.get(pname)
             if p is None:
-                rep.msg(i, f"host '{name}': profile '{pname}' not found")
+                rep.msg(i, f"host '{name}': policy '{pname}' not found")
                 continue
             if not acc.can_apply(h, p):
                 rep.msg(i, f"host '{name}': you may not apply '{pname}'")
@@ -327,7 +333,7 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
             a = next((x for x in h.assignments if x.profile_id == p.id), None)
             if a is None:
                 if not p.rules:
-                    rep.msg(i, f"host '{name}': profile '{pname}' has no rules; not applied")
+                    rep.msg(i, f"host '{name}': policy '{pname}' has no rules; not applied")
                     continue
                 pos += 1
                 h.assignments.append(HostProfile(profile=p, position=pos, enabled=enabled,
@@ -339,7 +345,7 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
                 a.enabled = enabled
                 changed = True
         if changed:
-            record_change(db, h, f"{user.email} (CSV import)", "CSV import: host settings / profiles")
+            record_change(db, h, f"{user.email} (CSV import)", "CSV import: host settings / policies")
         else:
             drop_if_empty(db, h)
         db.flush()

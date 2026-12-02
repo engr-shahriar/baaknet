@@ -244,11 +244,11 @@ async def host_apply(hid: int, request: Request, user: User = Depends(current_us
     n = _apply_profiles(db, request, user, host, [int(i) for i in ids if str(i).isdigit()], acc)
     db.commit()
     if not ids:
-        flash(request, "Tick at least one profile to apply.", "warning")
+        flash(request, "Tick at least one policy to apply.", "warning")
     else:
-        flash(request, f"{n} profile(s) queued for {host.name}. The agent applies them on its next poll.")
+        flash(request, f"{n} policy(ies) queued for {host.name}. The agent applies them on its next poll.")
     if n and host.baseline_drop != "off" and not ssh_allowed(host):
-        flash(request, "Warning: no applied profile allows SSH (tcp/22). With the default DROP active, new SSH "
+        flash(request, "Warning: no applied policy allows SSH (tcp/22). With the default DROP active, new SSH "
               "sessions will be dropped.", "warning")
     return back(f"/ruddho/hosts/{hid}")
 
@@ -264,7 +264,7 @@ def _apply_profiles(db, request, user, host: Host, profile_ids: list[int], acc: 
             flash(request, f"You may not apply '{profile.name}' on {host.name}; skipped.", "warning")
             continue
         if not profile.rules:
-            flash(request, f"Profile '{profile.name}' has no rules; skipped.", "warning")
+            flash(request, f"Policy '{profile.name}' has no rules; skipped.", "warning")
             continue
         if count == 0:
             approval_guard(request, db, host, user)
@@ -276,7 +276,7 @@ def _apply_profiles(db, request, user, host: Host, profile_ids: list[int], acc: 
         count += 1
         names.append(profile.name)
     if count:
-        bump_host(host, user, f"apply profile(s) {', '.join(names)}")
+        bump_host(host, user, f"apply policy(ies) {', '.join(names)}")
     return count
 
 
@@ -318,9 +318,9 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         a.applied_version, a.applied_by, a.applied_at = a.profile.version, user.email, utcnow()
         log(db, request, user, "profile.push", f"{a.profile.name} -> {host.name}", f"v{a.profile.version}")
         flash(request, f"Pushing latest '{a.profile.name}' (v{a.profile.version}) to {host.name}.")
-    bump_host(host, user, {"remove": "remove profile", "up": "move up profile", "down": "move down profile",
-                           "disable": "disable profile", "enable": "enable profile",
-                           "push": f"push v{a.profile.version} of profile"}[action] + f" {a.profile.name}")
+    bump_host(host, user, {"remove": "remove policy", "up": "move up policy", "down": "move down policy",
+                           "disable": "disable policy", "enable": "enable policy",
+                           "push": f"push v{a.profile.version} of policy"}[action] + f" {a.profile.name}")
     db.commit()
     return back(f"/ruddho/hosts/{hid}")
 
@@ -344,7 +344,7 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
     db.commit()
     flash(request, "Baseline saved. The agent applies it on its next poll.")
     if host.baseline_drop != "off" and not ssh_allowed(host):
-        flash(request, "Warning: no applied profile allows SSH (tcp/22) in INPUT. Once the default DROP is "
+        flash(request, "Warning: no applied policy allows SSH (tcp/22) in INPUT. Once the default DROP is "
               "active, NEW SSH sessions to this host will be dropped (open sessions stay up).", "warning")
     return back(f"/ruddho/hosts/{hid}")
 
@@ -410,7 +410,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
     data = await form_data(request)
     name = data.get("name", "").strip()
     if not NAME_RE.match(name):
-        flash(request, "Profile name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        flash(request, "Policy name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
         return back("/ruddho/profiles")
     try:
         slug = make_slug(name)
@@ -418,7 +418,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
         flash(request, str(exc), "danger")
         return back("/ruddho/profiles")
     if db.scalar(select(Profile).where((Profile.name == name) | (Profile.slug == slug))):
-        flash(request, f"A profile with that name (chain id {slug}) already exists.", "danger")
+        flash(request, f"A policy with that name (chain id {slug}) already exists.", "danger")
         return back("/ruddho/profiles")
     p = Profile(name=name, slug=slug, description=data.get("description", "").strip()[:255],
                 created_by=user.email, updated_by=user.email)
@@ -426,20 +426,20 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
     db.flush()
     log(db, request, user, "profile.create", name)
     db.commit()
-    flash(request, f"Profile '{name}' created. Add its whitelist rules below.")
+    flash(request, f"Policy '{name}' created. Add its whitelist rules below.")
     return back(f"/ruddho/profiles/{p.id}")
 
 
 def _profile(db, pid, acc: Access | None = None) -> Profile:
     p = db.get(Profile, pid)
     if p is None or (acc is not None and not acc.can_view_profile(p)):
-        raise PermissionDenied("Profile not found.")
+        raise PermissionDenied("Policy not found.")
     return p
 
 
 def _editable(acc: Access, profile):
     if not acc.can_edit_profile(profile):
-        raise PermissionDenied("You are not allowed to edit this profile. Ask an admin to add you to its editors.")
+        raise PermissionDenied("You are not allowed to edit this policy. Ask an admin to add you to its editors.")
 
 
 @router.get("/profiles/{pid}")
@@ -473,10 +473,10 @@ async def profile_edit(pid: int, request: Request, user: User = Depends(current_
     if name != p.name:
         # only the display name changes: the slug (and so the BR_<SLUG>_* chain names on the hosts) stays
         if not NAME_RE.match(name):
-            flash(request, "Profile name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+            flash(request, "Policy name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
             return back(f"/ruddho/profiles/{pid}")
         if db.scalar(select(Profile).where(func.lower(Profile.name) == name.lower(), Profile.id != p.id)):
-            flash(request, f"Another profile is already called '{name}'.", "danger")
+            flash(request, f"Another policy is already called '{name}'.", "danger")
             return back(f"/ruddho/profiles/{pid}")
         log(db, request, user, "profile.rename", name, f"renamed from '{p.name}' to '{name}' (chains keep BR_{p.slug}_*)")
         p.name = name
@@ -487,7 +487,7 @@ async def profile_edit(pid: int, request: Request, user: User = Depends(current_
         bump_profile(p, user)
         log(db, request, user, "profile.edit", p.name)
     db.commit()
-    flash(request, "Profile updated.")
+    flash(request, "Policy updated.")
     return back(f"/ruddho/profiles/{pid}")
 
 
@@ -594,7 +594,7 @@ async def profile_push(pid: int, request: Request, user: User = Depends(current_
         if a.applied_version != p.version and acc.can_apply(a.host, p):
             approval_guard(request, db, a.host, user)
             a.snapshot_json, a.applied_version, a.applied_by, a.applied_at = snap, p.version, user.email, utcnow()
-            bump_host(a.host, user, f"push v{p.version} of profile {p.name}")
+            bump_host(a.host, user, f"push v{p.version} of policy {p.name}")
             n += 1
     log(db, request, user, "profile.push_all", p.name, f"v{p.version} to {n} host(s)")
     db.commit()
@@ -619,7 +619,7 @@ async def profile_toggle(pid: int, request: Request, user: User = Depends(curren
             if a.enabled != target and acc.can_apply(a.host, p):
                 approval_guard(request, db, a.host, user)
                 a.enabled = target
-                bump_host(a.host, user, f"{'enable' if target else 'disable'} profile {p.name}")
+                bump_host(a.host, user, f"{'enable' if target else 'disable'} policy {p.name}")
                 n += 1
         log(db, request, user, f"profile.{'enable' if target else 'disable'}_request", p.name, f"{n} host(s)")
         db.commit()
@@ -628,11 +628,11 @@ async def profile_toggle(pid: int, request: Request, user: User = Depends(curren
         return back(f"/ruddho/profiles/{pid}")
     p.enabled = not p.enabled
     for a in p.assignments:
-        bump_host(a.host, user, f"{'enable' if p.enabled else 'disable'} profile {p.name} everywhere")
+        bump_host(a.host, user, f"{'enable' if p.enabled else 'disable'} policy {p.name} everywhere")
     log(db, request, user, "profile.enable" if p.enabled else "profile.disable", p.name,
         f"{len(p.assignments)} host(s)")
     db.commit()
-    flash(request, f"Profile '{p.name}' {'enabled' if p.enabled else 'disabled'} on {len(p.assignments)} host(s). "
+    flash(request, f"Policy '{p.name}' {'enabled' if p.enabled else 'disabled'} on {len(p.assignments)} host(s). "
           + ("Chains are re-created" if p.enabled else "Its chains are removed (rules and assignments are kept)")
           + " on the next agent poll.")
     return back(f"/ruddho/profiles/{pid}")
@@ -644,15 +644,15 @@ async def profile_delete(pid: int, request: Request, user: User = Depends(requir
     await form_data(request)
     p = _profile(db, pid)
     if needs_approval(user) and p.assignments:
-        flash(request, "Your role needs approval for firewall changes: remove the profile from its hosts first "
+        flash(request, "Your role needs approval for firewall changes: remove the policy from its hosts first "
               "(through approval), then delete it.", "warning")
         return back(f"/ruddho/profiles/{pid}")
     for a in list(p.assignments):
-        bump_host(a.host, user, f"delete profile {p.name}")
+        bump_host(a.host, user, f"delete policy {p.name}")
     log(db, request, user, "profile.delete", p.name, f"removed from {len(p.assignments)} host(s)")
     db.delete(p)
     db.commit()
-    flash(request, "Profile deleted and removed from all hosts.")
+    flash(request, "Policy deleted and removed from all hosts.")
     return back("/ruddho/profiles")
 
 
@@ -751,7 +751,7 @@ async def grant_add(request: Request, user: User = Depends(require("ruddho.acces
     if profile_scope == "profile":
         profile_ref = int(data.get("profile_id", 0) or 0) or None
         if profile_ref is None:
-            flash(request, "Pick the profile for this grant.", "danger")
+            flash(request, "Pick the policy for this grant.", "danger")
             return back(ret)
     else:
         profile_scope = "all"
@@ -827,7 +827,7 @@ def _grant_ctx(db: Session, acc: Access, host: Host | None = None, group: HostGr
                    return_to=f"/ruddho/groups/{group.id}", fixed={"host_scope": "group", "group_id": group.id},
                    profiles=db.scalars(select(Profile).order_by(Profile.name)).all())
     else:
-        ctx.update(what=f"profile {profile.name}", short="", pick="host", return_to=f"/ruddho/profiles/{profile.id}",
+        ctx.update(what=f"policy {profile.name}", short="", pick="host", return_to=f"/ruddho/profiles/{profile.id}",
                    fixed={"profile_scope": "profile", "profile_id": profile.id},
                    hosts=db.scalars(select(Host).order_by(Host.name)).all(),
                    groups=db.scalars(select(HostGroup).order_by(HostGroup.name)).all())

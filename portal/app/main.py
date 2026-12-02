@@ -14,9 +14,6 @@ from . import auth, backup_routes, core_routes
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
-from .modules.ruddho import agent_api as ruddho_agent_api
-from .modules.ruddho import approvals as ruddho_approvals
-from .modules.ruddho import routes as ruddho_routes
 from .rbac import seed_roles
 from .web import NAV, NAV_PERM_HOOKS, LoginRequired, PermissionDenied, render
 
@@ -31,35 +28,55 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 app.include_router(auth.router)
 app.include_router(core_routes.router)
 app.include_router(backup_routes.router)
-# ---- Module 1: Baak Ruddho
-app.include_router(ruddho_routes.router)
-app.include_router(ruddho_agent_api.router)
-app.include_router(ruddho_approvals.router)
+# ---- Module 1: Baak Ruddho (installed when BAAKNET_MODULES contains "ruddho")
+if "ruddho" in config.modules:
+    from .modules.ruddho import agent_api as ruddho_agent_api
+    from .modules.ruddho import approvals as ruddho_approvals
+    from .modules.ruddho import routes as ruddho_routes
+    app.include_router(ruddho_routes.router)
+    app.include_router(ruddho_agent_api.router)
+    app.include_router(ruddho_approvals.router)
 
+    def _ruddho_scoped(user) -> set[str]:
+        from .models import AccessGrant
+        from .modules.ruddho.access import grant_matches_user
+        with SessionLocal() as db:
+            from sqlalchemy import select as _select
+            return {"ruddho.scoped"} if any(grant_matches_user(g, user) for g in db.scalars(_select(AccessGrant))) else set()
 
-def _ruddho_scoped(user) -> set[str]:
-    from .models import AccessGrant
-    from .modules.ruddho.access import grant_matches_user
-    with SessionLocal() as db:
-        from sqlalchemy import select as _select
-        return {"ruddho.scoped"} if any(grant_matches_user(g, user) for g in db.scalars(_select(AccessGrant))) else set()
+    NAV_PERM_HOOKS.append(_ruddho_scoped)
+    NAV.extend([
+        {"section": "ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
+        {"section": "ruddho", "label": "Whitelist policies", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
+        {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
+        {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
+        {"section": "ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
+        {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
+    ])
 
+# ---- Module 2: Baak Sutra (installed when BAAKNET_MODULES contains "sutra")
+if "sutra" in config.modules:
+    from .modules.sutra import routes as sutra_routes
+    from .modules.sutra.access import nav_hook as _sutra_scoped
+    app.include_router(sutra_routes.router)
+    NAV_PERM_HOOKS.append(_sutra_scoped)
+    NAV.extend([
+        {"section": "sutra", "label": "Console", "url": "/sutra/console", "perm_any": ["sutra.connect", "sutra.scoped"], "icon": "terminal"},
+        {"section": "sutra", "label": "Hosts", "url": "/sutra/hosts", "perm_any": ["sutra.hosts.view", "sutra.connect", "sutra.scoped"], "icon": "pc-display"},
+        {"section": "sutra", "label": "My credentials", "url": "/sutra/credentials", "perm_any": ["sutra.connect", "sutra.scoped"], "icon": "key"},
+        {"section": "sutra", "label": "Sessions & logs", "url": "/sutra/sessions", "perm_any": ["sutra.connect", "sutra.scoped", "sutra.sessions.manage", "sutra.logs.view"], "icon": "clock-history"},
+        {"section": "sutra", "label": "Host groups & access", "url": "/sutra/access", "perm": "sutra.access.manage", "icon": "diagram-2"},
+    ])
 
-NAV_PERM_HOOKS.append(_ruddho_scoped)
+# ---- Administration (common to every module)
 NAV.extend([
-    {"section": "Baak Ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
-    {"section": "Baak Ruddho", "label": "Whitelist profiles", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
-    {"section": "Baak Ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
-    {"section": "Baak Ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
-    {"section": "Baak Ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
-    {"section": "Baak Ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
-    {"section": "Administration", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
-    {"section": "Administration", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
-    {"section": "Administration", "label": "User groups", "url": "/admin/groups", "perm": "users.manage", "icon": "people-fill"},
-    {"section": "Administration", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},
-    {"section": "Administration", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
-    {"section": "Administration", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
-    {"section": "Administration", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
+    {"section": "admin", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
+    {"section": "admin", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
+    {"section": "admin", "label": "User groups", "url": "/admin/groups", "perm": "users.manage", "icon": "people-fill"},
+    {"section": "admin", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},
+    {"section": "admin", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
+    {"section": "admin", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
+    {"section": "admin", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
 ])
 
 
@@ -70,9 +87,13 @@ def startup() -> None:
         seed_roles(db)
         from .core import upgrade_settings
         upgrade_settings(db)
+    if "sutra" in config.modules:  # nothing is live in a fresh portal process
+        from .modules.sutra.live import mark_stale_ended
+        mark_stale_ended()
     if config.secret_key.startswith("dev-insecure"):
         log.warning("BAAKNET_SECRET_KEY is not set - sessions are insecure")
-    log.info("%s %s started, public URL %s", config.app_name, config.version, config.public_url)
+    log.info("%s %s started, modules: %s, public URL %s", config.app_name, config.version,
+             ",".join(sorted(config.modules)) or "administration only", config.public_url)
 
 
 @app.middleware("http")

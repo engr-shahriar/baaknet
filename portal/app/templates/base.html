@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  {% block head %}{% endblock %}
   <script>/* follow the OS light/dark setting when the user picked "system" */
     (function () { var r = document.documentElement; if (r.dataset.theme !== 'system') return;
       var m = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -50,11 +51,15 @@
   <div class="row">
     <aside class="col-md-3 col-lg-2 sidebar py-3">
       <a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/"><i class="bi bi-speedometer2"></i> Dashboard</a>
-      {% set ns = namespace(section='') %}
-      {% for n in nav %}
-        {% if n.section != ns.section %}<div class="sidebar-heading">{{ n.section }}</div>{% set ns.section = n.section %}{% endif %}
-        <a class="nav-link {% if request.url.path.startswith(n.url) %}active{% endif %}" href="{{ n.url }}"><i class="bi bi-{{ n.icon }}"></i> {{ n.label }}</a>
-      {% endfor %}
+      {% for sec in ['ruddho', 'sutra', 'admin'] %}{% set items = nav|selectattr('section', 'equalto', sec)|list %}{% if items %}
+        {% set m = module_info[sec] %}{% set ns = namespace(active=false) %}
+        {% for n in items %}{% if request.url.path.startswith(n.url) %}{% set ns.active = true %}{% endif %}{% endfor %}
+        <button class="sidebar-section{{ ' collapsed' if false }}" type="button" data-bs-toggle="collapse" data-bs-target="#nav-{{ sec }}" aria-expanded="true" aria-controls="nav-{{ sec }}" data-active="{{ 1 if ns.active else 0 }}">
+          <i class="bi bi-{{ m.icon }}"></i><span><span class="d-block">{{ m.title }}</span><small>{{ m.subtitle }}</small></span><i class="bi bi-chevron-down chev"></i></button>
+        <div class="collapse show" id="nav-{{ sec }}">
+        {% for n in items %}<a class="nav-link {% if request.url.path.startswith(n.url) %}active{% endif %}" href="{{ n.url }}"><i class="bi bi-{{ n.icon }}"></i> {{ n.label }}</a>{% endfor %}
+        </div>
+      {% endif %}{% endfor %}
       <div class="sidebar-foot">v{{ version }}</div>
     </aside>
     <main class="col-md-9 col-lg-10 py-4 px-md-4">
@@ -74,5 +79,6 @@
 {% endif %}
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

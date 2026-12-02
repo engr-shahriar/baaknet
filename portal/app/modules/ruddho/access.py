@@ -116,7 +116,7 @@ def describe(g: AccessGrant, db: Session) -> dict:
         hosts = "all hosts"
     if g.profile_scope == "profile":
         p = db.get(Profile, g.profile_ref) if g.profile_ref else None
-        profiles = f"profile {p.name}" if p else "profile (deleted)"
+        profiles = f"policy {p.name}" if p else "policy (deleted)"
     else:
-        profiles = "all profiles"
+        profiles = "all policies"
     return {"hosts": hosts, "profiles": profiles}

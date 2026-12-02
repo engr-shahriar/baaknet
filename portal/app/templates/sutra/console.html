@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Console · {{ app_name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/xterm-5.5.0.css">{% endblock %}
+{% block content %}
+<div class="sutra-console" id="sutraConsole">
+  <div class="sutra-tabbar" id="sutraTabs" role="tablist">
+    <button class="sutra-tab-new" id="sutraNew" type="button" title="New session (Alt+N)"><i class="bi bi-plus-lg"></i> New session</button>
+    <span class="ms-auto small text-secondary d-none d-md-inline pe-2 align-self-center" title="Sessions close after this many minutes without keyboard or mouse input">idle timeout {{ idle }} min</span>
+  </div>
+  <div class="sutra-panes" id="sutraPanes">
+    <div class="sutra-empty" id="sutraEmpty">
+      <i class="bi bi-terminal display-5 d-block mb-2"></i>
+      <div class="fw-semibold">No open sessions</div>
+      <div class="small text-secondary mb-3">Open SSH, RDP or VNC sessions side by side; each one gets a tab above.</div>
+      <button class="btn btn-baak" type="button" data-sutra-new><i class="bi bi-plus-lg"></i> New session</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="sutraModal" tabindex="-1"><div class="modal-dialog modal-lg"><form class="modal-content" id="sutraForm" autocomplete="off">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-box-arrow-in-right"></i> New session</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body row g-2">
+    <div class="col-md-8"><label class="form-label small">Host</label>
+      <input class="form-control form-control-sm mb-1" id="sfHostFilter" placeholder="Filter hosts…">
+      <select class="form-select form-select-sm" id="sfHost" size="6" required></select></div>
+    <div class="col-md-4"><label class="form-label small">Protocol</label>
+      <div id="sfProtos" class="d-flex flex-column gap-1"></div></div>
+    <div class="col-md-6"><label class="form-label small">Login</label>
+      <select class="form-select form-select-sm" id="sfCred"><option value="0">Type user name and password…</option></select>
+      <div class="form-text"><a href="/sutra/credentials" target="_blank">Manage my saved credentials</a> (private to you)</div></div>
+    <div class="col-md-6"><label class="form-label small">User name</label><input class="form-control form-control-sm" id="sfUser" autocomplete="off"></div>
+    <div class="col-md-6 sf-typed"><label class="form-label small">Password</label><input type="password" class="form-control form-control-sm" id="sfPass" autocomplete="new-password"></div>
+    <div class="col-md-6 sf-typed sf-rdp"><label class="form-label small">Domain (RDP, optional)</label><input class="form-control form-control-sm" id="sfDomain"></div>
+    <div class="col-md-12 sf-typed sf-ssh"><details><summary class="small">Use an SSH private key instead</summary>
+      <textarea class="form-control form-control-sm font-monospace mt-1" id="sfKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+      <input type="password" class="form-control form-control-sm mt-1" id="sfPassphrase" placeholder="Key passphrase (if any)" autocomplete="new-password"></details></div>
+    <div class="col-12 sf-ssh d-flex flex-wrap gap-3">
+      <div class="form-check"><input class="form-check-input" type="checkbox" id="sfSftp" checked><label class="form-check-label small" for="sfSftp"><i class="bi bi-folder2-open"></i> SFTP file browser</label></div>
+      <div class="form-check"><input class="form-check-input" type="checkbox" id="sfLog" {{ 'checked' if log_default }} {{ 'disabled' if log_force }}><label class="form-check-label small" for="sfLog"><i class="bi bi-journal-text"></i> Keep a session log{% if log_force %} (required by the administrator){% endif %}</label></div>
+    </div>
+    <div class="col-12 small text-danger d-none" id="sfErr"></div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak" id="sfGo"><i class="bi bi-plug"></i> Connect</button></div>
+</form></div></div>
+<script type="application/json" id="sutraData">{{ {"hosts": hosts, "creds": creds, "open_host": open_host, "open_protocol": open_protocol, "csrf": csrf, "idle": idle, "log_force": log_force}|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/xterm-5.5.0.js"></script>
+<script src="/static/vendor/xterm-addon-fit-0.10.0.js"></script>
+<script src="/static/sutra-console.js?v={{ version }}"></script>
+{% endblock %}

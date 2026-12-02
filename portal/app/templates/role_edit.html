@@ -9,11 +9,12 @@
     <div class="col-md-8"><label class="form-label">Description</label><input name="description" class="form-control" value="{{ role.description if role else '' }}" maxlength="255"></div>
   </div>
   {% set have = role.permissions if role else [] %}
-  {% for group, items in groups.items() %}
-  <h2 class="h6 mt-3">{{ group }}</h2>
+  {% for group, items in groups.items() %}{% set m = modules[group] %}
+  <h2 class="h6 mt-4 d-flex align-items-center gap-2 border-bottom pb-1"><i class="bi bi-{{ m.icon }}"></i> {{ m.title }} <span class="small text-secondary fw-normal">{{ m.subtitle }}</span>
+    <label class="ms-auto small fw-normal"><input type="checkbox" class="form-check-input me-1" data-mod-all="{{ group }}"> all of {{ m.title }}</label></h2>
   <div class="row">{% for key, desc in items %}
     <div class="col-md-6"><div class="form-check">
-      <input class="form-check-input" type="checkbox" name="perms[]" value="{{ key }}" id="p-{{ key }}" {% if key in have %}checked{% endif %}>
+      <input class="form-check-input" type="checkbox" name="perms[]" data-mod="{{ group }}" value="{{ key }}" id="p-{{ key }}" {% if key in have %}checked{% endif %}>
       <label class="form-check-label" for="p-{{ key }}"><code>{{ key }}</code> <span class="small text-secondary">{{ desc }}</span></label>
     </div></div>{% endfor %}</div>
   {% endfor %}
@@ -26,10 +27,18 @@
   <div class="col-md-6 small text-secondary">
     Pick approvers from the list (or <i>Custom</i>) and click Add, or type one per line: <code>role:&lt;role name&gt;</code>, <code>group:&lt;user group&gt;</code>, <code>email:&lt;address&gt;</code> or <code>domain:&lt;domain&gt;</code>.
     <b>Empty = members of this role change hosts directly.</b> With approvers, everything a member changes that reaches a host
-    (apply / remove / enable / disable / reorder / push of profiles, baseline, auto-push of profiles they edited, CSV import) is held
+    (apply / remove / enable / disable / reorder / push of policies, baseline, auto-push of policies they edited, CSV import) is held
     in a change request; the approvers get an email with the full expected <code>iptables-save</code> and a link to approve. The host keeps its current rules until then.
     Roles: {% for r in all_roles %}<code>{{ r.name }}</code>{{ ', ' if not loop.last }}{% endfor %}.
   </div></div>
   <div class="mt-4"><button class="btn btn-baak">Save role</button> <a href="/admin/roles" class="btn btn-link">Cancel</a></div>
 </div></form>
+<script>
+document.querySelectorAll('[data-mod-all]').forEach(all => {
+  const boxes = () => [...document.querySelectorAll('[data-mod="' + all.dataset.modAll + '"]')];
+  const sync = () => { const b = boxes(), n = b.filter(x => x.checked).length; all.checked = n === b.length; all.indeterminate = n > 0 && n < b.length; };
+  all.addEventListener('change', () => { boxes().forEach(x => { x.checked = all.checked; }); });
+  boxes().forEach(x => x.addEventListener('change', sync)); sync();
+});
+</script>
 {% endblock %}

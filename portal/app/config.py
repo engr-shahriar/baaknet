@@ -10,7 +10,13 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "1.10.0"
+        self.version = "2.0.0"
+        # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baak Sutra. Administration is always on.
+        self.modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
+                        if m.strip().lower() in ("ruddho", "sutra")}
+        self.guacd_host = e("GUACD_HOST", "guacd")
+        self.guacd_port = int(e("GUACD_PORT", "4822") or 4822)
+        self.sutra_log_dir = e("BAAKNET_SUTRA_LOG_DIR", "/sutra-logs")
         self.database_url = e("DATABASE_URL", "sqlite:///./baaknet-dev.db")
         self.secret_key = e("BAAKNET_SECRET_KEY", "dev-insecure-change-me")
         self.public_url = e("BAAKNET_PUBLIC_URL", "http://localhost:8000").rstrip("/")

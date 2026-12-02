@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_subject_picker.html" import subject_picker %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <div><a href="/sutra/hosts" class="small">&larr; Remote hosts</a>
+  <h1 class="h4 mb-0">{{ h.name }} <small class="text-secondary fs-6"><code>{{ h.address }}</code></small></h1>
+  <div class="small text-secondary">{{ h.description }}</div></div>
+  <div class="d-flex gap-2">{% for p in protocols %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}"><i class="bi bi-{{ 'terminal' if p == 'ssh' else 'display' }}"></i> Open {{ p|upper }}</a>{% endfor %}</div>
+</div>
+<div class="row g-3 mb-3">
+<div class="col-lg-5"><div class="card h-100"><div class="card-header">Connection</div><div class="card-body small"><dl class="row mb-0">
+  <dt class="col-5">Default protocol</dt><dd class="col-7">{{ h.protocol|upper }}</dd>
+  <dt class="col-5">Ports</dt><dd class="col-7">SSH {{ h.ssh_port }} · RDP {{ h.rdp_port }} · VNC {{ h.vnc_port }}</dd>
+  <dt class="col-5">RDP security</dt><dd class="col-7">{{ h.rdp_security }}{% if h.rdp_ignore_cert %}, certificate not checked{% endif %}</dd>
+  <dt class="col-5">You may use</dt><dd class="col-7">{{ protocols|map('upper')|join(', ') or 'view only' }}</dd>
+  <dt class="col-5">Groups</dt><dd class="col-7">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% else %}-{% endfor %}</dd>
+  <dt class="col-5">SSH host key</dt><dd class="col-7">{% if fp %}<code class="small text-break">{{ fp }}</code>{% else %}<span class="text-secondary">not seen yet (trusted and saved on the first SSH connection)</span>{% endif %}
+    {% if fp and can_manage %}<div class="mt-1">{{ post_button('/sutra/hosts/%d/reset-key' % h.id, 'Forget key', 'btn-outline-warning btn-sm', 'Forget the saved SSH host key? Only do this when the server was really reinstalled or re-keyed.', 'key') }}</div>{% endif %}</dd>
+  <dt class="col-5">Added</dt><dd class="col-7">{{ h.created_at|ts }} by {{ h.created_by or '-' }}</dd>
+</dl></div></div></div>
+<div class="col-lg-7">{% if can_manage %}<div class="card h-100"><div class="card-header">Edit host</div><div class="card-body">
+<form method="post" action="/sutra/hosts/{{ h.id }}/edit" class="row g-2">{{ csrf_field() }}
+  <div class="col-md-4"><label class="form-label small">Name</label><input name="name" value="{{ h.name }}" class="form-control form-control-sm" required maxlength="64"></div>
+  <div class="col-md-5"><label class="form-label small">Address</label><input name="address" value="{{ h.address }}" class="form-control form-control-sm" required></div>
+  <div class="col-md-3"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm">{% for p in ['ssh','rdp','vnc'] %}<option value="{{ p }}" {{ 'selected' if p == h.protocol }}>{{ p|upper }}</option>{% endfor %}</select></div>
+  <div class="col-md-12"><label class="form-label small">Description</label><input name="description" value="{{ h.description }}" class="form-control form-control-sm" maxlength="255"></div>
+  <div class="col-md-2"><label class="form-label small">SSH port</label><input name="ssh_port" type="number" value="{{ h.ssh_port }}" class="form-control form-control-sm"></div>
+  <div class="col-md-2"><label class="form-label small">RDP port</label><input name="rdp_port" type="number" value="{{ h.rdp_port }}" class="form-control form-control-sm"></div>
+  <div class="col-md-2"><label class="form-label small">VNC port</label><input name="vnc_port" type="number" value="{{ h.vnc_port }}" class="form-control form-control-sm"></div>
+  <div class="col-md-3"><label class="form-label small">RDP security</label><select name="rdp_security" class="form-select form-select-sm">{% for s in ['any','nla','tls','rdp'] %}<option value="{{ s }}" {{ 'selected' if s == h.rdp_security }}>{{ s }}</option>{% endfor %}</select></div>
+  <div class="col-md-3 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="rdp_ignore_cert" id="ign" {{ 'checked' if h.rdp_ignore_cert }}><label class="form-check-label small" for="ign">RDP: ignore cert</label></div></div>
+  {% if can_grant %}<input type="hidden" name="groups_sent" value="1">
+  <div class="col-12"><label class="form-label small">Host groups</label><div>{% for g in groups %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="groups[]" value="{{ g.id }}" id="eg{{ g.id }}" {{ 'checked' if g in h.groups }}><label class="form-check-label small" for="eg{{ g.id }}">{{ g.name }}</label></div>{% else %}<span class="small text-secondary">No host groups yet (Host groups &amp; access).</span>{% endfor %}</div></div>{% endif %}
+  <div class="col-12 d-flex justify-content-between"><button class="btn btn-baak btn-sm">Save</button>
+  </div>
+</form>
+{% if 'sutra.hosts.manage' in perms %}<div class="text-end mt-2">{{ post_button('/sutra/hosts/%d/delete' % h.id, 'Delete host', 'btn-outline-danger btn-sm', 'Delete this host? Session history and logs are kept.', 'trash') }}</div>{% endif %}
+</div></div>{% endif %}</div>
+</div>
+
+{% if can_grant %}
+<div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-person-lock"></i> Who can reach this host (grants)</span><a href="/sutra/access" class="small">all grants</a></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Who</th><th>Level</th><th>Protocols</th><th>Through</th><th></th></tr></thead><tbody>
+{% for g, scope in grants %}<tr class="{{ '' if scope == 'this host' else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
+<td><span class="badge {{ {'view':'text-bg-secondary','connect':'text-bg-primary','manage':'text-bg-warning'}[g.level] }}">{{ g.level }}</span></td><td class="small">{{ g.protocols|upper }}</td><td class="small">{{ scope }}</td>
+<td class="text-end">{% if scope == 'this host' %}<form method="post" action="/sutra/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this grant?')">{{ csrf_field() }}<input type="hidden" name="return_to" value="/sutra/hosts/{{ h.id }}"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>{% else %}<span class="small">inherited</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="small text-secondary p-3">No grants. Only roles with the global Baak Sutra permissions reach this host.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/sutra/access/grants" class="border-top p-3 row g-2">{{ csrf_field() }}
+  <input type="hidden" name="return_to" value="/sutra/hosts/{{ h.id }}"><input type="hidden" name="host_choice" value="h{{ h.id }}">
+  <div class="col-md-5">{{ subject_picker() }}</div>
+  <div class="col-md-3"><select name="level" class="form-select form-select-sm"><option value="connect">Connect</option><option value="view">View only</option><option value="manage">Connect + edit host</option></select></div>
+  <div class="col-md-3">{% for p in ['ssh','rdp','vnc'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="gp{{ p }}" checked><label class="form-check-label small" for="gp{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
+  <div class="col-md-1"><button class="btn btn-baak btn-sm w-100">Add</button></div>
+</form></div>
+{% endif %}
+
+<div class="card"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-clock-history"></i> Recent sessions</span><a class="small" href="/sutra/sessions?q={{ h.name|urlencode }}">all</a></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Started</th><th>User</th><th>Protocol / login</th><th>Status</th><th>Log</th></tr></thead><tbody>
+{% for s in sessions %}<tr><td class="small">{{ s.started_at|ts }}</td><td class="small">{{ s.user_email }}</td><td class="small">{{ s.protocol|upper }} {{ s.login }}</td>
+<td><span class="badge {{ {'active':'text-bg-success','idle':'text-bg-warning','killed':'text-bg-danger','failed':'text-bg-danger'}.get(s.status, 'text-bg-secondary') }}">{{ s.status }}</span> <span class="small text-secondary">{{ s.end_reason }}</span></td>
+<td class="small">{% if s.log_file %}<a href="/sutra/logs/{{ s.log_file }}?view=1" target="_blank">{{ s.log_file }}</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="small text-secondary p-3">No sessions yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

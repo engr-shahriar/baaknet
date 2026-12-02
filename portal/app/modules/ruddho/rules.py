@@ -36,7 +36,7 @@ class RuleError(ValueError):
 def make_slug(name: str) -> str:
     slug = re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")
     if not slug:
-        raise RuleError("Profile name must contain letters or digits.")
+        raise RuleError("Policy name must contain letters or digits.")
     return slug[:SLUG_MAX].rstrip("_")
 
 
@@ -209,7 +209,7 @@ def preview_commands(host) -> list[str]:
     out = []
     for c in build_desired(host)["chains"]:
         t, n = c["table"], c["name"]
-        out.append(f"iptables -t {t} -N {n}  # profile: {c['profile']}")
+        out.append(f"iptables -t {t} -N {n}  # policy: {c['profile']}")
         for r in c["rules"]:
             out.append(f"iptables -t {t} -A {n} " + " ".join(render_args(r)))
         out.append(f"iptables -t {t} -I {c['parent']} -j {n}")

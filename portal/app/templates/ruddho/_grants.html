@@ -2,7 +2,7 @@
 {# Access card for one host, host group or profile. Context: gc (see routes._grant_ctx) #}
 <div class="card mb-3" id="access"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-person-lock"></i> Who can access {{ gc.what }}</span><a href="/ruddho/access" class="small">all grants</a></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-<thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Profiles</th><th></th></tr></thead><tbody>
+<thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Policies</th><th></th></tr></thead><tbody>
 {% for g, d, own in gc.grants %}
 <tr class="{{ '' if own else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ 'view only' if g.level == 'view' else g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
@@ -16,11 +16,11 @@
   <div class="col-md-8">{{ subject_picker() }}</div>
   <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="view">View only</option><option value="apply">Apply / remove / enable / push</option><option value="edit">Edit rules + apply</option></select></div>
   {% if gc.pick == 'profile' %}
-  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all profiles of {{ gc.short }}</option>{% for p in gc.profiles %}<option value="{{ p.id }}">only profile {{ p.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all policies of {{ gc.short }}</option>{% for p in gc.profiles %}<option value="{{ p.id }}">only policy {{ p.name }}</option>{% endfor %}</select></div>
   {% else %}
   <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm"><option value="all">on all hosts</option>{% for g in gc.groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in gc.hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
   {% endif %}
   <div class="col-md-4 d-flex align-items-center">{% if gc.pick == 'profile' %}<div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh{{ gc.return_to|replace('/','') }}"><label class="form-check-label small" for="mh{{ gc.return_to|replace('/','') }}">also manage host</label></div>{% endif %}</div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Add</button></div>
-  <div class="col-12 form-text">Example: role <i>NOC</i> <b>view only</b> on all profiles, plus <b>edit</b> on only profile <i>Customer SIP</i>: the NOC sees the host and every profile on it but changes only <i>Customer SIP</i>.</div>
+  <div class="col-12 form-text">Example: role <i>NOC</i> <b>view only</b> on all policies, plus <b>edit</b> on only policy <i>Customer SIP</i>: the NOC sees the host and every policy on it but changes only <i>Customer SIP</i>.</div>
 </form></div>

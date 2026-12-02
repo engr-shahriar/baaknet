@@ -4,7 +4,11 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.10.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) · *Securing Remote Host* | v2.0.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **2 · Baak Sutra** (সূত্র) · *Accessing Remote Host* | v2.0.0 (new) | Central access terminal in the browser: SSH (colour terminal + SFTP), RDP and VNC, tabbed sessions, session logs, private saved credentials |
+| **Administration** · *common to all modules* | v2.0.0 | Login, users, user groups, roles (per-module permissions), settings, backup, audit |
+
+`install.sh` asks on every run which modules this server runs: all, Baak Ruddho, Baak Sutra or none (Administration only).
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -28,15 +32,32 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 14. [Publishing changes from Windows (Git Bash)](#14-publishing-changes-from-windows-git-bash)
 15. [Design decisions and assumptions](#15-design-decisions-and-assumptions)
 16. [Backup, restore and CSV import / export](#16-backup-restore-and-csv-import--export)
+17. [Baak Sutra: remote access (module 2)](#17-baak-sutra-remote-access-module-2)
 
 ---
 
 ## 1. Features
 
+**Portal and Administration (common)**
+- **Modules**: the sidebar has one collapsible section per installed module (*Baak Ruddho · Securing Remote Host*, *Baak Sutra · Accessing Remote Host*) plus *Administration*, common to all. Folded sections are remembered per browser.
+- **Per-module roles**: the role editor groups permissions by module (one card each, with an *all of this module* switch), so a role can be limited to one module or to some options of it.
+
+**Baak Sutra (module 2), details in §17**
+- **SSH in the browser**: xterm.js colour terminal (`xterm-256color`), copy / paste, resizes with the window.
+- **SFTP** file browser beside the terminal (on by default): browse, upload (button or drag and drop), download, rename, new folder, delete.
+- **RDP and VNC** in the browser through Apache Guacamole (`guacd`): mouse, keyboard, clipboard box, Ctrl+Alt+Del, full screen, resize.
+- **Tabs**: several sessions at once in a tab bar above the screen; the selected tab is filled with the brand colour, the others are grey; a dot shows connecting / live / ended.
+- **Idle timeout**: a session closes after 15 minutes without keyboard or mouse input (Settings).
+- **Session logs**: per SSH session, file `<hostname>-<YYYYmmdd-HHMMSS>.log` in portal time (UTC+6); view, download (plain text or raw with colours), export several as a zip; rotated by age and count (Settings).
+- **Active sessions**: count and list (dashboard card and *Sessions & logs*); admins terminate any session.
+- **My credentials**: each user saves logins (password or SSH key), encrypted per user; nobody else can see or use them, administrators included.
+- **Hosts, host groups & access, CSV import / export** like Baak Ruddho; grants per role / user group / domain / user with view, connect or manage, per protocol.
+
+**Baak Ruddho (module 1)**
 - **Login**: local email + password accounts, a break-glass admin, and optional Google sign-in. A superadmin decides which emails or domains may use Google.
-- **RBAC**: a permission catalogue and editable roles (Admin, Network Operator, Profile Editor, Viewer).
-- **Target hosts**: add a server by name and IP, then enroll its agent with one command.
-- **Whitelist profiles**: each rule has source IP\*, source port, destination IP, protocol\*, destination port\* (\* = required for tcp/udp), date (defaults to today), a **reference\*** (ticket / change request / reason), and a table and chain. Profiles can be renamed (chain names on the hosts stay the same).
+- **RBAC**: a permission catalogue and editable roles (Admin, Network Operator, Policy Editor, Viewer, Remote Access User).
+- **Target hosts**: add a server by name and IP, then enroll its agent with one command. The Hosts page has a search box that filters on any text (name, IP, group, policy, agent version, status, hostname, OS).
+- **Whitelist policies** (called *profiles* before 2.0; URLs, permission keys and CSV kind names still say `profiles`): each rule has source IP\*, source port, destination IP, protocol\*, destination port\* (\* = required for tcp/udp), date (defaults to today), a **reference\*** (ticket / change request / reason), and a table and chain. Profiles can be renamed (chain names on the hosts stay the same).
 - **Sub-chain per profile**: a profile becomes `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, and the built-in chain jumps to it. One host can carry many profiles.
 - **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
 - **User groups**: put users in groups (like host groups); a group can carry a role, and grants, approvers and profile editors can name a group.
@@ -67,6 +88,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **2.0.0** | 2026-12-02 | **New module 2: Baak Sutra (Accessing Remote Host)**: browser SSH (xterm.js, `xterm-256color`, asyncssh) with an SFTP side panel (on by default), RDP and VNC through Apache Guacamole (`guacd` container, guacamole-common-js), several sessions in **tabs** (selected tab in the brand colour, others grey), **idle timeout** (default 15 min), **session logs** `<host>-<YYYYmmdd-HHMMSS>.log` (portal time, UTC+6) with view / download / zip export and rotation by days and count, **active sessions** list and count with *Terminate*, **My credentials** (password or SSH key, AES-GCM per user, never visible to anyone else, not in backups), SSH host keys trusted on first use and checked afterwards, Hosts / Host groups & access / CSV import and export, dashboard card, Settings section, backup section `sutra`. **Modules**: collapsible sidebar sections *Baak Ruddho*, *Baak Sutra*, *Administration*; roles grouped per module; `install.sh` asks every run which modules to run (all / Baak Ruddho / Baak Sutra / none) and writes `BAAKNET_MODULES`. **Baak Ruddho**: *Profile* is now **Policy** everywhere in the UI (*Whitelist policies*; role *Profile Editor* renamed *Policy Editor*, grants follow); CSV exports say `policy` / `policies` (old headers still import); **search box on the Hosts page** (any text). nginx passes WebSockets for `/sutra/ws/`. The built-in *Admin* role gets the new `sutra.*` permissions once. Agent unchanged (1.10.0) |
 | **1.10.0** | 2026-12-02 | **Certificate**: new `letsencrypt.sh` replaces the self-signed certificate with a browser-trusted Let's Encrypt one (HTTP check on port 80 with automatic renewal from cron, or DNS TXT check without opening ports), `--revert` puts the old one back; `/portal-cert.crt` downloads the current certificate (to trust the self-signed one in a browser, §6.1). Agents 1.10.0 verify the portal with the pinned certificate **or** the OS CA store and switch automatically when the certificate changes (event `portal_cert_changed`); new agent installs do not pin a CA-issued certificate. **User groups** (Administration → User groups): members, optional role (members get its permissions too), usable as `group:` in grants, approvers and profile editors; renaming a group updates them; included in backups. **Who-pickers** with roles / user groups / domains / users and *Custom…* on host, host group and profile access cards, the access page, profile editors and role approvers. **Rename** button next to the profile name for everyone allowed to edit the profile (role permission, profile editors, user groups, edit grants). **iptables -nvL** page per host (agent 1.10.0 sends it on request; older agents: built from iptables-save without counters), with highlighting and a filter box. **Firewall events search** box. **Animated favicon** with audio-wave bars (static icon when reduced motion is on). **Agent 1.10.0** (1.9.0 agents upgrade themselves) |
 | 1.9.0 | 2026-12-02 | **Agent self-upgrade**: every sync tells the agent which agent version the portal serves and its sha256; a newer one is downloaded, checked, test-run, installed (old file kept as `.prev`) and the agent restarts in place (same PID, no `agent_stopped` alert). If the new version fails to start 3 times or fails 3 check cycles in a row it is rolled back and reported (`agent_upgrade_failed`, emailed as WARNING); the same file is not retried for 6 hours. New setting *agent_auto_upgrade* (default on); the host page shows *x.y.z available* when an agent is behind. Events `agent_upgrading` / `agent_upgraded`. **Profile rename** (profile page → Name): the slug and the `BR_<SLUG>_*` chains on the hosts stay the same, so nothing is re-applied; logged as `profile.rename`. **Reference is required** for every new or edited rule (CSV rows without one get `CSV import by <user>`). **Agent 1.9.0** (one last manual upgrade, §9) |
 | 1.8.0 | 2026-12-02 | **Emails rebuilt**: one template for alerts, portal changes and approvals; subject `[Baak SAL] INFO: <host>` / `WARNING:` / `CRITICAL:` (one thread per host and severity); the body starts with **EVENT / WHO / ACTION / LINK** (HTML: coloured banner, *What to do* box, *Open in Baak SAL* button), then details, **Changes** (+ green / - red), **Current managed rules** and **Requested managed rules**. Email on **every** portal change (new setting *notify_portal_changes*), on approval requests (to approvers and requester), and on approve / reject / discard (to requester, approvers and alert recipients). Saved templates that equal the old default switch to the new one automatically. **Approvals**: *Disable / enable everywhere* by a role under approval now becomes a held change on each host (it was refused before), drafts are submitted after 1 quiet minute (was 5). **Time zone**: all portal times in the Settings time zone (default Asia/Dhaka, shown as `(UTC+6)`). **Favicon** without the dark tile. Agent unchanged (1.7.0) |
@@ -92,11 +114,15 @@ Check the running versions with:
 ```
                     ┌─────────────────────── server (docker compose, /opt/baaknet) ───────────────────────┐
  Browser ──HTTPS──► │ web: nginx (port you chose) ─► portal: FastAPI + Jinja2 ─► db: MariaDB (volume)     │
-                    │                                   ▲            worker: emails, offline detection   │
-                    └───────────────────────────────────┼─────────────────────────────────────────────────┘
-                                                        │ HTTPS pull every 15 s (pinned certificate)
-        client host: baakruddho-agent (systemd, root) ──┘   status + events up, desired rules down
+   (pages + WSS)    │                                   ▲   │   │    worker: emails, offline, log rotation│
+                    │                                   │   │   └─► guacd (Baak Sutra, RDP / VNC gateway) │
+                    └───────────────────────────────────┼───┼─────────────┼───────────────────────────────┘
+                                                        │   │ SSH / SFTP  │ RDP 3389 / VNC 5900
+        client host: baakruddho-agent (systemd, root) ──┘   └──────►  remote hosts (Baak Sutra) ◄──┘
+        HTTPS pull every 15 s: status + events up, desired rules down (Baak Ruddho)
 ```
+
+- **Baak Sutra** connects **from the server** to the remote hosts: the portal container opens SSH, the `guacd` container opens RDP / VNC. The browser only talks to the portal (HTTPS and secure WebSockets under `/sutra/ws/`), so the remote hosts need no agent and need not be reachable from users' PCs.
 
 - Agents **only connect out** to the portal. Nothing listens on a client host, so it needs no inbound port.
 - The agent is a single Python 3.6+ standard-library file, so it needs no pip on client hosts.
@@ -112,10 +138,15 @@ Check the running versions with:
 | Database | **MariaDB** | `mariadb:lts` container, database `baaknet`, Docker volume |
 | ORM / driver | **SQLAlchemy** 2 + **PyMySQL** | schema created and migrated by `migrate.py` (no Alembic) |
 | Web server / TLS | **nginx** | `nginx:stable-alpine` reverse proxy, TLS termination, 100 MB upload limit |
-| Background jobs | the same Python image as `worker` | emails, offline detection, auto-push, approval auto-submit, automatic backups |
+| Background jobs | the same Python image as `worker` | emails, offline detection, auto-push, approval auto-submit, automatic backups, Baak Sutra log rotation |
+| SSH / SFTP (Baak Sutra) | **asyncssh** | 2.18.0, in the portal; PTY type `xterm-256color` |
+| Browser terminal | **xterm.js** (`@xterm/xterm`) + **fit addon** | 5.5.0 / 0.10.0, shipped in `static/vendor/` (MIT) |
+| RDP / VNC (Baak Sutra) | **Apache Guacamole**: `guacd` daemon + **guacamole-common-js** | `guacamole/guacd:1.5.5` container (Compose profile `sutra`), JS 1.5.0 shipped in `static/vendor/` (Apache-2.0) |
+| Live sessions | **WebSockets** (Starlette / uvicorn `websockets`), nginx `Upgrade` pass-through | `/sutra/ws/ssh`, `/sutra/ws/guac` (Guacamole protocol) |
+| Credential vault | **cryptography**: AES-256-GCM, key per user from HKDF-SHA256 | |
 | Login | **Authlib** (Google OpenID Connect), local passwords hashed with **scrypt**, signed session cookie (**itsdangerous** / Starlette), CSRF token per form | |
 | Email | Python **smtplib** | plain SMTP, STARTTLS or SSL, optional auth, HTML + text |
-| Containers | **Docker Engine** + **Docker Compose v2** | services `db`, `portal`, `worker`, `web` |
+| Containers | **Docker Engine** + **Docker Compose v2** | services `db`, `portal`, `worker`, `web`, and `guacd` when Baak Sutra is installed (`COMPOSE_PROFILES=sutra`) |
 | Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `letsencrypt.sh`, `backup.sh`, `restore.sh`, `baaknet-admin.sh`, `uninstall.sh` |
 | Certificates | **OpenSSL** (self-signed), **Let's Encrypt** via **certbot** (`certbot/certbot` container, run by `letsencrypt.sh`), or your own | agents pin a self-signed one, use the OS CA store for a trusted one |
 | Client agent | **Python 3.6+**, standard library only | runs on CentOS 7 / Issabel, Debian, Ubuntu, Mint |
@@ -139,7 +170,14 @@ What `install.sh` does, in order:
 1. Starts a log at `/home/<your user>/baaknet-installation-<YYYYmmdd-HHMMSS>.log`. "Your user" is the sudo user, or the user you originally logged in as when you switched with `sudo su -` / `su -` (taken from `/proc/self/loginuid`); `/root` only when you really logged in as root. Secrets are never written to it.
 2. Detects the OS family, architecture, RAM and free disk. Linux Mint maps to its Ubuntu base.
 3. Installs `curl`, `openssl` and `ca-certificates`, waiting up to 10 minutes if apt is busy. If Docker or the Compose plugin is missing, it installs the latest Docker Engine from Docker's official repository.
-4. Asks for: the **port**, the DNS name or IP, the superadmin email(s), an optional domain allowed for Google login, the TLS mode, optional Google OAuth credentials, and optional SMTP settings.
+4. Asks for: the **port**, the DNS name or IP, the superadmin email(s), an optional domain allowed for Google login, the TLS mode, optional Google OAuth credentials, and optional SMTP settings. Then, **on every run (new install and upgrade)**, which modules to run:
+   ```
+   1) All modules: Baak Ruddho + Baak Sutra
+   2) Baak Ruddho  - Securing Remote Host (centralized iptables manager with agents)
+   3) Baak Sutra   - Accessing Remote Host (SSH / RDP / VNC in the browser, session logs)
+   4) None         - Administration only
+   ```
+   The answer is stored in `.env` as `BAAKNET_MODULES` (and `COMPOSE_PROFILES=sutra` starts `guacd` for Baak Sutra). Administration is always installed. Switching a module off hides it and keeps its data; switching it on again brings it back.
 5. Checks the port is free. Writes `/opt/baaknet/.env` (mode 600) with random secrets, and creates a self-signed certificate or installs yours.
 6. Pulls nginx and MariaDB, builds the portal image, starts everything, waits for `/healthz`, and opens the port in ufw or firewalld if either is active.
 
@@ -147,8 +185,9 @@ Unattended example:
 
 ```bash
 sudo ./install.sh -y --port 14135 --domain voicecloud.bol-online.com \
-  --admin-email shahriar.kabir@bol-online.com --allowed-domain bol-online.com
+  --admin-email shahriar.kabir@bol-online.com --allowed-domain bol-online.com --modules all
 ```
+`--modules` takes `all`, `ruddho`, `sutra` or `none`. With `-y` and no `--modules`, an upgrade keeps the current choice and a new install takes `all`.
 
 Run `sudo ./install.sh --help` for every flag, including `--tls custom --cert ... --key ...`, `--smtp-*` and `--bind`.
 
@@ -167,6 +206,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **2.0.0**: the installer now asks which modules to run (answer `1` for both). It adds `BAAKNET_MODULES` and `COMPOSE_PROFILES` to `.env`, creates `/opt/baaknet/sutra-logs` (uid 10001), pulls `guacamole/guacd:1.5.5` and rebuilds the portal (new Python package `asyncssh`). The built-in *Admin* role gets the `sutra.*` permissions once; **custom roles get none**: tick them under *Roles* (Baak Sutra card). The role *Profile Editor* is renamed *Policy Editor* (grants, approvers and editor lists that named it follow). Agents stay 1.10.0. If you use your own nginx in front, it must pass WebSocket upgrades for `/sutra/ws/` (the bundled nginx does).
 - **1.10.0**: agents 1.9.0 upgrade themselves to 1.10.0 within a minute (check the Hosts page). **Let them reach 1.10.0 before switching to a Let's Encrypt certificate** (§6.1): older agents pinned the self-signed one and would have to be re-enrolled. New menu *User groups* (permission `users.manage`). Browsers cache favicons: Ctrl+F5.
 - **1.9.0**: upgrade the **agents by hand one last time** (§9): agents 1.9.0+ then upgrade themselves after every future portal upgrade. Existing rules without a reference keep working; the form asks for one when you edit them.
 - **1.8.0**: portal only, agents stay 1.7.0. If you customised the email subject or body, compare them with the new defaults (Settings → Notifications; clear a field to get the default). Browsers cache favicons: reload with Ctrl+F5 if the old icon stays.
@@ -248,9 +288,10 @@ In the portal:
 | Role | Can |
 |---|---|
 | Admin | everything except the login allowlist |
-| Network Operator | manage hosts, create and edit profiles, apply them |
-| Profile Editor | create and edit profiles, no apply |
-| Viewer | read only |
+| Network Operator | Baak Ruddho: manage hosts, create and edit policies, apply them |
+| Policy Editor | Baak Ruddho: create and edit policies, no apply (was *Profile Editor*) |
+| Viewer | read only (Baak Ruddho hosts and policies, Baak Sutra host list) |
+| Remote Access User | Baak Sutra: see every remote host and open SSH / RDP / VNC sessions |
 
 ## 8. Client hosts (agent): new install
 
@@ -262,7 +303,7 @@ In the portal:
    This installs `python3`, `iptables` and `curl` if missing. It **pins the portal certificate** to `/etc/baakruddho/portal-ca.crt`, enrolls the agent, and starts the `baakruddho-agent` service. The `-k` is only for that first download from a self-signed portal.
 3. The host turns **online**. On its page:
    - Review the **Baseline**, and make sure SSH is whitelisted before you enable the default DROP.
-   - Tick profiles and click **Apply selected profiles**.
+   - Tick policies and click **Apply selected policies**.
 
 Client files:
 
@@ -311,7 +352,9 @@ If the portal's address or certificate changed, click **Re-enroll agent** on the
 
 ## 10. How Baak Ruddho works
 
-### 10.1 From profile to iptables
+In the portal a whitelist **profile** is called a **policy** since 2.0 (*Whitelist policies*). Code, URLs (`/ruddho/profiles`), permission keys (`ruddho.profiles.*`), chain names and the CSV kind `profiles` keep the old word; this section uses both.
+
+### 10.1 From policy (profile) to iptables
 - A **profile** is an ordered list of ACCEPT rules. Rules are grouped by table and chain, and each group becomes one chain, `BR_<SLUG>_<IN|OUT|FWD|PRE|POST>`. The slug is the profile name in capitals, at most 18 characters, because iptables limits names to 28.
 - **Applying** a profile to a host freezes a *snapshot* of its rules for that host. Editing the profile later shows "vN available" on those hosts. Nothing changes on a server until someone clicks **Push** (per host, or *Push to all hosts* on the profile).
 - Every change raises the host's **desired revision**.
@@ -461,8 +504,8 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `uninstall.sh` | Stop the stack. `--purge` deletes data |
 | `backup.sh` | Whole-server backup: MariaDB dump, `.env`, certificates, compose file, portal backups → one `.tar.gz`; `--install-cron` / `--remove-cron` (§16) |
 | `restore.sh` | Restores a `backup.sh` archive (all, `--db-only` or `--config-only`), after dumping the current DB to a safety file |
-| `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx). `./backups` is mounted at `/backups` in portal and worker |
-| `nginx/https.conf`, `nginx/http.conf` | Reverse-proxy configs, chosen by `BAAKNET_TLS_MODE` |
+| `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx), `guacd` (profile `sutra`). `./backups` → `/backups` and `./sutra-logs` → `/sutra-logs` in portal and worker |
+| `nginx/https.conf`, `nginx/http.conf` | Reverse-proxy configs, chosen by `BAAKNET_TLS_MODE`. `location /sutra/ws/` passes WebSocket upgrades (1 h timeouts) |
 | `.env.example` | Every setting the stack reads. The real `.env` lives in `/opt/baaknet` |
 | `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
@@ -471,19 +514,19 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 
 | File | Responsibility |
 |---|---|
-| `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz`, `/favicon.ico` |
-| `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version) |
+| `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes the routers **of the installed modules only** (`if "ruddho" in config.modules` / `"sutra"`), registers **NAV** menu entries with a `section` (`ruddho`, `sutra`, `admin`), runs `migrate()`, role seeding and (Sutra) `mark_stale_ended()` at start. `/healthz`, `/favicon.ico` |
+| `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version, **`modules`** from `BAAKNET_MODULES`, `guacd_host` / `guacd_port`, `sutra_log_dir`) |
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
 | `models.py` | All tables. Core: `User` (properties `roles`, `role_names`, `group_names`), `UserGroup` + `user_group_members`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent`, `HostGroup`, `AccessGrant`, `ChangeRequest` |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
-| `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` (own role ∪ user-group roles) |
+| `rbac.py` | `MODULES` (key → title, subtitle, icon: `ruddho`, `sutra`, `admin`), `PERMISSIONS` catalogue (`key: (module, description)`), `module_enabled()`, `enabled_permissions()`, `DEFAULT_ROLES`, `seed_roles()` (also the one-time renames / upgrades), `user_permissions()` (own role ∪ user-group roles) |
 | `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
 | `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
 | `core.py` | Settings store and defaults (`SETTING_DEFAULTS`, `upgrade_settings()`), `audit()`, alert recipients, email outbox and SMTP sending, `queue_host_mail()` (the one builder for every host email), `queue_alert()` (agent events, `ACTION_HINTS`), `html_body()` (banner / button / coloured diff), time zone helpers `display_tz()`, `to_local()`, `fmt_ts()` (Jinja filter `ts`). **Who** helpers used everywhere: `SUBJECT_KINDS`, `subject_matches_user()` (role / group / email / domain), `parse_subject()` (reads the picker), `subject_choices()` (Jinja global for the picker lists) |
 | `dashboard.py` | Per-user dashboard: widget types, default layout, data per widget (respects scoped access). Layout JSON in `users.dashboard_json` |
-| `core_routes.py` | Dashboard (+ customize routes), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, settings, test email, account, audit log |
-| `worker.py` | Background loop: offline detection, email sending, auto-push of edited profiles, automatic backups (`auto_backup`) |
+| `core_routes.py` | Dashboard (+ customize routes, Baak Sutra card), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, settings, test email, account, audit log |
+| `worker.py` | Background loop: offline detection, auto-push, approval auto-submit (only with Baak Ruddho), `rotate_sutra_logs()` hourly (only with Baak Sutra), email sending, automatic backups (`auto_backup`) |
 | `backup.py` | Portal backup format (`baaksal-backup`, version 1): `export()` per section, `dumps`/`loads` (gzip), `restore()` in merge / replace mode with a `Report`, files in `BACKUP_DIR` (`/backups`). Rows are matched by names (host name, profile name, email), never ids. **When you add a table or column that should survive a restore, add it to `export()` and `restore()`** |
 | `backup_routes.py` | `/admin/backup`: create (download / save), list, download and delete stored files, restore (upload or stored file, dry run, safety copy) |
 | `cli.py` | `create-superadmin`, `set-password`, `list-users`, `mail-test` (SMTP step by step) |
@@ -499,6 +542,22 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
 | `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync` (adds `agent: {version, sha256, auto_upgrade}` for self-upgrade), `agent_release()` (version + hash of the served agent file, cached by mtime), `agent_outdated(host)`, `listing_pending()` (asks agents 1.10+ for `iptables -nvL`), `cert_is_self_signed()` (pin only a self-signed cert), `/portal-cert.crt`, agent settings, event → email batching |
 
+### 11.3a Module 2: `portal/app/modules/sutra/`
+
+| File | Responsibility |
+|---|---|
+| `routes.py` | Router `/sutra`: hosts (list, add, page, edit, forget SSH key, delete), CSV (`/sutra/export/<hosts\|groups>.csv`, `/sutra/import`), host groups & grants (`/sutra/access`), **My credentials** (owner only, the secret never leaves the server), **console** page, `POST /sutra/guac/ticket` (one-time, 60 s, carries the RDP / VNC login so it never goes in a URL), WebSockets `/sutra/ws/ssh?host=` and `/sutra/ws/guac?ticket=` (`_ws_user()` checks the session cookie and that Origin = Host), sessions & logs (list, `/sutra/api/sessions`, terminate, view / download / zip / delete logs) |
+| `access.py` | `SutraAccess(user, db)`: `can_see_module`, `can_view`, `can_connect(host, protocol)`, `protocols(host)`, `can_manage`, `visible_hosts`. Role permissions cover all hosts; `SutraGrant` rows add view < connect < manage on all hosts / a group / one host, per protocol. `nav_hook` (menu for grant-only users), `dashboard_summary()` |
+| `ssh_ws.py` | `run_ssh()`: first message = auth JSON, `_creds()` (typed login or the user's **own** saved credential), asyncssh connect (stored host key checked; first key trusted and saved), PTY `xterm-256color`, output as binary frames, input `{"t":"i"}`, resize `{"t":"r"}`, session log file, SFTP operations over the same socket (`_sftp`: home, ls, get in 256 KB chunks, put with offset, mkdir, rm, rmdir, rename; size limit from Settings; audited) |
+| `guac_ws.py` | `run_guac()`: Guacamole protocol to `guacd` (select → args → size / audio / video / image / timezone → connect → ready), connection values in `_values()` (hostname, port, login, RDP security / ignore-cert / display-update resize, VNC colour depth), then relays whole instructions (`Parser`) both ways; answers the browser's tunnel pings; mouse / key input resets the idle timer |
+| `live.py` | `LIVE` (sessions of this portal process), `Live` (DB row in `sutra_sessions`, `touch()`, `set_log()`, `request_close()` for terminate / idle, `finish()`), `idle_watch()` (Settings `sutra_idle_minutes`), `mark_stale_ended()` |
+| `vault.py` | `seal()` / `open_()`: AES-256-GCM with a key derived per user (HKDF-SHA256 of `BAAKNET_SECRET_KEY` + user id + email), owner id as associated data |
+| `logs.py` | Log folder (`BAAKNET_SUTRA_LOG_DIR`, `/sutra-logs`), `new_log_name()` (`<host>-<YYYYmmdd-HHMMSS>.log`, portal time zone), `path_of()` (safe names only), `plain_text()` (strips colours / cursor codes, applies backspaces), `rotate(keep_days, keep_count)` |
+| `csvio.py` | CSV columns (`hosts`: name, address, protocol, ssh/rdp/vnc ports, rdp_security, description, groups; `groups`: name, description, hosts), `export_csv()`, `import_csv()` (add / update, dry run through rollback), `valid_address()` |
+
+Tables (in `models.py`): `sutra_hosts`, `sutra_host_groups` + `sutra_host_group_members`, `sutra_access_grants`, `sutra_credentials` (owner_id, encrypted secret / passphrase), `sutra_sessions` (one row per session: who, host, protocol, login, client IP, start / end, status `active|ended|idle|killed|failed`, reason, log file, bytes).
+Browser side: `templates/sutra/*.html` and `static/sutra-console.js` (tabs, new-session dialog, xterm.js terminal, SFTP panel, Guacamole client with clipboard box). Vendor files: `static/vendor/` (`xterm-5.5.0.js/.css`, `xterm-addon-fit-0.10.0.js`, `guacamole-common-1.5.0.min.js`, `LICENSES.txt`).
+
 ### 11.4 Agent (`agent/`)
 
 | File | Responsibility |
@@ -512,6 +571,9 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 - `base.html`: the layout (navbar with বাক SAL, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
 - `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
 - Core pages: `dashboard`, `access`, `users`, `user_groups`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
+- `base.html` sidebar: one collapsible section per module (`.sidebar-section` button + `#nav-<module>`), state kept in `localStorage.navFolded` by `app.js`. Pages can add `{% block head %}` and `{% block scripts %}`.
+- `static/app.js` also has a generic table filter: an input with `data-table-filter="#tableId"` hides rows whose text (plus their `data-search` attribute) does not contain every typed word; `data-filter-count` shows *n / total*.
+- `sutra/*`: `hosts`, `host_detail`, `access`, `credentials`, `console` (tab bar + panes, data in `#sutraData`), `sessions`.
 - `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `listing` (iptables -nvL view), `approvals`, `approval_detail`, `transfer`, `_macros`.
 - Themes: `base.html` sets `data-bs-theme` (Bootstrap light/dark) and `data-theme` (system/light/dark/midnight) from `users.theme`; a small inline script follows the OS for *system*. Colours are CSS variables at the top of `static/app.css` (one block per theme). The navbar *Theme* menu posts to `/account/theme` (`core_routes.py`).
 - `_subject_picker.html`: macro `subject_picker()` (roles / user groups / domains / users + *Custom…*); posts `subject` = `kind:value` or `custom` + kind/value fields, read by `core.parse_subject()`.
@@ -522,7 +584,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 - **New permission**: add it to `rbac.PERMISSIONS`, then use `Depends(require("x.y"))` in a route.
 - **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
 - **New column**: add it to `models.py` **and** `migrate.ADDED_COLUMNS`.
-- **New module**: create `portal/app/modules/<name>/` (`routes.py` and maybe `rules.py`), add its permissions, then add `app.include_router(...)` and `NAV.extend([...])` in `main.py`. Put tables in `models.py` with a `<prefix>_` table name.
+- **New module**: add it to `rbac.MODULES` (title, subtitle, icon) and its permissions to `PERMISSIONS` with that module key; create `portal/app/modules/<name>/` (`routes.py`, `access.py`); in `main.py` include the router and `NAV.extend([...])` with `"section": "<name>"` inside `if "<name>" in config.modules`; add the key to `config.modules`' allowed list, to the sidebar loop in `base.html`, to the role page order in `core_routes.py` and to the installer menu (`normalize_modules` in `install.sh`). Tables go in `models.py` with a `<prefix>_` table name. A Settings section of a module goes in `SECTION_MODULE` in `core_routes.py` so it hides with the module.
 - **Agent change**: bump `VERSION` in `baakruddho-agent.py` (agents 1.9.0+ upgrade themselves to it after the portal upgrade), keep it standard-library only and Python 3.6-compatible, and make sure `baakruddho-agent.py version` still works without root (the self-upgrade test-runs it). Never rename `upgrade_guard()` out of the `run` path: it is what rolls back a broken release.
 
 ### 11.7 Run locally (Linux Mint or any Linux)
@@ -550,9 +612,15 @@ echo | openssl s_client -connect 127.0.0.1:$(grep ^BAAKNET_PORT /opt/baaknet/.en
 ls -lt /opt/baaknet/backups/                   # portal backups (manual, auto, pre-restore)
 sudo docker compose logs worker | grep -i backup   # automatic backup runs
 sudo tail -50 /var/log/baaksal-backup.log      # nightly backup.sh (cron)
+grep -E '^(BAAKNET_MODULES|COMPOSE_PROFILES)=' /opt/baaknet/.env   # installed modules
+sudo docker compose logs -f portal | grep -i sutra   # Baak Sutra: SSH / guacd handshake problems
+sudo docker compose logs -f guacd              # RDP / VNC gateway (connection refused, security, auth)
+ls -lt /opt/baaknet/sutra-logs | head          # SSH session logs (<host>-<YYYYmmdd-HHMMSS>.log)
+sudo less -R /opt/baaknet/sutra-logs/<file>.log  # replay a session log with its colours
+sudo docker compose logs worker | grep -i rotated  # session log rotation
 ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.sh safety dumps
 ```
-In the portal: **Firewall events** (per host and global), **Audit log**, and **Settings → Email delivery** (outbox, status and last error).
+In the portal: **Firewall events** (per host and global), **Audit log** (Baak Sutra actions are `sutra.*`, incl. every SFTP upload / download / delete), **Baak Sutra → Sessions & logs**, and **Settings → Email delivery** (outbox, status and last error).
 
 **Client host (agent)**
 ```bash
@@ -610,6 +678,18 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* |
 | Locked out of SSH after enabling the DROP | Use the console, or a session that is still open: `sudo iptables -D INPUT -j BR_BASE_END_IN`. Whitelist your SSH port in a profile, then Save baseline again |
 | Emergency: remove everything on a client | `sudo /opt/baakruddho/uninstall.sh --remove-chains` |
+| A module is missing from the menu | It is not installed on this server: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` and choose it. Or the user's roles lack its permissions (Roles → that module's card) |
+| Baak Sutra: SSH tab says *Connection closed (1006)* at once, RDP / VNC *Connection failed* | WebSockets are blocked between the browser and the portal: an own reverse proxy / load balancer in front must pass `Upgrade` / `Connection` headers for `/sutra/ws/` (see `nginx/https.conf`) |
+| SSH: *Cannot connect: ... timed out / refused* | The **server** (portal container) must reach the host's SSH port: `cd /opt/baaknet && sudo docker compose exec portal python -c "import socket;socket.create_connection(('10.0.0.11',22),5);print('ok')"`. If the host runs Baak Ruddho, whitelist the portal server's IP for port 22 in a policy |
+| SSH: *The host key of this server CHANGED* | The host was reinstalled or the address now points to another machine, or something is in the middle. If the change is expected: host page → *Forget key* (needs manage rights); the next connection trusts and saves the new key |
+| SSH: *Login failed* with a saved key | The key needs its passphrase (edit the credential), or the server does not allow that key / password login (`PasswordAuthentication`, `authorized_keys`) |
+| RDP / VNC: *the remote-desktop gateway (guacd) is not reachable* | `guacd` is not running: `sudo docker compose ps guacd`. `COMPOSE_PROFILES=sutra` must be in `.env` (install.sh writes it), then `sudo docker compose up -d` |
+| RDP: *Server refused connection (wrong security type?)* | Change the host's *RDP security* (any / NLA / TLS / RDP) to what the Windows server allows; NLA needs the right user, password and domain. Check `sudo docker compose logs guacd` |
+| RDP / VNC: black screen or *Authentication failure* | VNC usually wants only a password (leave the user name empty); some VNC servers allow one viewer at a time |
+| Sessions end after 15 minutes | Idle timeout without keyboard / mouse input: Settings → *Baak Sutra: remote sessions* (0 = never) |
+| No session logs / *Log not found (it may have been rotated away)* | Logging was off for that session, or rotation removed it (Settings: keep days / count). `/opt/baaknet/sutra-logs` must be owned by uid 10001 |
+| Saved credentials fail with *InvalidTag* after moving the server | Credentials are encrypted with `BAAKNET_SECRET_KEY` and the user's id and email: a new secret key, or a user deleted and created again, makes old credentials unreadable. Users save them again (they are never in backups by design) |
+| A user cannot open sessions though they see the host | Seeing needs `sutra.hosts.view` or a *view* grant; opening needs `sutra.connect` or a *connect* grant that includes that protocol |
 
 ## 14. Publishing changes from Windows (Git Bash)
 
@@ -628,7 +708,10 @@ git add -A && git commit -m "v<version>" && git push
 3. **IPv4 only** for now. ip6tables is a candidate for a later version.
 4. Chain names carry a direction suffix, so one profile can cover INPUT and OUTPUT.
 5. The pull model means agents never accept inbound connections.
-6. The UI loads Bootstrap, Bootstrap Icons and Google Fonts from CDNs, so browsers need internet access. Agents don't.
+6. The UI loads Bootstrap, Bootstrap Icons and Google Fonts from CDNs, so browsers need internet access. Agents don't. The Baak Sutra console libraries (xterm.js, guacamole-common-js) ship inside the portal (`static/vendor/`).
+8. **Modules are switched by configuration, not by separate images**: every server gets the same code; `BAAKNET_MODULES` decides which routers, menus, permissions, settings and background jobs are active. Data of a switched-off module stays in the database.
+9. Baak Sutra keeps live sessions in the portal process (`uvicorn` runs one process), so *Terminate* and the active list see every session. Running several portal processes would need a shared registry.
+10. Saved credentials are for convenience, not a password vault: they are encrypted per user and only usable by their owner through the portal. Anyone with root on the server **and** `.env` could in theory decrypt them, as with any server-side secret.
 7. Install paths stay `/opt/baaknet` (server) and `/opt/baakruddho` (agent) across renames, so existing installs upgrade in place.
 
 ## 16. Backup, restore and CSV import / export
@@ -651,9 +734,9 @@ Permission: what you can see is what you can export. Importing hosts needs `rudd
 
 | File | Columns | Notes |
 |---|---|---|
-| `hosts.csv` | `name,ip,description,groups,profiles,baseline_drop,accept_established,accept_loopback,accept_icmp` | `groups` = `Softswitches;Dhaka` (created if missing; setting groups needs `ruddho.access.manage`). `profiles` = `Web Servers;!Customer SIP` in apply order, `!` = applied but disabled; profiles are added, never removed by an import. `baseline_drop` = `auto`/`always`/`off`, the others `yes`/`no`. Only `name` and `ip` are required. New hosts appear *pending* with an enrollment command on their page |
+| `hosts.csv` | `name,ip,description,groups,policies,baseline_drop,accept_established,accept_loopback,accept_icmp` | `groups` = `Softswitches;Dhaka` (created if missing; setting groups needs `ruddho.access.manage`). `policies` (`profiles` in files from before 2.0, still accepted) = `Web Servers;!Customer SIP` in apply order, `!` = applied but disabled; profiles are added, never removed by an import. `baseline_drop` = `auto`/`always`/`off`, the others `yes`/`no`. Only `name` and `ip` are required. New hosts appear *pending* with an enrollment command on their page |
 | `groups.csv` | `name,description,hosts` | `hosts` = `web-01;web-02`; in *update* mode the list replaces the members |
-| `profiles.csv` | `profile,description,enabled,table,chain,src,sport,dst,in_iface,out_iface,protocol,dport,date,reference` | One row per rule; repeat the profile name. Same validation as the rule form; a row without `reference` gets `CSV import by <user>`; `in_iface` / `out_iface` blank = any (files without these columns still import). `date` = `YYYY-MM-DD` (empty = today). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
+| `profiles.csv` | `policy,description,enabled,table,chain,src,sport,dst,in_iface,out_iface,protocol,dport,date,reference` | One row per rule; repeat the policy name (column `profile` in older files also works). Same validation as the rule form; a row without `reference` gets `CSV import by <user>`; `in_iface` / `out_iface` blank = any (files without these columns still import). `date` = `YYYY-MM-DD` (empty = today). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
 
 - **Export**: the three buttons export everything, or *Export a selection* (tick hosts, profiles or groups; or all hosts of one group). Direct links also work: `/ruddho/export/hosts.csv?group=<id>`, `/ruddho/export/profiles.csv?ids=3,5`.
 - **Import**: choose the file, *Add new only* or *Add new and update existing*, keep **Dry run** ticked first and read the report (line-by-line errors), then untick and import. The kind is detected from the header; `,` and `;` delimiters (Excel in some locales) and UTF-8 with or without BOM are accepted. A file with errors imports the valid lines and lists the rest.
@@ -662,7 +745,7 @@ Permission: what you can see is what you can export. Importing hosts needs `rudd
 
 Administration → **Backup & restore** (permission `backup.manage`).
 
-- **Sections**: `settings`, `roles`, `users`, `allowlist`, `profiles`, `hosts` (baseline, applied profiles with their snapshots and order, enabled flag, agent identity), `groups`, `grants`, `events`, `audit`. Events and audit can be large and are limited to the last *N* days (0 = all).
+- **Sections**: `settings`, `roles`, `users`, `allowlist`, `profiles` (policies), `hosts` (baseline, applied policies with their snapshots and order, enabled flag, agent identity), `groups`, `grants`, `sutra` (Baak Sutra hosts with their trusted SSH keys, host groups, grants; never users' saved credentials or session logs), `events`, `audit`. Events and audit can be large and are limited to the last *N* days (0 = all).
 - **Secrets** (off by default): SMTP password, users' password hashes and agent keys. With secrets, restored hosts keep talking to the portal without re-enrolling and local users keep their passwords. Treat such a file like a password.
 - **Download** (`.json.gz` or `.json`) or **Save on server** (`/opt/baaknet/backups`, listed on the page with download / delete).
 - **Restore**: upload a file or choose a stored one; tick sections (none = all in the file).
@@ -681,11 +764,12 @@ Administration → **Backup & restore** (permission `backup.manage`).
 sudo /opt/baaknet/backup.sh                          # -> /var/backups/baaknet/baaksal-server-<time>.tar.gz
 sudo /opt/baaknet/backup.sh --dir /mnt/nas/baaksal --keep 30
 sudo /opt/baaknet/backup.sh --no-portal-backups      # leave /opt/baaknet/backups out
+sudo /opt/baaknet/backup.sh --with-session-logs      # also the Baak Sutra SSH session logs (sutra-logs/)
 sudo /opt/baaknet/backup.sh --install-cron 02:30     # nightly at 02:30 (/etc/cron.d/baaksal-backup)
 sudo /opt/baaknet/backup.sh --remove-cron
 sudo tail /var/log/baaksal-backup.log                # cron runs
 ```
-The archive holds `db.sql.gz` (consistent `mariadb-dump --single-transaction` of the `baaknet` database, taken inside the `db` container), `env` (the `.env`, **contains secrets**), `certs/`, `docker-compose.yml`, `portal-backups/` and `BACKUP_INFO`. Archives are `chmod 600`. Copy them off the server, for example: `rsync -a /var/backups/baaknet/ backup@nas:/srv/baaksal/`.
+The archive holds `db.sql.gz` (consistent `mariadb-dump --single-transaction` of the `baaknet` database, taken inside the `db` container), `env` (the `.env`, **contains secrets**), `certs/`, `docker-compose.yml`, `portal-backups/`, `sutra-logs/` (only with `--with-session-logs`) and `BACKUP_INFO`. The database dump includes users' saved Baak Sutra credentials, still encrypted: they work again only together with the same `BAAKNET_SECRET_KEY` from `env`. Archives are `chmod 600`. Copy them off the server, for example: `rsync -a /var/backups/baaknet/ backup@nas:/srv/baaksal/`.
 
 ### 16.4 Whole-server restore and disaster recovery (`restore.sh`)
 
@@ -703,3 +787,36 @@ sudo /opt/baaknet/restore.sh FILE --config-only   # only .env and certificates
 3. Point DNS / NAT to the new server if its IP changed. Agents reconnect by themselves (same certificate and agent keys). If you restored only a portal backup without secrets, or changed the certificate, re-enroll the agents.
 
 Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz | sudo docker compose -f /opt/baaknet/docker-compose.yml exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'`.
+
+## 17. Baak Sutra: remote access (module 2)
+
+### 17.1 What a user does
+1. **Baak Sutra → Console → New session**: pick a host (filter box), a protocol (SSH, RDP or VNC, only those you may use), and a login: one of **My credentials** or a typed user name and password (SSH can also take a pasted private key). For SSH, *SFTP file browser* (ticked) and *Keep a session log* (default from Settings) are offered.
+2. Every session opens in its own **tab** above the screen. Open as many as you like (also several to the same host). The selected tab is filled with the brand colour; others are grey; the dot shows yellow (connecting), green (live), grey or red (ended). Middle-click or ✕ closes a tab (live sessions ask first).
+3. **SSH**: a full colour terminal (`xterm-256color`: `ls --color`, `htop`, `vim`, `mc` work). Select to copy, right-click / Ctrl+Shift+V to paste. The **SFTP** panel on the right lists the home folder: double-click a folder to open it, a file to download it; buttons for parent, home, refresh, new folder, upload (or drop files on the panel); hover a row for download / rename / delete. The status bar shows the login and the log file name.
+4. **RDP / VNC**: the remote desktop fills the pane and follows its size (RDP resizes the desktop, VNC is scaled). Click into it to type. Status bar: **Clipboard** (send text to the remote clipboard; text copied remotely appears there), **Ctrl+Alt+Del**, full screen.
+5. A session ends when the user closes it, the remote side exits, an admin terminates it, or after **15 minutes without keyboard or mouse input** (Settings). The tab shows why and offers *Reconnect…*.
+6. Hosts and host pages have *Open SSH / RDP / VNC* buttons that start the console with that host chosen.
+
+### 17.2 Hosts, groups, access and roles
+- **Hosts**: name, address (IP or DNS), default protocol, SSH / RDP / VNC ports, RDP security (any, NLA, TLS, RDP) and *ignore certificate*. Search box (any text), CSV export / import (same rules as Baak Ruddho: dry run, add or update; no passwords).
+- **Host groups & access** (`sutra.access.manage`): groups of hosts, and grants: *who* (role, user group, domain or user, from the drop-down or *Custom…*) → *what* (all hosts, a group, one host) → *level* (**view**, **connect**, **manage** = connect + edit the host) → *protocols* (SSH / RDP / VNC). Host pages have the same card for that host.
+- **Permissions** (Roles → Baak Sutra card): `sutra.hosts.view` (see all hosts), `sutra.connect` (connect to all hosts, any protocol), `sutra.hosts.manage` (add / edit / delete / import hosts), `sutra.access.manage` (host groups and grants), `sutra.sessions.manage` (see and terminate everybody's sessions), `sutra.logs.view` (read everybody's session logs and delete logs). Default roles: *Remote Access User* (view + connect), *Viewer* (view), *Admin* (all).
+- Users see their own sessions and logs; `sutra.sessions.manage` / `sutra.logs.view` see everybody's.
+
+### 17.3 My credentials (private)
+- Saved per user: name, user name, password **or** SSH private key (+ passphrase), optional RDP domain.
+- Encrypted with AES-256-GCM under a key derived from the portal secret and that user's id and email; no page or API ever returns the secret; only the owner's own sessions can use it (the server checks the owner on every use). Administrators and superadmins cannot list, see or use other users' credentials. They are **not** in portal backups.
+- An RDP / VNC login is handed to the server through a one-time ticket (POST, 60 s) so it never appears in a URL or a log.
+
+### 17.4 Session logs
+- One file per SSH session with logging on: `/opt/baaknet/sutra-logs/<host>-<YYYYmmdd-HHMMSS>.log` (portal time zone, e.g. UTC+6). It starts with a header (host, user, login, client IP, start time) and ends with the end time and reason; between them is everything the terminal showed (what was typed is echoed by the shell).
+- *Sessions & logs*: search the history, view (plain text), download plain text or raw (with colours: `less -R` / `cat` in a terminal replays it), tick several and **Export ticked logs** (zip).
+- **Rotation** (worker, hourly): delete logs older than *N days* (default 90) and keep at most *N files* (default 2000). Settings → *Baak Sutra: remote sessions*, where *Always log SSH sessions* makes logging mandatory.
+- RDP / VNC sessions are listed in the history (who, when, how long) but their screen is not recorded.
+
+### 17.5 Security notes
+- SSH host keys: the first key a host shows is trusted and saved; afterwards a different key is refused (*possible man-in-the-middle*) until someone with manage rights clicks *Forget key*.
+- WebSockets accept only the signed-in portal session and only from the portal's own origin (no cross-site use).
+- Every host change, grant, credential save / delete (never the secret), session terminate, log export / delete and SFTP upload / download / rename / delete is in the Audit log (`sutra.*`).
+- If remote hosts run Baak Ruddho, whitelist the **portal server's IP** for SSH (22), RDP (3389) or VNC (5900+) in a policy.

@@ -375,3 +375,93 @@ class ChangeRequest(Base):
     @property
     def is_open(self) -> bool:
         return self.status in ("draft", "pending")
+
+
+# --------------------------------------------------------------------------- module 2: Baak Sutra
+sutra_group_members = Table(
+    "sutra_host_group_members", Base.metadata,
+    Column("group_id", ForeignKey("sutra_host_groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("host_id", ForeignKey("sutra_hosts.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class SutraHost(Base):
+    """A machine users open remote sessions to (SSH / RDP / VNC)."""
+    __tablename__ = "sutra_hosts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    address: Mapped[str] = mapped_column(String(255))                  # IP or DNS name
+    protocol: Mapped[str] = mapped_column(String(8), default="ssh")     # default protocol: ssh | rdp | vnc
+    ssh_port: Mapped[int] = mapped_column(Integer, default=22)
+    rdp_port: Mapped[int] = mapped_column(Integer, default=3389)
+    vnc_port: Mapped[int] = mapped_column(Integer, default=5900)
+    rdp_security: Mapped[str] = mapped_column(String(8), default="any")  # any | nla | tls | rdp
+    rdp_ignore_cert: Mapped[bool] = mapped_column(Boolean, default=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    ssh_host_key: Mapped[str] = mapped_column(Text, default="")        # trusted on first use, checked afterwards
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    groups: Mapped[list["SutraHostGroup"]] = relationship(secondary=sutra_group_members, back_populates="hosts",
+                                                          order_by="SutraHostGroup.name")
+
+    def port_for(self, protocol: str) -> int:
+        return {"ssh": self.ssh_port, "rdp": self.rdp_port, "vnc": self.vnc_port}.get(protocol, self.ssh_port)
+
+
+class SutraHostGroup(Base):
+    __tablename__ = "sutra_host_groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    hosts: Mapped[list[SutraHost]] = relationship(secondary=sutra_group_members, back_populates="groups",
+                                                  order_by="SutraHost.name")
+
+
+class SutraGrant(Base):
+    """WHO (role / user group / email / domain) may do WHAT (view | connect | manage) on WHICH hosts."""
+    __tablename__ = "sutra_access_grants"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String(16))
+    subject_value: Mapped[str] = mapped_column(String(255))
+    host_scope: Mapped[str] = mapped_column(String(8), default="all")    # all | group | host
+    host_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    level: Mapped[str] = mapped_column(String(8), default="connect")     # view | connect | manage
+    protocols: Mapped[str] = mapped_column(String(32), default="ssh,rdp,vnc")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SutraCredential(Base):
+    """A user's own saved login. The secret is encrypted with a key derived for that user only and is never
+    shown, listed or usable for anybody else (admins and superadmins included)."""
+    __tablename__ = "sutra_credentials"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    username: Mapped[str] = mapped_column(String(128), default="")
+    kind: Mapped[str] = mapped_column(String(8), default="password")    # password | key
+    secret_enc: Mapped[str] = mapped_column(Text, default="")          # AES-GCM, base64
+    passphrase_enc: Mapped[str] = mapped_column(Text, default="")      # for an encrypted private key
+    domain: Mapped[str] = mapped_column(String(128), default="")       # RDP domain (optional)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (UniqueConstraint("owner_id", "name"),)
+
+
+class SutraSession(Base):
+    """One remote session (open or finished). Live sessions also live in memory in the portal process."""
+    __tablename__ = "sutra_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_email: Mapped[str] = mapped_column(String(255), index=True)
+    host_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    host_name: Mapped[str] = mapped_column(String(64), default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    protocol: Mapped[str] = mapped_column(String(8), default="ssh")
+    login: Mapped[str] = mapped_column(String(128), default="")
+    client_ip: Mapped[str] = mapped_column(String(64), default="")
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    last_activity: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    ended_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="active")   # active | ended | idle | killed | failed
+    end_reason: Mapped[str] = mapped_column(String(255), default="")
+    log_file: Mapped[str] = mapped_column(String(255), default="")      # file name in the session log folder
+    log_bytes: Mapped[int] = mapped_column(Integer, default=0)

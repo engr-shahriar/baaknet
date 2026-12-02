@@ -59,6 +59,7 @@ BIND="0.0.0.0"
 NON_INTERACTIVE=0
 SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
+MODULES_ARG=""       # all | ruddho | sutra | none (asked on every run when not given)
 
 usage() {
 cat <<EOF
@@ -77,6 +78,10 @@ Baak SAL installer
   --bind IP                Address to publish the port on (default 0.0.0.0)
   --install-dir DIR        Where the stack lives (default /opt/baaknet)
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
+  --modules WHICH          all | ruddho | sutra | none   (asked on every run when not given)
+                             ruddho = Baak Ruddho (Securing Remote Host, iptables manager)
+                             sutra  = Baak Sutra  (Accessing Remote Host, SSH / RDP / VNC in the browser)
+                             none   = Administration only. Administration is always installed.
   --skip-firewall          Do not open the port in ufw / firewalld
   -y, --yes                Non-interactive (use flags / defaults, no questions)
   -h, --help               This help
@@ -104,6 +109,7 @@ while [ $# -gt 0 ]; do
     --smtp-password) SMTP_PASSWORD="$2"; shift 2;;
     --smtp-from) SMTP_FROM="$2"; shift 2;;
     --smtp-tls) SMTP_TLS="$2"; shift 2;;
+    --modules) MODULES_ARG="$2"; shift 2;;
     --skip-firewall) SKIP_FIREWALL=1; shift;;
     -y|--yes) NON_INTERACTIVE=1; shift;;
     -h|--help) usage; exit 0;;
@@ -307,6 +313,54 @@ else
   fi
 fi
 
+# ----------------------------------------------------------------- modules (asked on every run)
+normalize_modules() {  # "all" / "1" / "ruddho,sutra" ... -> "ruddho,sutra" | "ruddho" | "sutra" | "" ; "?" when invalid
+  local v; v="$(echo "$1" | tr 'A-Z' 'a-z' | tr -d ' ')"
+  case "$v" in
+    1|all|both|ruddho,sutra|sutra,ruddho) echo "ruddho,sutra";;
+    2|ruddho|baakruddho|module1) echo "ruddho";;
+    3|sutra|baaksutra|module2) echo "sutra";;
+    4|none|admin|administration) echo "";;
+    *) echo "?";;
+  esac
+}
+step "Modules"
+CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra}"
+case "$CURRENT_MODULES" in ruddho,sutra|sutra,ruddho) DEF_CHOICE=1;; ruddho) DEF_CHOICE=2;; sutra) DEF_CHOICE=3;; *) DEF_CHOICE=4;; esac
+if [ -n "$MODULES_ARG" ]; then
+  MODULES="$(normalize_modules "$MODULES_ARG")"
+  [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | ruddho | sutra | none)"
+elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
+  MODULES="$(normalize_modules "$DEF_CHOICE")"
+else
+  echo "  Which modules should this server run? Administration (users, roles, settings, backup, audit) is always installed."
+  echo "    1) All modules: Baak Ruddho + Baak Sutra"
+  echo "    2) Baak Ruddho  - Securing Remote Host (centralized iptables manager with agents)"
+  echo "    3) Baak Sutra   - Accessing Remote Host (SSH / RDP / VNC in the browser, session logs)"
+  echo "    4) None         - Administration only"
+  while :; do
+    MOD_CHOICE=""; ask MOD_CHOICE "Choose 1-4" "$DEF_CHOICE"
+    MODULES="$(normalize_modules "$MOD_CHOICE")"
+    [ "$MODULES" != "?" ] && break
+    warn "Please answer 1, 2, 3 or 4"
+  done
+fi
+case "$MODULES" in
+  ruddho,sutra) ok "modules: Baak Ruddho + Baak Sutra (+ Administration)";;
+  ruddho) ok "module: Baak Ruddho (+ Administration)";;
+  sutra) ok "module: Baak Sutra (+ Administration)";;
+  *) ok "Administration only (no module)";;
+esac
+if [ "$UPGRADE" = 1 ] && [ "$MODULES" != "$CURRENT_MODULES" ]; then
+  warn "module choice changed from '${CURRENT_MODULES:-none}' to '${MODULES:-none}': data of a switched-off module stays in the database and comes back when you enable it again"
+fi
+case ",$MODULES," in *,sutra,*) COMPOSE_PROFILES="sutra";; *) COMPOSE_PROFILES="";; esac
+export COMPOSE_PROFILES
+
+set_env() {  # set_env KEY VALUE: replace or append a line in .env (values here never contain secrets)
+  if grep -q "^$1=" "$INSTALL_DIR/.env"; then sed -i "s|^$1=.*|$1=$2|" "$INSTALL_DIR/.env"; else echo "$1=$2" >> "$INSTALL_DIR/.env"; fi
+}
+
 case "${TLS_MODE_ENV:-$TLS_MODE}" in selfsigned|custom|https) NGINX_MODE="https"; SCHEME="https";; http) NGINX_MODE="http"; SCHEME="http";; *) die "Invalid TLS mode";; esac
 
 step "Checking port $PORT"
@@ -324,10 +378,12 @@ fi
 step "Installing application files to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
-  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='./backups' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
+  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='./backups' --exclude='./sutra-logs' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
 fi
 mkdir -p "$INSTALL_DIR/certs" "$INSTALL_DIR/backups"
 chown 10001:10001 "$INSTALL_DIR/backups"; chmod 750 "$INSTALL_DIR/backups"   # portal/worker run as uid 10001
+mkdir -p "$INSTALL_DIR/sutra-logs"   # Baak Sutra SSH session logs (mounted even when the module is off)
+chown 10001:10001 "$INSTALL_DIR/sutra-logs"; chmod 750 "$INSTALL_DIR/sutra-logs"
 chmod 750 "$INSTALL_DIR"
 ok "files copied"
 
@@ -389,10 +445,21 @@ EOF
   fi
 fi
 
+set_env BAAKNET_MODULES "$MODULES"
+set_env COMPOSE_PROFILES "$COMPOSE_PROFILES"
+ok ".env: BAAKNET_MODULES=${MODULES:-(none)} COMPOSE_PROFILES=${COMPOSE_PROFILES:-(none)}"
+
 # ----------------------------------------------------------------- start
-step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12)"
 cd "$INSTALL_DIR"
-docker compose pull db web
+if [ -n "$COMPOSE_PROFILES" ]; then
+  step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12, Apache guacd for RDP / VNC)"
+  docker compose pull db web guacd
+else
+  step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12)"
+  docker compose pull db web
+  # Baak Sutra switched off: stop its RDP / VNC gateway if an earlier run started it
+  docker compose --profile sutra rm -sf guacd >/dev/null 2>&1 || true
+fi
 step "Building the portal image"
 docker compose build --pull
 step "Starting the stack"
@@ -443,6 +510,7 @@ echo -e "${C_G}=================================================================
 echo -e "${C_G}  Baak SAL is running${C_0}"
 echo -e "${C_G}=====================================================================${C_0}"
 echo "  Portal URL          : $BAAKNET_PUBLIC_URL"
+echo "  Modules             : $(case "$MODULES" in ruddho,sutra) echo "Baak Ruddho + Baak Sutra";; ruddho) echo "Baak Ruddho";; sutra) echo "Baak Sutra";; *) echo "none";; esac) + Administration   (change: re-run install.sh)"
 echo "  Install directory   : $INSTALL_DIR   (docker compose -f $INSTALL_DIR/docker-compose.yml ps)"
 echo "  Superadmin(s)       : ${BAAKNET_SUPERADMIN_EMAILS:-none set}"
 echo "  Google redirect URI : $BAAKNET_PUBLIC_URL/auth/google/callback"

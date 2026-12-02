@@ -365,7 +365,7 @@ async def approval_action(rid: int, action: str, request: Request, user: User = 
         else:
             reject(db, req, user, note)
             audit(db, user.email, "approval.reject", req.host.name, f"request #{rid} {note}", module="ruddho", ip=ip)
-            flash(request, "Rejected. The host's profiles and baseline were put back as before the request.")
+            flash(request, "Rejected. The host's policies and baseline were put back as before the request.")
         db.commit()
     elif action == "discard" and req.is_open:
         if not (req.requested_by == user.email or can_approve(user, req)):

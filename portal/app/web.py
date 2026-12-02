@@ -12,12 +12,14 @@ from .config import config
 from .core import SUBJECT_LABELS, fmt_ts, subject_choices
 from .db import get_db
 from .models import User
-from .rbac import user_permissions
+from .rbac import MODULES, user_permissions
 
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.filters["ts"] = fmt_ts
 templates.env.globals["subject_choices"] = subject_choices
 templates.env.globals["subject_labels"] = SUBJECT_LABELS
+templates.env.globals["module_info"] = MODULES
+templates.env.globals["config"] = config
 
 # Navigation registry: modules append {"section", "label", "url", "perm" | "perm_any": [...], "icon"}
 NAV: list[dict] = []

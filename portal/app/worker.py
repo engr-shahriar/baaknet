@@ -87,15 +87,33 @@ def auto_backup(db) -> None:
         log.warning("automatic backup failed: %s is not writable", bk.BACKUP_DIR)
 
 
+_last_rotate = 0.0
+
+
+def rotate_sutra_logs(db) -> None:
+    """Baak Sutra: delete old SSH session logs (Settings: keep days / keep count), once an hour."""
+    global _last_rotate
+    if time.time() - _last_rotate < 3600:
+        return
+    _last_rotate = time.time()
+    from .modules.sutra import logs as sutra_logs
+    n = sutra_logs.rotate(get_int(db, "sutra_log_keep_days", 90), get_int(db, "sutra_log_keep_count", 2000))
+    if n:
+        log.info("rotated %d old Baak Sutra session log(s)", n)
+
+
 def main() -> None:
     migrate()
     log.info("worker started")
     while True:
         try:
             with SessionLocal() as db:
-                check_offline(db)
-                auto_push(db)
-                auto_submit(db)
+                if "ruddho" in config.modules:
+                    check_offline(db)
+                    auto_push(db)
+                    auto_submit(db)
+                if "sutra" in config.modules:
+                    rotate_sutra_logs(db)
                 auto_backup(db)
                 n = process_outbox(db)
                 if n:

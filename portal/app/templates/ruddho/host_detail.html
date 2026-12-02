@@ -25,7 +25,7 @@
 {% if change_req %}
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2"><div><i class="bi bi-hourglass-split"></i>
 <b>Change request #{{ change_req.id }}</b> ({{ change_req.status }}, by {{ change_req.requested_by }}): {{ change_req.actions|length }} change(s) held for approval.
-The agent keeps the last approved rules until it is approved. The profile list below already shows the requested state.</div>
+The agent keeps the last approved rules until it is approved. The policy list below already shows the requested state.</div>
 <a class="btn btn-sm btn-dark" href="/ruddho/approvals/{{ change_req.id }}">{{ 'Review / submit' if change_req.status == 'draft' else 'Open request' }}</a></div>
 {% endif %}
 {% if iface_skipped %}
@@ -49,28 +49,28 @@ The agent keeps the last approved rules until it is approved. The profile list b
       <dt class="col-5">Last change by</dt><dd class="col-7">{{ host.last_change_by or '-' }}</dd>
     </dl>
   </div></div></div>
-  <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex justify-content-between"><span>Applied whitelist profiles</span><span class="small text-secondary">first = evaluated first</span></div>
+  <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex justify-content-between"><span>Applied whitelist policies</span><span class="small text-secondary">first = evaluated first</span></div>
   <div class="card-body p-0">
     <table class="table table-sm mb-0 align-middle"><tbody>
     {% for a in host.assignments %}
       <tr class="{{ '' if a.active else 'opacity-50' }}"><td><a href="/ruddho/profiles/{{ a.profile_id }}" class="fw-semibold">{{ a.profile.name }}</a>
         {% if not a.profile.enabled %}<span class="badge text-bg-secondary">disabled everywhere</span>{% elif not a.enabled %}<span class="badge text-bg-secondary">disabled on this host</span>{% endif %}
         <div class="small text-secondary">v{{ a.applied_version }} by {{ a.applied_by }} · {{ a.applied_at|ts }}</div>
-        {% if a.out_of_date %}<span class="badge text-bg-warning">profile changed: v{{ a.profile.version }} available</span>{% endif %}</td>
+        {% if a.out_of_date %}<span class="badge text-bg-warning">policy changed: v{{ a.profile.version }} available</span>{% endif %}</td>
         <td class="text-end text-nowrap">{% if can_apply[a.id] %}
-          {% if a.enabled %}{{ post_button('/ruddho/hosts/%d/assignments/%d/disable' % (host.id, a.id), 'Disable', 'btn-outline-secondary btn-sm', 'Disable this profile on the host? Its chains are removed; the assignment is kept.', 'pause-circle') }}
+          {% if a.enabled %}{{ post_button('/ruddho/hosts/%d/assignments/%d/disable' % (host.id, a.id), 'Disable', 'btn-outline-secondary btn-sm', 'Disable this policy on the host? Its chains are removed; the assignment is kept.', 'pause-circle') }}
           {% else %}{{ post_button('/ruddho/hosts/%d/assignments/%d/enable' % (host.id, a.id), 'Enable', 'btn-outline-success btn-sm', None, 'play-circle') }}{% endif %}
           {% if a.out_of_date %}{{ post_button('/ruddho/hosts/%d/assignments/%d/push' % (host.id, a.id), 'Push v' ~ a.profile.version, 'btn-warning btn-sm') }}{% endif %}
           {{ post_button('/ruddho/hosts/%d/assignments/%d/up' % (host.id, a.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
           {{ post_button('/ruddho/hosts/%d/assignments/%d/down' % (host.id, a.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
-          {{ post_button('/ruddho/hosts/%d/assignments/%d/remove' % (host.id, a.id), 'Remove', 'btn-outline-danger btn-sm', 'Remove this profile and delete its chains on the host?') }}
+          {{ post_button('/ruddho/hosts/%d/assignments/%d/remove' % (host.id, a.id), 'Remove', 'btn-outline-danger btn-sm', 'Remove this policy and delete its chains on the host?') }}
         {% endif %}</td></tr>
-    {% else %}<tr><td class="text-secondary p-3">No profiles applied.</td></tr>{% endfor %}
+    {% else %}<tr><td class="text-secondary p-3">No policies applied.</td></tr>{% endfor %}
     </tbody></table>
     {% if available %}
     <form method="post" action="/ruddho/hosts/{{ host.id }}/apply" class="p-3 border-top">{{ csrf_field() }}
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <span class="fw-semibold small">Apply whitelist profiles to {{ host.name }}</span>
+        <span class="fw-semibold small">Apply whitelist policies to {{ host.name }}</span>
         <span class="small"><a href="#" data-check-all="#applyList">select all</a> · <input class="form-control form-control-sm d-inline-block w-auto" placeholder="filter..." data-filter="#applyList"></span>
       </div>
       <div class="apply-list border rounded" id="applyList">
@@ -82,13 +82,13 @@ The agent keeps the last approved rules until it is approved. The profile list b
         </label>
         {% endfor %}
       </div>
-      <button class="btn btn-baak mt-2"><i class="bi bi-shield-plus"></i> Apply selected profiles</button>
-    </form>{% elif can_apply_any %}<div class="p-3 border-top small text-secondary">All profiles are already applied. <a href="/ruddho/profiles">Create a new profile</a>.</div>{% endif %}
+      <button class="btn btn-baak mt-2"><i class="bi bi-shield-plus"></i> Apply selected policies</button>
+    </form>{% elif can_apply_any %}<div class="p-3 border-top small text-secondary">All policies are already applied. <a href="/ruddho/profiles">Create a new policy</a>.</div>{% endif %}
   </div></div></div>
 </div>
 
 <div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-bricks"></i> Baseline for filter / INPUT</span>
-  {% if host.baseline_drop != 'off' %}{% if ssh_ok %}<span class="small text-success"><i class="bi bi-check-circle"></i> SSH (tcp/22) is whitelisted</span>{% else %}<span class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle"></i> No profile allows tcp/22: new SSH sessions will be dropped (ignore if SSH runs on a whitelisted custom port)</span>{% endif %}{% endif %}</div>
+  {% if host.baseline_drop != 'off' %}{% if ssh_ok %}<span class="small text-success"><i class="bi bi-check-circle"></i> SSH (tcp/22) is whitelisted</span>{% else %}<span class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle"></i> No policy allows tcp/22: new SSH sessions will be dropped (ignore if SSH runs on a whitelisted custom port)</span>{% endif %}{% endif %}</div>
 <div class="card-body">
 <form method="post" action="/ruddho/hosts/{{ host.id }}/baseline" class="row g-3 align-items-end">{{ csrf_field() }}
   <div class="col-md-5"><label class="form-label small">Default DROP at the end of INPUT</label>
@@ -105,7 +105,7 @@ The agent keeps the last approved rules until it is approved. The profile list b
   </div>
   <div class="col-md-2">{% if can_manage %}<button class="btn btn-outline-primary w-100">Save baseline</button>{% endif %}</div>
 </form>
-<div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (portal IP, loopback, RELATED,ESTABLISHED, ICMP) → your whitelist profiles → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
+<div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (portal IP, loopback, RELATED,ESTABLISHED, ICMP) → your whitelist policies → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
 </div></div>
 
 <div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent iptables commands (desired state r{{ host.desired_revision }})</div>
