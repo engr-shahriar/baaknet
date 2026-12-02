@@ -1,0 +1,19 @@
+{# Who-picker used by grants, profile editors and role approvers.
+   Sends "subject" = role:X / group:X / domain:X / email:X, or "custom" + kind_field + value_field. #}
+{% macro subject_picker(kind_field='subject_kind', value_field='subject_value', required=True, cls='') %}
+{% set ch = subject_choices() %}
+<div class="subject-picker {{ cls }}">
+<select name="subject" class="form-select form-select-sm sp-select" {% if required %}required{% endif %}>
+  <option value="">Choose who…</option>
+  {% if ch.roles %}<optgroup label="Roles">{% for r in ch.roles %}<option value="role:{{ r }}">Role: {{ r }}</option>{% endfor %}</optgroup>{% endif %}
+  {% if ch.groups %}<optgroup label="User groups">{% for g in ch.groups %}<option value="group:{{ g }}">User group: {{ g }}</option>{% endfor %}</optgroup>{% endif %}
+  {% if ch.domains %}<optgroup label="Domains">{% for d in ch.domains %}<option value="domain:{{ d }}">Domain: {{ d }}</option>{% endfor %}</optgroup>{% endif %}
+  {% if ch.users %}<optgroup label="Users">{% for u in ch.users %}<option value="email:{{ u }}">User: {{ u }}</option>{% endfor %}</optgroup>{% endif %}
+  <option value="custom">Custom… (type a new value)</option>
+</select>
+<div class="input-group input-group-sm mt-1 sp-custom d-none">
+  <select name="{{ kind_field }}" class="form-select form-select-sm" style="max-width:9em"><option value="email">Email</option><option value="domain">Domain</option><option value="role">Role</option><option value="group">User group</option></select>
+  <input name="{{ value_field }}" class="form-control form-control-sm" placeholder="user@company.com or company.com">
+</div>
+</div>
+{% endmacro %}

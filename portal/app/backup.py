@@ -26,13 +26,13 @@ from sqlalchemy.orm import Session
 
 from .config import config
 from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
-                     ProfileEditor, ProfileRule, Role, Setting, User, utcnow)
+                     ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
 SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "events", "audit"]
 SECTION_LABELS = {
     "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
     "roles": "Roles and their permissions",
-    "users": "Users (role, superadmin flag, theme, dashboard; password hashes only with secrets)",
+    "users": "Users (role, superadmin flag, theme, dashboard; password hashes only with secrets) and user groups",
     "allowlist": "Login allowlist (emails / domains)",
     "profiles": "Whitelist profiles with rules and editor ACLs",
     "hosts": "Hosts with baseline, applied profiles (snapshots, order, enabled) and agent identity",
@@ -86,6 +86,9 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
             "theme": u.theme, "dashboard_json": u.dashboard_json or "", "created_by": u.created_by,
             "created_at": _ts(u.created_at), **({"password_hash": u.password_hash} if secrets else {}),
         } for u in db.scalars(select(User).order_by(User.email)) if not u.email.endswith("@local")]
+        out["user_groups"] = [{"name": g.name, "description": g.description, "role": g.role.name if g.role else None,
+                               "members": [m.email for m in g.members]}
+                              for g in db.scalars(select(UserGroup).order_by(UserGroup.name))]
     if "allowlist" in sections:
         out["allowlist"] = [{"kind": a.kind, "value": a.value, "role": a.default_role.name if a.default_role else None,
                              "created_by": a.created_by} for a in db.scalars(select(AccessRule))]
@@ -298,6 +301,25 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 usr.password_hash = r["password_hash"]
         db.flush()
         rep.add("users", c, u, d)
+        gc = gu = 0
+        for r in data.get("user_groups") or []:
+            name = str(r.get("name", "")).strip()[:64]
+            if not name:
+                continue
+            grp = db.scalar(select(UserGroup).where(UserGroup.name == name))
+            if grp is None:
+                grp = UserGroup(name=name)
+                db.add(grp)
+                gc += 1
+            else:
+                gu += 1
+            grp.description = str(r.get("description") or "")[:255]
+            grp.role_id = rmap[r["role"]].id if r.get("role") in rmap else None
+            emails = {str(e).lower() for e in r.get("members") or []}
+            grp.members = [x for x in db.scalars(select(User)) if x.email.lower() in emails]
+        db.flush()
+        if gc or gu:
+            rep.add("user groups", gc, gu)
 
     if "allowlist" in sections:
         c = u = d = 0
@@ -369,7 +391,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 p.rules.append(rule)
             p.editors.clear()
             for e in r.get("editors") or []:
-                if e.get("kind") in ("role", "email", "domain") and e.get("value"):
+                if e.get("kind") in ("role", "group", "email", "domain") and e.get("value"):
                     p.editors.append(ProfileEditor(kind=e["kind"], value=e["value"]))
         db.flush()
         rep.add("profiles", c, u, d, sk)

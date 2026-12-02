@@ -1,9 +1,10 @@
+{% from "_subject_picker.html" import subject_picker %}
 {# Access card for one host, host group or profile. Context: gc (see routes._grant_ctx) #}
 <div class="card mb-3" id="access"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-person-lock"></i> Who can access {{ gc.what }}</span><a href="/ruddho/access" class="small">all grants</a></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
 <thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Profiles</th><th></th></tr></thead><tbody>
 {% for g, d, own in gc.grants %}
-<tr class="{{ '' if own else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ g.subject_kind }}</span> {{ g.subject_value }}</td>
+<tr class="{{ '' if own else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ 'view only' if g.level == 'view' else g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
 <td class="small">{{ d.hosts }}</td><td class="small">{{ d.profiles }}</td>
 <td class="text-end">{% if own %}<form method="post" action="/ruddho/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this access grant?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ gc.return_to }}"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>{% else %}<span class="small" title="Set on a wider scope; change it on the Host groups &amp; access page">inherited</span>{% endif %}</td></tr>
@@ -12,9 +13,7 @@
 <form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2">
   <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ gc.return_to }}">
   {% for k, v in gc.fixed.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-  <div class="col-md-3"><select name="subject_kind" class="form-select form-select-sm"><option value="role">Role</option><option value="email">Email</option><option value="domain">Domain</option></select></div>
-  <div class="col-md-5"><input name="subject_value" class="form-control form-control-sm" list="roleList{{ gc.return_to|replace('/','') }}" placeholder="role, user@company.com or company.com" required>
-    <datalist id="roleList{{ gc.return_to|replace('/','') }}">{% for r in gc.roles %}<option value="{{ r.name }}">{% endfor %}</datalist></div>
+  <div class="col-md-8">{{ subject_picker() }}</div>
   <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="view">View only</option><option value="apply">Apply / remove / enable / push</option><option value="edit">Edit rules + apply</option></select></div>
   {% if gc.pick == 'profile' %}
   <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all profiles of {{ gc.short }}</option>{% for p in gc.profiles %}<option value="{{ p.id }}">only profile {{ p.name }}</option>{% endfor %}</select></div>

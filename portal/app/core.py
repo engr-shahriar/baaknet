@@ -97,6 +97,56 @@ def normalize_domain(value: str) -> str:
     return v
 
 
+SUBJECT_KINDS = ("role", "group", "email", "domain")
+SUBJECT_LABELS = {"role": "role", "group": "user group", "email": "email", "domain": "domain"}
+
+
+def subject_matches_user(kind: str, value: str, user) -> bool:
+    """One rule for every "who" in the portal (grants, approvers, profile editors):
+    role = the user's own role or a role carried by one of their user groups; group = member of that group."""
+    value = str(value or "")
+    if kind == "email":
+        return value.lower() == user.email.lower()
+    if kind == "domain":
+        return email_matches_domain(user.email, value)
+    if kind == "role":
+        return value in user.role_names
+    if kind == "group":
+        return value in user.group_names
+    return False
+
+
+def parse_subject(data: dict, kind_key: str = "subject_kind", value_key: str = "subject_value") -> tuple[str, str]:
+    """Read a subject picker: 'subject' = 'role:NAME' / 'group:..' / 'email:..' / 'domain:..', or 'custom' with
+    the kind and value typed in the two extra fields. Returns ("", "") when invalid."""
+    pick = str(data.get("subject", "") or "")
+    if pick and pick != "custom":
+        kind, _, value = pick.partition(":")
+    else:
+        kind, value = str(data.get(kind_key, "")), str(data.get(value_key, ""))
+    kind, value = kind.strip().lower(), value.strip()
+    if kind not in SUBJECT_KINDS or not value:
+        return "", ""
+    if kind in ("email", "domain"):
+        value = value.lower().lstrip("@")
+    return kind, value
+
+
+def subject_choices() -> dict:
+    """Pre-filled values for the subject pickers (roles, user groups, domains, users)."""
+    from sqlalchemy import select as _select
+    from .db import SessionLocal
+    from .models import AccessRule, Role, User, UserGroup
+    with SessionLocal() as db:
+        users = [u.email for u in db.scalars(_select(User).where(User.is_active.is_(True)).order_by(User.email))
+                 if not u.email.endswith("@local")]
+        domains = {r.value.lower() for r in db.scalars(_select(AccessRule).where(AccessRule.kind == "domain"))}
+        domains |= {e.split("@", 1)[1] for e in users if "@" in e}
+        return {"roles": [r.name for r in db.scalars(_select(Role).order_by(Role.name))],
+                "groups": [g.name for g in db.scalars(_select(UserGroup).order_by(UserGroup.name))],
+                "domains": sorted(domains), "users": users}
+
+
 def email_matches_domain(email: str, domain: str) -> bool:
     email = email.lower()
     domain = normalize_domain(domain)

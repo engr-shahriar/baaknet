@@ -438,3 +438,75 @@ def managed_compare(host, desired: dict | None = None) -> dict:
         "requested_rules": "\n".join(req) or "(none)",
         "changes": "\n".join(f"{c[0]} {c[1:]}" for c in changes) or "(no difference)",
     }
+
+
+def listing_from_save(save_text: str) -> str:
+    """'iptables -nL --line-numbers'-style view built from an iptables-save text (no packet counters).
+    Used when the agent is older than 1.10.0 and cannot send the real 'iptables -nvL'."""
+    import shlex
+    out: list[str] = []
+    table, policies, order, rules = "", {}, [], {}
+
+    def flush() -> None:
+        if not table:
+            return
+        if table != "filter" and not any(rules.values()):
+            return
+        out.append(f"# table {table}  (built from iptables-save: no packet/byte counters)")
+        for ch in order:
+            pol = policies.get(ch)
+            refs = sum(1 for rs in rules.values() for r in rs if r[0] == ch)
+            head = f"Chain {ch} (policy {pol})" if pol and pol != "-" else f"Chain {ch} ({refs} references)"
+            out.append(head)
+            out.append(f"{'num':<4} {'target':<22} {'prot':<5} {'opt':<3} {'in':<8} {'out':<8} {'source':<18} {'destination':<18} ")
+            for i, (_, target, prot, inn, outt, src, dst, extra) in enumerate(rules.get(ch, []), 1):
+                out.append(f"{i:<4} {target:<22} {prot:<5} {'--':<3} {inn:<8} {outt:<8} {src:<18} {dst:<18} {extra}".rstrip())
+            out.append("")
+
+    for line in (save_text or "").splitlines():
+        line = line.strip()
+        if line.startswith("*"):
+            flush()
+            table, policies, order, rules = line[1:], {}, [], {}
+        elif line.startswith(":"):
+            parts = line[1:].split()
+            policies[parts[0]] = parts[1] if len(parts) > 1 else "-"
+            order.append(parts[0])
+            rules.setdefault(parts[0], [])
+        elif line.startswith("-A "):
+            try:
+                args = shlex.split(line)
+            except ValueError:
+                args = line.split()
+            ch = args[1]
+            vals = {"-p": "all", "-s": "0.0.0.0/0", "-d": "0.0.0.0/0", "-i": "*", "-o": "*", "-j": "", "-g": ""}
+            extra: list[str] = []
+            i, neg = 2, ""
+            while i < len(args):
+                a = args[i]
+                if a == "!":
+                    neg = "!"
+                    i += 1
+                    continue
+                if a in vals and i + 1 < len(args):
+                    vals[a] = neg + args[i + 1]
+                    i += 2
+                elif a == "-m" and i + 1 < len(args):
+                    i += 2  # the match module name; its options follow
+                elif a == "--comment" and i + 1 < len(args):
+                    extra.append(f"/* {args[i + 1]} */")
+                    i += 2
+                else:
+                    extra.append(neg + a)
+                    i += 1
+                neg = ""
+            target = vals["-j"] or vals["-g"]
+            rules.setdefault(ch, []).append((ch, target, vals["-p"], vals["-i"], vals["-o"], vals["-s"], vals["-d"],
+                                             " ".join(extra)))
+            if ch not in order:
+                order.append(ch)
+        elif line == "COMMIT":
+            flush()
+            table = ""
+    flush()
+    return "\n".join(out).rstrip() + "\n" if out else ""

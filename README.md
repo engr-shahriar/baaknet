@@ -4,7 +4,7 @@
 
 | Module | Status | What it does |
 |---|---|---|
-| **1 · Baak Ruddho** (রুদ্ধ) | v1.9.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
+| **1 · Baak Ruddho** (রুদ্ধ) | v1.10.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -39,7 +39,9 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Whitelist profiles**: each rule has source IP\*, source port, destination IP, protocol\*, destination port\* (\* = required for tcp/udp), date (defaults to today), a **reference\*** (ticket / change request / reason), and a table and chain. Profiles can be renamed (chain names on the hosts stay the same).
 - **Sub-chain per profile**: a profile becomes `BR_<PROFILE>_<IN|OUT|FWD|PRE|POST>`, and the built-in chain jumps to it. One host can carry many profiles.
 - **Rule comments**: every rule is tagged `/* On 2025.04.16, by shahriar.kabir, <reference> */`, using the email of whoever added the rule, without the domain.
-- **Per-profile editor ACL**: roles, emails or domains an admin allows to edit that profile.
+- **User groups**: put users in groups (like host groups); a group can carry a role, and grants, approvers and profile editors can name a group.
+- **Who-pickers**: wherever you give access (host, host group, profile, profile editors, role approvers) a drop-down lists the existing roles, user groups, domains and users, with *Custom…* for a new value.
+- **Per-profile editor ACL**: roles, user groups, emails or domains an admin allows to edit (and rename) that profile.
 - **Scoped access (host groups + grants)**: let a role, a person or a domain view / apply / edit only some profiles on some hosts or host groups, without host-management rights (§10.6).
 - **Per-object access**: every host, host group and profile page has a *Who can access* card: give a role, email or domain **view only**, apply or edit on just that object (e.g. view a host and all its profiles, but edit only one of them).
 - **Approval workflow**: a role can be bound to approvers (roles, emails or domains). Its members' firewall changes are held until an approver accepts them from the emailed link; the email carries the change list, the iptables difference and the complete expected `iptables-save`.
@@ -48,6 +50,10 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Auto-push**: edited profiles reach their hosts automatically after a quiet period (default 5 minutes), or immediately with *Push*.
 - **Personal dashboard**: each user chooses widgets (summary counters, hosts, host groups, firewall events, profiles), their scope and layout.
 - **Per-host baseline**: accept rules for the portal IP, loopback, RELATED,ESTABLISHED and (optionally) ICMP at the top of INPUT, plus a default DROP kept as the last INPUT rule.
+- **Readable rules**: *iptables -nvL* button on each host (live from the agent, with packet / byte counters), next to the raw *iptables-save*.
+- **Firewall events search**: free-text search over host, IP, event type, message, who and details.
+- **Trusted HTTPS**: `letsencrypt.sh` gets a free Let's Encrypt certificate (no browser warning) and renews it; agents 1.10.0+ follow a certificate change by themselves.
+- **Animated favicon**: বাক between pulsing audio-wave bars, like the login logo.
 - **Agent self-upgrade** (agent 1.9.0+): agents notice a newer agent version on the portal and upgrade themselves (download, sha256 check, test run, restart in place, automatic rollback if the new version fails).
 - **Agent watchdog**: checks iptables every 3 seconds and reports flushes, disables, outside changes and a stopped or disabled agent within seconds, naming **who did it** (auditd login user, sudo log, logged-in users). If INPUT has no catch-all DROP for 10 minutes, it restores the last good rules.
 - **Email alerts** use an admin-defined subject and body template (Settings), with times in your time zone.
@@ -61,7 +67,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **1.9.0** | 2026-12-02 | **Agent self-upgrade**: every sync tells the agent which agent version the portal serves and its sha256; a newer one is downloaded, checked, test-run, installed (old file kept as `.prev`) and the agent restarts in place (same PID, no `agent_stopped` alert). If the new version fails to start 3 times or fails 3 check cycles in a row it is rolled back and reported (`agent_upgrade_failed`, emailed as WARNING); the same file is not retried for 6 hours. New setting *agent_auto_upgrade* (default on); the host page shows *x.y.z available* when an agent is behind. Events `agent_upgrading` / `agent_upgraded`. **Profile rename** (profile page → Name): the slug and the `BR_<SLUG>_*` chains on the hosts stay the same, so nothing is re-applied; logged as `profile.rename`. **Reference is required** for every new or edited rule (CSV rows without one get `CSV import by <user>`). **Agent 1.9.0** (one last manual upgrade, §9) |
+| **1.10.0** | 2026-12-02 | **Certificate**: new `letsencrypt.sh` replaces the self-signed certificate with a browser-trusted Let's Encrypt one (HTTP check on port 80 with automatic renewal from cron, or DNS TXT check without opening ports), `--revert` puts the old one back; `/portal-cert.crt` downloads the current certificate (to trust the self-signed one in a browser, §6.1). Agents 1.10.0 verify the portal with the pinned certificate **or** the OS CA store and switch automatically when the certificate changes (event `portal_cert_changed`); new agent installs do not pin a CA-issued certificate. **User groups** (Administration → User groups): members, optional role (members get its permissions too), usable as `group:` in grants, approvers and profile editors; renaming a group updates them; included in backups. **Who-pickers** with roles / user groups / domains / users and *Custom…* on host, host group and profile access cards, the access page, profile editors and role approvers. **Rename** button next to the profile name for everyone allowed to edit the profile (role permission, profile editors, user groups, edit grants). **iptables -nvL** page per host (agent 1.10.0 sends it on request; older agents: built from iptables-save without counters), with highlighting and a filter box. **Firewall events search** box. **Animated favicon** with audio-wave bars (static icon when reduced motion is on). **Agent 1.10.0** (1.9.0 agents upgrade themselves) |
+| 1.9.0 | 2026-12-02 | **Agent self-upgrade**: every sync tells the agent which agent version the portal serves and its sha256; a newer one is downloaded, checked, test-run, installed (old file kept as `.prev`) and the agent restarts in place (same PID, no `agent_stopped` alert). If the new version fails to start 3 times or fails 3 check cycles in a row it is rolled back and reported (`agent_upgrade_failed`, emailed as WARNING); the same file is not retried for 6 hours. New setting *agent_auto_upgrade* (default on); the host page shows *x.y.z available* when an agent is behind. Events `agent_upgrading` / `agent_upgraded`. **Profile rename** (profile page → Name): the slug and the `BR_<SLUG>_*` chains on the hosts stay the same, so nothing is re-applied; logged as `profile.rename`. **Reference is required** for every new or edited rule (CSV rows without one get `CSV import by <user>`). **Agent 1.9.0** (one last manual upgrade, §9) |
 | 1.8.0 | 2026-12-02 | **Emails rebuilt**: one template for alerts, portal changes and approvals; subject `[Baak SAL] INFO: <host>` / `WARNING:` / `CRITICAL:` (one thread per host and severity); the body starts with **EVENT / WHO / ACTION / LINK** (HTML: coloured banner, *What to do* box, *Open in Baak SAL* button), then details, **Changes** (+ green / - red), **Current managed rules** and **Requested managed rules**. Email on **every** portal change (new setting *notify_portal_changes*), on approval requests (to approvers and requester), and on approve / reject / discard (to requester, approvers and alert recipients). Saved templates that equal the old default switch to the new one automatically. **Approvals**: *Disable / enable everywhere* by a role under approval now becomes a held change on each host (it was refused before), drafts are submitted after 1 quiet minute (was 5). **Time zone**: all portal times in the Settings time zone (default Asia/Dhaka, shown as `(UTC+6)`). **Favicon** without the dark tile. Agent unchanged (1.7.0) |
 | 1.7.0 | 2026-12-02 | **Approval workflow**: Roles → *Approvers* (`role:`, `email:`, `domain:` lines). Changes by members of such a role that reach a host (apply, remove, enable, disable, reorder, push, baseline, auto-push of profiles they edited, CSV import) are held in a **change request**; the host keeps its last approved rules. *Submit for approval* (or automatic after 5 quiet minutes) emails the approvers the changes, the iptables diff and the full expected `iptables-save`, with a link that opens the request after sign-in. Approve → the agent applies; Reject / Discard → the host is put back. New page *Approvals*, permission `ruddho.approvals.manage`, setting *approval_submit_minutes*. **Per-object access**: *Who can access* card on each host, host group (new group page) and profile page, with **view only** / apply / edit. **In / out interface** per rule (`-i`, `-o`, `+` wildcard; agent 1.7.0 needed, older agents skip interface rules). **`baaknet-admin.sh mail-test --to ...`** walks DNS, TCP, EHLO, TLS, AUTH, MAIL FROM, RCPT TO and explains relay errors. Login returns to the requested page. Links in HTML emails are clickable. README: technology stack. **Agent 1.7.0** |
 | 1.6.0 | 2026-12-02 | **CSV import / export** (*Import / export CSV* page): hosts (with groups and applied profiles, `!` = disabled), host groups (members) and profiles (one row per rule); export all, a selection or a group's hosts; import in *add only* or *add and update* mode with a dry run; respects scoped access. **Backup & restore** (*Administration → Backup & restore*, permission `backup.manage`): choose sections (settings, roles, users, allowlist, profiles, hosts, groups, grants, events, audit), with or without secrets, download or store on the server; restore an upload or a stored file, all or some sections, *merge* or *replace*, dry run, automatic `baaksal-pre-restore` safety copy. **Automatic backups** by the worker every N hours (default 24, keep 14) into `/opt/baaknet/backups`. **Server scripts** `backup.sh` (MariaDB dump + `.env` + certificates + stored backups, `--install-cron HH:MM`) and `restore.sh` (whole server, `--db-only`, `--config-only`). nginx upload limit 100 MB. The SMTP test explains *Relay access denied* and *Connection refused*. Agent unchanged (1.5.0) |
@@ -109,8 +116,8 @@ Check the running versions with:
 | Login | **Authlib** (Google OpenID Connect), local passwords hashed with **scrypt**, signed session cookie (**itsdangerous** / Starlette), CSRF token per form | |
 | Email | Python **smtplib** | plain SMTP, STARTTLS or SSL, optional auth, HTML + text |
 | Containers | **Docker Engine** + **Docker Compose v2** | services `db`, `portal`, `worker`, `web` |
-| Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `backup.sh`, `restore.sh`, `baaknet-admin.sh`, `uninstall.sh` |
-| Certificates | **OpenSSL** (self-signed) or your own certificate | the agent pins it |
+| Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `letsencrypt.sh`, `backup.sh`, `restore.sh`, `baaknet-admin.sh`, `uninstall.sh` |
+| Certificates | **OpenSSL** (self-signed), **Let's Encrypt** via **certbot** (`certbot/certbot` container, run by `letsencrypt.sh`), or your own | agents pin a self-signed one, use the OS CA store for a trusted one |
 | Client agent | **Python 3.6+**, standard library only | runs on CentOS 7 / Issabel, Debian, Ubuntu, Mint |
 | Client firewall | **iptables** (legacy or nf_tables backend): `iptables`, `iptables-save`, `iptables-restore` | IPv4 |
 | Client service / audit | **systemd** unit, **auditd** (who-did-it) | |
@@ -160,6 +167,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **1.10.0**: agents 1.9.0 upgrade themselves to 1.10.0 within a minute (check the Hosts page). **Let them reach 1.10.0 before switching to a Let's Encrypt certificate** (§6.1): older agents pinned the self-signed one and would have to be re-enrolled. New menu *User groups* (permission `users.manage`). Browsers cache favicons: Ctrl+F5.
 - **1.9.0**: upgrade the **agents by hand one last time** (§9): agents 1.9.0+ then upgrade themselves after every future portal upgrade. Existing rules without a reference keep working; the form asks for one when you edit them.
 - **1.8.0**: portal only, agents stay 1.7.0. If you customised the email subject or body, compare them with the new defaults (Settings → Notifications; clear a field to get the default). Browsers cache favicons: reload with Ctrl+F5 if the old icon stays.
 - **1.7.0**: upgrade the **agents** too (§9): interface rules need agent 1.7.0, older agents skip them (the host page warns). Existing *Admin* roles do not get `ruddho.approvals.manage` automatically. Approval (§10.8) is off until you name approvers on a role (Roles → edit → *Approval of firewall changes*).
@@ -182,7 +190,30 @@ The script backs up `.env`, sets `BAAKNET_PUBLIC_URL`, issues a self-signed cert
 After changing the address:
 - **Re-enroll existing agents.** They still point to the old URL and pin the old certificate.
 - LAN hosts that can't reach the public name (no NAT hairpin on the router) need `10.1.1.138 voicecloud.bol-online.com` in their `/etc/hosts`.
-- For a trusted certificate, add `--cert fullchain.pem --key privkey.pem` to the same command. Port 80 isn't forwarded here, so use a DNS challenge: `certbot certonly --manual --preferred-challenges dns -d voicecloud.bol-online.com`.
+- For a trusted certificate see §6.1 below.
+
+### 6.1 Remove the "Not secure" warning (trusted certificate)
+
+Browsers say *Not secure* because the installer's certificate is **self-signed**: it encrypts, but no public authority vouches for it. Three ways to fix it, best first:
+
+**A. Let's Encrypt (free, trusted everywhere, automatic).** On the server, after every agent shows **1.10.0** on the Hosts page:
+```bash
+# HTTP check: needs TCP port 80 of the public IP of voicecloud.bol-online.com forwarded to this server
+sudo /opt/baaknet/letsencrypt.sh --email you@bol-online.com
+# or, without opening port 80: DNS check (add the TXT record it prints, then press Enter)
+sudo /opt/baaknet/letsencrypt.sh --email you@bol-online.com --method dns
+```
+- The script runs certbot in a container (`certbot/certbot`), installs the certificate in `/opt/baaknet/certs`, reloads nginx and keeps the old certificate (`--revert` puts it back). Add `--staging` for a dry run against Let's Encrypt's test CA.
+- **HTTP check** (default): ask the network team for a DNAT of public **TCP 80** → `10.1.1.138:80`, like the existing 14135. Nothing else listens on port 80 here. Renewal runs twice a day from `/etc/cron.d/baaksal-letsencrypt` (log `/var/log/baaknet-letsencrypt.log`), so leave the forward in place.
+- **DNS check**: needs whoever runs the bol-online.com DNS to add `_acme-challenge.voicecloud.bol-online.com TXT <value>`. Let's Encrypt certificates last 90 days; repeat the command every ~60 days (the cron job reminds in its log).
+- Agents 1.10.0 notice the new certificate on their next sync and switch to the OS CA store by themselves (event `portal_cert_changed`). Old CentOS 7 hosts need an up-to-date `ca-certificates` package (`yum update ca-certificates`) to know Let's Encrypt's root. An agent older than 1.10.0 cannot follow: re-enroll it.
+
+**B. Your company's certificate** (e.g. a `*.bol-online.com` wildcard): `sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --cert fullchain.pem --key privkey.pem`. Agents 1.10.0 follow it the same way.
+
+**C. Keep the self-signed certificate and trust it on your PCs** (no network change; only for your own computers):
+- Download it: `https://voicecloud.bol-online.com:14135/portal-cert.crt`.
+- Windows (Chrome / Edge): double-click the file → *Install Certificate* → *Local Machine* → *Place all certificates in* → **Trusted Root Certification Authorities**, or as admin: `certutil -addstore -f Root baak-sal-portal.crt`. Restart the browser.
+- Linux Mint (Chrome): `certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n baak-sal -i baak-sal-portal.crt` (package `libnss3-tools`); Firefox: Settings → Certificates → Import. The name in the address bar must be one of the certificate's names (`reconfigure.sh --extra-san` adds more).
 
 ## 7. Login: local superadmins and Google
 
@@ -308,6 +339,10 @@ Urgent events (flush, change, tamper, no DROP, any critical event) are sent to t
 
 **Stop / disable.** On SIGTERM/SIGINT (`systemctl stop`, `kill`) the agent sends `agent_stopped` with who before exiting (8 s timeout). During shutdown/reboot the same event is a warning. `systemctl disable`/`mask` is detected within a minute (`agent_disabled`). `kill -9` or a crash cannot be reported by the agent: the portal marks the host `offline` after *offline_minutes* (default 3).
 
+**iptables -nvL.** Opening a host's *iptables -nvL* page asks the agent (1.10.0+) for `iptables -t <table> -nvL --line-numbers` of every table that has rules; it arrives with the agent's next sync (within *agent_poll_seconds*) and the page reloads by itself. For older agents the page is built from the last `iptables-save` (same layout, no counters).
+
+**Portal certificate.** The agent verifies the portal with the certificate pinned at enrollment (`/etc/baakruddho/portal-ca.crt`), or with the OS CA store when the portal has a publicly trusted certificate. When verification fails with one, it tries the other, keeps the one that works (`trust` in `agent.conf`) and reports `portal_cert_changed`. Host names are always verified.
+
 **Self-upgrade.** After each sync the agent compares the portal's `agent.version` with its own and, when newer and `agent.auto_upgrade` is true, upgrades itself (§9). State key `upgrade` (`from`, `to`, `starts`) tracks a fresh upgrade until the first successful sync; `upgrade_failed` (`sha256`, `at`) blocks retrying the same file for 6 hours.
 
 If the portal is unreachable, monitoring and auto-restore keep running locally, and events are queued (up to 500) until the agent can send them.
@@ -377,9 +412,10 @@ In HTML emails the first four lines become a coloured banner (blue INFO, orange 
 - **Auto-push**: Settings → *Auto-push edited profiles after (minutes)*. The worker pushes a profile whose rules changed and that nobody edited for that many minutes to every host using it (`applied_by` shows `(auto-push)`). `0` = only the manual *Push* buttons.
 
 ### 10.6 Access model (RBAC + scoped grants)
+0. **User groups** (Administration → User groups) collect users. A group can carry a **role**: members get that role's permissions on top of their own role (a user's permissions = own role ∪ roles of their groups). Grants, approvers and profile editors can name a group (`group:IPT-Team`); `role:X` also matches users who get role X through a group. If any of a user's roles needs approval, their changes need approval (the approvers of all such roles are asked).
 1. **Role permissions** (Roles page) work on **everything**: `ruddho.hosts.view`, `ruddho.hosts.manage`, `ruddho.profiles.view/create/edit/edit_all/delete`, `ruddho.apply`, `ruddho.access.manage`.
-2. **Profile editors** (profile page) let roles / emails / domains edit one profile.
-3. **Access grants** (*Host groups & access*) add rights on a subset. A grant = **who** (role, email or domain) + **hosts** (all, a host group, one host) + **profiles** (all or one) + **level**:
+2. **Profile editors** (profile page) let roles / user groups / emails / domains edit (and rename) one profile.
+3. **Access grants** (*Host groups & access*) add rights on a subset. A grant = **who** (role, user group, email or domain, chosen from a drop-down or typed with *Custom…*) + **hosts** (all, a host group, one host) + **profiles** (all or one) + **level**:
 
 | Level | Allows on the hosts × profiles in scope |
 |---|---|
@@ -420,6 +456,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 |---|---|
 | `install.sh` | Server installer and upgrader: OS/Docker checks, `.env`, certificate, compose up, install log |
 | `reconfigure.sh` | Change the public URL / port and re-issue the certificate on an installed server |
+| `letsencrypt.sh` | Let's Encrypt certificate: issue (`--method http` / `dns`), `--renew` (cron), `--revert`; certbot state in `/opt/baaknet/letsencrypt` |
 | `baaknet-admin.sh` | Wrapper for `docker compose exec portal python -m app.cli ...` (superadmins, passwords) |
 | `uninstall.sh` | Stop the stack. `--purge` deletes data |
 | `backup.sh` | Whole-server backup: MariaDB dump, `.env`, certificates, compose file, portal backups → one `.tar.gz`; `--install-cron` / `--remove-cron` (§16) |
@@ -437,15 +474,15 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes routers, registers **NAV** menu entries, runs `migrate()` and role seeding at start. `/healthz`, `/favicon.ico` |
 | `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version) |
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
-| `models.py` | All tables. Core: `User`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent`, `HostGroup`, `AccessGrant`, `ChangeRequest` |
+| `models.py` | All tables. Core: `User` (properties `roles`, `role_names`, `group_names`), `UserGroup` + `user_group_members`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent`, `HostGroup`, `AccessGrant`, `ChangeRequest` |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
-| `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` |
+| `rbac.py` | `PERMISSIONS` catalogue, `DEFAULT_ROLES`, `user_permissions()` (own role ∪ user-group roles) |
 | `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
 | `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
-| `core.py` | Settings store and defaults (`SETTING_DEFAULTS`, `upgrade_settings()`), `audit()`, alert recipients, email outbox and SMTP sending, `queue_host_mail()` (the one builder for every host email), `queue_alert()` (agent events, `ACTION_HINTS`), `html_body()` (banner / button / coloured diff), time zone helpers `display_tz()`, `to_local()`, `fmt_ts()` (Jinja filter `ts`) |
+| `core.py` | Settings store and defaults (`SETTING_DEFAULTS`, `upgrade_settings()`), `audit()`, alert recipients, email outbox and SMTP sending, `queue_host_mail()` (the one builder for every host email), `queue_alert()` (agent events, `ACTION_HINTS`), `html_body()` (banner / button / coloured diff), time zone helpers `display_tz()`, `to_local()`, `fmt_ts()` (Jinja filter `ts`). **Who** helpers used everywhere: `SUBJECT_KINDS`, `subject_matches_user()` (role / group / email / domain), `parse_subject()` (reads the picker), `subject_choices()` (Jinja global for the picker lists) |
 | `dashboard.py` | Per-user dashboard: widget types, default layout, data per widget (respects scoped access). Layout JSON in `users.dashboard_json` |
-| `core_routes.py` | Dashboard (+ customize routes), login allowlist, users (local accounts, passwords, superadmin), roles, settings, test email, account, audit log |
+| `core_routes.py` | Dashboard (+ customize routes), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, settings, test email, account, audit log |
 | `worker.py` | Background loop: offline detection, email sending, auto-push of edited profiles, automatic backups (`auto_backup`) |
 | `backup.py` | Portal backup format (`baaksal-backup`, version 1): `export()` per section, `dumps`/`loads` (gzip), `restore()` in merge / replace mode with a `Report`, files in `BACKUP_DIR` (`/backups`). Rows are matched by names (host name, profile name, email), never ids. **When you add a table or column that should survive a restore, add it to `export()` and `restore()`** |
 | `backup_routes.py` | `/admin/backup`: create (download / save), list, download and delete stored files, restore (upload or stored file, dry run, safety copy) |
@@ -456,17 +493,17 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | File | Responsibility |
 |---|---|
 | `rules.py` | Validates rule input (`validate_rule`, `norm_iface`), `agent_supports_iface()`, `expected_save()` (expected iptables-save for approvals), `managed_lines()` / `managed_compare()` (current vs requested managed rules for emails), `desired_hash()`,, names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
-| `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events, profiles (create, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
+| `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events (with free-text search `q`), **iptables -nvL page** (`/ruddho/hosts/<id>/listing` + `.json` poll), profiles (create, **rename**, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
 | `csvio.py` | CSV columns per kind, `export_csv()`, `import_csv()` (detects the kind from the header and `,` or `;` delimiter, add / update, dry run through the caller's rollback). Routes `/ruddho/transfer`, `/ruddho/export/<kind>.csv`, `/ruddho/import` live in `routes.py` |
 | `approvals.py` | Change approval: `needs_approval()`, `begin_change()` (call **before** a change that reaches a host: opens the request and freezes `Host.held_desired_json`), `record_change()` (call **after**: logs it, or bumps the revision when not held), `submit()` / `approve()` / `reject()`, `auto_submit()` (worker), pages `/ruddho/approvals*`. Any new route that changes host assignments or baseline must call both |
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
-| `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync` (adds `agent: {version, sha256, auto_upgrade}` for self-upgrade), `agent_release()` (version + hash of the served agent file, cached by mtime), `agent_outdated(host)`, agent settings, event → email batching |
+| `agent_api.py` | `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync` (adds `agent: {version, sha256, auto_upgrade}` for self-upgrade), `agent_release()` (version + hash of the served agent file, cached by mtime), `agent_outdated(host)`, `listing_pending()` (asks agents 1.10+ for `iptables -nvL`), `cert_is_self_signed()` (pin only a self-signed cert), `/portal-cert.crt`, agent settings, event → email batching |
 
 ### 11.4 Agent (`agent/`)
 
 | File | Responsibility |
 |---|---|
-| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync), **self-upgrade**: `maybe_upgrade()` (download, sha256, test run, `.prev`, raises `RestartAgent`), `restart_self()` (`os.execv`), `upgrade_guard()` (runs first in `run`, counts starts), `rollback_upgrade()`, `upgrade_done()`. Bump `VERSION` for every agent change: that is what triggers the upgrade on the hosts |
+| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync), `iptables_listing()` (-nvL on request), `Agent._open()` (pinned / system CA trust with automatic switch), **self-upgrade**: `maybe_upgrade()` (download, sha256, test run, `.prev`, raises `RestartAgent`), `restart_self()` (`os.execv`), `upgrade_guard()` (runs first in `run`, counts starts), `rollback_upgrade()`, `upgrade_done()`. Bump `VERSION` for every agent change: that is what triggers the upgrade on the hosts |
 | `install-agent.sh` | Template served by the portal: installs dependencies, pins the certificate, enrolls, installs the systemd unit |
 | `baakruddho-agent.service` | systemd unit (`Restart=always`) |
 | `uninstall.sh` | Removes the agent, and the `BR_*` chains with `--remove-chains` |
@@ -474,11 +511,12 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 ### 11.5 Templates and static files (`portal/app/templates`, `static`)
 - `base.html`: the layout (navbar with বাক SAL, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
 - `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
-- Core pages: `dashboard`, `access`, `users`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
-- `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `approvals`, `approval_detail`, `transfer`, `_macros`.
+- Core pages: `dashboard`, `access`, `users`, `user_groups`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
+- `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `listing` (iptables -nvL view), `approvals`, `approval_detail`, `transfer`, `_macros`.
 - Themes: `base.html` sets `data-bs-theme` (Bootstrap light/dark) and `data-theme` (system/light/dark/midnight) from `users.theme`; a small inline script follows the OS for *system*. Colours are CSS variables at the top of `static/app.css` (one block per theme). The navbar *Theme* menu posts to `/account/theme` (`core_routes.py`).
-- Favicon: `static/favicon.svg` (vector বাক in red on a transparent background, Noto Sans Bengali 800 converted to paths; links carry `?v=2` to beat browser caches), `favicon-32.png`, `favicon.ico`, `apple-touch-icon.png`, `icon-512.png`.
-- `static/app.js`: copy buttons, the table → chain select, and select-all / filter on the apply list.
+- `_subject_picker.html`: macro `subject_picker()` (roles / user groups / domains / users + *Custom…*); posts `subject` = `kind:value` or `custom` + kind/value fields, read by `core.parse_subject()`.
+- Favicon: `static/favicon.svg` (বাক in red between audio-wave bars, Noto Sans Bengali 800 converted to paths, CSS-animated bars; links carry `?v=3` to beat browser caches), `static/favicon-anim.js` (animates the tab icon on a canvas: reads the glyph path from `favicon.svg`, redraws 8×/s; off with reduced motion), `favicon-32.png`, `favicon.ico`, `apple-touch-icon.png`, `icon-512.png`.
+- `static/app.js`: copy buttons, the table → chain select, select-all / filter on the apply list, the who-picker (*Custom…* toggle, *Add* to the approvers list).
 
 ### 11.6 Common changes
 - **New permission**: add it to `rbac.PERMISSIONS`, then use `Depends(require("x.y"))` in a route.
@@ -506,7 +544,9 @@ sudo docker compose logs -f worker             # emails, offline detection, auto
 sudo ./baaknet-admin.sh mail-test --to you@company.com   # SMTP step by step
 sudo docker compose logs -f web                # nginx access / TLS
 sudo docker compose logs --tail=200 db         # MariaDB
-ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log
+ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log ~/baaknet-letsencrypt-*.log
+sudo tail -30 /var/log/baaknet-letsencrypt.log  # Let's Encrypt renewals (cron)
+echo | openssl s_client -connect 127.0.0.1:$(grep ^BAAKNET_PORT /opt/baaknet/.env | cut -d= -f2) 2>/dev/null | openssl x509 -noout -subject -issuer -enddate   # certificate in use
 ls -lt /opt/baaknet/backups/                   # portal backups (manual, auto, pre-restore)
 sudo docker compose logs worker | grep -i backup   # automatic backup runs
 sudo tail -50 /var/log/baaksal-backup.log      # nightly backup.sh (cron)
@@ -548,6 +588,12 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Host page: *N rule(s) with an in/out interface are not applied* | The agent is older than 1.7.0. Upgrade it (§9) |
 | Host page shows *x.y.z available* and the agent does not upgrade | Agents older than 1.9.0 cannot upgrade themselves: upgrade once by hand (§9). Otherwise check Settings → *Agents upgrade themselves automatically*, the host's events for `agent_upgrade_failed` (reason in the details) and `journalctl -u baakruddho-agent \| grep -i upgrad`. A failed file is retried after 6 hours, or at once after `systemctl restart baakruddho-agent` once the cause is fixed |
 | `agent_upgrade_failed`: *did not work here; rolled back* | The new agent crashed on this host and the previous one was put back. Send `journalctl -u baakruddho-agent --since -1h` to the developer. The broken file is not retried for 6 hours |
+| Browser: *Not secure* / `NET::ERR_CERT_AUTHORITY_INVALID` | Self-signed certificate. Get a trusted one with `letsencrypt.sh` or trust the portal certificate on your PCs (§6.1) |
+| `letsencrypt.sh`: *Timeout during connect (likely firewall problem)* / *Connection refused* on port 80 | Let's Encrypt could not reach `http://<name>/.well-known/...`: public TCP 80 is not forwarded to this server. Ask for the forward, or use `--method dns` |
+| `letsencrypt.sh`: *port 80 is in use* | Another web server listens on 80 here; stop it while issuing or use `--method dns` |
+| Agents offline / `CERTIFICATE_VERIFY_FAILED` after changing the certificate | The agent is older than 1.10.0 (cannot follow a certificate change), or the host's CA bundle is too old for Let's Encrypt (`yum update ca-certificates` / `apt-get install --only-upgrade ca-certificates`). Re-enroll, or `sudo /opt/baaknet/letsencrypt.sh --revert` |
+| *iptables -nvL* page keeps "Asking the agent…" | The agent is offline or older than 1.10.0; the page then shows the copy built from iptables-save (no counters) |
+| A user does not get the rights of their user group | The group needs a role (User groups → Edit → *Role for members*), or a grant / editor entry naming `group:<name>`. The user sees their roles under *Account* |
 | *Reference is required* when saving a rule | Every rule needs a reference (ticket, change request or reason); it becomes part of the iptables comment |
 | Emails fail with `454 4.7.1 ... Relay access denied` | The mail server answered but refuses to relay for **this server's IP**. Relays like Postfix only forward mail for addresses in their `mynetworks` (the Zabbix server is in it; the Baak SAL server is not yet). The From address does not matter (it need not be a real mailbox). Fix one of: ask the mail admin to add the Baak SAL server's outgoing IP to the relay allow list (Postfix: `mynetworks`); or use an SMTP account (username + password, usually port 587 + STARTTLS); or relay through a host already allowed. Find the IP the mail server sees in its log (`grep 'Relay access denied' /var/log/maillog`). Test: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;s=smtplib.SMTP('mx.example.com',25,timeout=10);s.ehlo('example.com');print(s.mail('alert@example.com'));print(s.rcpt('you@example.com'))"` (rcpt must return 250) |
 | Emails fail with `[Errno 111] Connection refused` | Nothing listens on that host:port, usually the default port **587**. For a relay like Zabbix's (`mx.example.com`, port 25, no security, no auth): SMTP host `mx.example.com`, port `25`, Connection security **None**, HELO `example.com`, username empty, From `IPT Alert <iptalert@example.com>`, format HTML. Check reachability from the container: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;print(smtplib.SMTP('mx.example.com',25,timeout=10).noop())"` |

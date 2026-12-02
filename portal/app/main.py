@@ -55,6 +55,7 @@ NAV.extend([
     {"section": "Baak Ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     {"section": "Administration", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
     {"section": "Administration", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
+    {"section": "Administration", "label": "User groups", "url": "/admin/groups", "perm": "users.manage", "icon": "people-fill"},
     {"section": "Administration", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},
     {"section": "Administration", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
     {"section": "Administration", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},

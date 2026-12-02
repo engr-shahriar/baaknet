@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -35,9 +36,22 @@ def sha(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def _ca_pem() -> str:
+def cert_is_self_signed(path: str) -> bool:
+    """True for the installer's self-signed certificate (issuer == subject); False for a CA-issued one
+    (e.g. Let's Encrypt), which agents verify with the OS CA store instead of pinning it."""
     try:
-        if os.path.isfile(config.agent_ca_file) and config.public_url.startswith("https"):
+        info = ssl._ssl._test_decode_cert(path)  # noqa: SLF001 - stdlib, no extra dependency
+        return info.get("issuer") == info.get("subject")
+    except (OSError, ValueError, AttributeError, ssl.SSLError):
+        return True
+
+
+def _ca_pem() -> str:
+    """Certificate pinned by new agents: only the self-signed one. A publicly trusted certificate is not
+    pinned (it is renewed every few weeks); agents then use the OS CA store."""
+    try:
+        if os.path.isfile(config.agent_ca_file) and config.public_url.startswith("https") \
+                and cert_is_self_signed(config.agent_ca_file):
             with open(config.agent_ca_file, encoding="ascii") as fh:
                 return fh.read().strip()
     except OSError:
@@ -62,6 +76,14 @@ def agent_file(name: str):
     if name not in AGENT_FILES:
         raise HTTPException(404)
     return FileResponse(os.path.join(config.agent_dir, name), media_type="text/plain")
+
+
+@router.get("/portal-cert.crt")
+def portal_cert():
+    """The portal's own certificate, so admins can trust the self-signed one in their browser (README §6.1)."""
+    if not os.path.isfile(config.agent_ca_file):
+        raise HTTPException(404)
+    return FileResponse(config.agent_ca_file, media_type="application/x-x509-ca-cert", filename="baak-sal-portal.crt")
 
 
 @router.post("/api/agent/enroll")
@@ -133,6 +155,18 @@ def agent_outdated(host: Host) -> str:
     return ""
 
 
+LISTING_AGENT_MIN = (1, 10, 0)
+
+
+def agent_supports_listing(host: Host) -> bool:
+    return bool(host.agent_version) and version_tuple(host.agent_version) >= LISTING_AGENT_MIN
+
+
+def listing_pending(host: Host) -> bool:
+    return bool(host.listing_wanted_at and agent_supports_listing(host)
+                and (host.listing_at is None or host.listing_at < host.listing_wanted_at))
+
+
 def agent_settings(db: Session) -> dict:
     return {
         "poll_seconds": max(5, get_int(db, "agent_poll_seconds", 15)),
@@ -168,6 +202,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         host.last_status_json = json.dumps(data["status"])[:60000]
     if isinstance(data.get("ruleset"), str):
         host.last_ruleset = data["ruleset"][:2_000_000]
+    if isinstance(data.get("listing"), str):
+        host.listing_text, host.listing_at = data["listing"][:2_000_000], utcnow()
 
     mail: list[HostEvent] = []
     if was_offline:
@@ -194,6 +230,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     if rel:
         # agents >= 1.9.0 download, verify and restart into a newer version by themselves
         resp["agent"] = dict(rel, auto_upgrade=get_bool(db, "agent_auto_upgrade"))
+    if listing_pending(host):
+        resp["want_listing"] = True
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)

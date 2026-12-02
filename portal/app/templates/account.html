@@ -5,7 +5,8 @@
 <div class="card"><div class="card-body">
   <dl class="row small mb-0">
     <dt class="col-4">Email</dt><dd class="col-8">{{ user.email }}</dd>
-    <dt class="col-4">Role</dt><dd class="col-8">{{ 'superadmin' if user.is_superadmin else (user.role.name if user.role else 'none') }}</dd>
+    <dt class="col-4">Role</dt><dd class="col-8">{{ 'superadmin' if user.is_superadmin else (user.role.name if user.role else 'none') }}{% for g in user.groups %}{% if g.role %} + {{ g.role.name }} <span class="text-secondary small">(user group {{ g.name }})</span>{% endif %}{% endfor %}</dd>
+    <dt class="col-4">User groups</dt><dd class="col-8">{% for g in user.groups %}{{ g.name }}{{ ', ' if not loop.last }}{% else %}none{% endfor %}</dd>
     <dt class="col-4">Password login</dt><dd class="col-8">{{ 'enabled' if user.password_hash else 'not set' }}</dd>
   </dl>
 </div></div></div>

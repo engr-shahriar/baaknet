@@ -66,10 +66,51 @@ class User(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     last_login: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # user groups (v1.10): a group can carry a role; members get its permissions too
+    groups: Mapped[list["UserGroup"]] = relationship(secondary="user_group_members", back_populates="members",
+                                                     lazy="selectin", order_by="UserGroup.name")
+
+    @property
+    def roles(self) -> list[Role]:
+        """Own role first, then the roles of the user's groups (no duplicates)."""
+        out = [self.role] if self.role else []
+        for g in self.groups:
+            if g.role is not None and all(g.role.id != r.id for r in out):
+                out.append(g.role)
+        return out
+
+    @property
+    def role_names(self) -> set[str]:
+        return {r.name for r in self.roles}
+
+    @property
+    def group_names(self) -> set[str]:
+        return {g.name for g in self.groups}
+
     @property
     def username(self) -> str:
         """Email without domain, used in iptables comments."""
         return self.email.split("@", 1)[0]
+
+
+user_group_members = Table(
+    "user_group_members", Base.metadata,
+    Column("group_id", ForeignKey("user_groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class UserGroup(Base):
+    """A named set of users. Grants, approvers and profile editors can name a group (kind "group"), and a
+    group can carry a role whose permissions every member gets on top of their own role."""
+    __tablename__ = "user_groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+    role: Mapped[Role | None] = relationship(lazy="joined")
+    members: Mapped[list[User]] = relationship(secondary=user_group_members, back_populates="groups",
+                                               order_by="User.email")
 
 
 class AccessRule(Base):
@@ -178,6 +219,10 @@ class Host(Base):
     last_change_by: Mapped[str] = mapped_column(String(255), default="")
     # While a change request is open, the agent keeps getting this (last approved) desired state.
     held_desired_json: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    # "iptables -nvL" view (agent 1.10.0+): asked for on demand, sent on the agent's next sync
+    listing_text: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    listing_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    listing_wanted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     # Managed INPUT baseline (see agent BR_BASE_TOP_IN / BR_BASE_END_IN)
     baseline_drop: Mapped[str] = mapped_column(String(8), default="auto")  # auto | always | off
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)

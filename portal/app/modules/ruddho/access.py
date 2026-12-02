@@ -14,7 +14,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...core import email_matches_domain
+from ...core import subject_matches_user
 from ...models import AccessGrant, Host, HostGroup, Profile, User
 from ...rbac import user_permissions
 
@@ -22,13 +22,7 @@ LEVELS = {"view": 1, "apply": 2, "edit": 3}
 
 
 def grant_matches_user(g: AccessGrant, user: User) -> bool:
-    if g.subject_kind == "email":
-        return g.subject_value.lower() == user.email.lower()
-    if g.subject_kind == "domain":
-        return email_matches_domain(user.email, g.subject_value)
-    if g.subject_kind == "role":
-        return bool(user.role) and user.role.name == g.subject_value
-    return False
+    return subject_matches_user(g.subject_kind, g.subject_value, user)
 
 
 class Access:

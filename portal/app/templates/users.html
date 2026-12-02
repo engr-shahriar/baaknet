@@ -18,7 +18,7 @@
 </form></div></div>
 
 <div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
-<thead><tr><th>User</th><th>Sign-in</th><th>Last login</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
+<thead><tr><th>User</th><th>Sign-in</th><th>Last login</th><th>Role</th><th>User groups</th><th>Active</th><th></th></tr></thead><tbody>
 {% for u in users %}
 <tr>
   <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin or u.superadmin_granted %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
@@ -26,6 +26,7 @@
   <td class="small">{{ u.last_login|ts }}</td>
   <td><select form="u{{ u.id }}" name="role_id" class="form-select form-select-sm" {% if u.is_superadmin %}disabled{% endif %}><option value="">(no role)</option>
     {% for r in roles %}<option value="{{ r.id }}" {% if u.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></td>
+  <td class="small">{% for g in u.groups %}<a href="/admin/groups" class="badge bg-body-secondary text-body border text-decoration-none" title="{{ 'adds role ' ~ g.role.name if g.role else 'no role' }}">{{ g.name }}{% if g.role %} <i class="bi bi-plus"></i>{{ g.role.name }}{% endif %}</a> {% else %}<span class="text-secondary">-</span>{% endfor %}</td>
   <td><input form="u{{ u.id }}" type="checkbox" class="form-check-input" name="is_active" {% if u.is_active %}checked{% endif %}></td>
   <td class="text-end text-nowrap">
     <form id="u{{ u.id }}" method="post" action="/admin/users/{{ u.id }}/update" class="d-inline">{{ csrf_field() }}<button class="btn btn-sm btn-outline-primary">Save</button></form>
@@ -35,7 +36,7 @@
     {% endif %}
   </td>
 </tr>
-<tr class="collapse" id="pw{{ u.id }}"><td colspan="6" class="bg-body-tertiary">
+<tr class="collapse" id="pw{{ u.id }}"><td colspan="7" class="bg-body-tertiary">
   <form method="post" action="/admin/users/{{ u.id }}/password" class="d-flex gap-2 align-items-center">{{ csrf_field() }}
     <span class="small">Set password for {{ u.email }}:</span>
     <input type="password" name="password" class="form-control form-control-sm w-auto" minlength="10" autocomplete="new-password" placeholder="new password">

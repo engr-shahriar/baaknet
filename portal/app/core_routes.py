@@ -11,10 +11,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import config
-from .core import (SETTING_DEFAULTS, alert_recipients, audit, get_setting, normalize_domain, queue_email,
+from .core import (SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get_setting, normalize_domain, queue_email,
                    set_setting, smtp_send, smtp_target)
 from .db import get_db
-from .models import AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, Role, User
+from .models import AccessGrant, AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, ProfileEditor, Role, User, UserGroup
 from .passwords import hash_password, password_problem
 from .rbac import PERMISSIONS
 from .web import client_ip, current_user, flash, form_data, render, require
@@ -287,6 +287,104 @@ async def user_update(uid: int, request: Request, user: User = Depends(require("
     return back("/admin/users")
 
 
+# ------------------------------------------------------------- user groups
+GROUP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+
+
+@router.get("/admin/groups")
+def groups_page(request: Request, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    return render(request, "user_groups.html", {
+        "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(),
+        "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email)).all(),
+    })
+
+
+def _rename_subject(db: Session, kind: str, old: str, new: str) -> None:
+    """Keep grants, profile editors and role approvers pointing at a renamed group."""
+    for g in db.scalars(select(AccessGrant).where(AccessGrant.subject_kind == kind, AccessGrant.subject_value == old)):
+        g.subject_value = new
+    for e in db.scalars(select(ProfileEditor).where(ProfileEditor.kind == kind, ProfileEditor.value == old)):
+        e.value = new
+    for r in db.scalars(select(Role)):
+        aps = r.approvers
+        if any(a.get("kind") == kind and a.get("value") == old for a in aps):
+            r.approvers_json = json.dumps([dict(a, value=new) if a.get("kind") == kind and a.get("value") == old else a
+                                           for a in aps])
+
+
+@router.post("/admin/groups/save")
+async def group_save(request: Request, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    data = await form_data(request)
+    gid = int(data["group_id"]) if str(data.get("group_id", "")).isdigit() else None
+    grp = db.get(UserGroup, gid) if gid else None
+    name = str(data.get("name", "")).strip()
+    if not GROUP_NAME_RE.match(name):
+        flash(request, "Group name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back("/admin/groups")
+    clash = db.scalar(select(UserGroup).where(func.lower(UserGroup.name) == name.lower()))
+    if clash is not None and (grp is None or clash.id != grp.id):
+        flash(request, f"A user group called '{name}' already exists.", "danger")
+        return back("/admin/groups")
+    role_id = int(data["role_id"]) if str(data.get("role_id", "")).isdigit() else None
+    role = db.get(Role, role_id) if role_id else None
+    if role is not None and "access.manage" in role.permissions and not user.is_superadmin:
+        flash(request, "Only a superadmin can give a group a role with the login allowlist permission.", "danger")
+        return back("/admin/groups")
+    if grp is None:
+        grp = UserGroup(name=name)
+        db.add(grp)
+        action = "usergroup.create"
+    else:
+        action = "usergroup.update"
+        if grp.name != name:
+            _rename_subject(db, "group", grp.name, name)
+    grp.name, grp.description, grp.role_id = name, str(data.get("description", "")).strip()[:255], role_id
+    ids = data.get("members[]", [])
+    ids = {int(x) for x in (ids if isinstance(ids, list) else [ids]) if str(x).isdigit()}
+    missing = []
+    for email in re.split(r"[\s,;]+", str(data.get("add_emails", "")).lower()):
+        if not email:
+            continue
+        u = db.scalar(select(User).where(func.lower(User.email) == email))
+        if u is None:
+            missing.append(email)
+        else:
+            ids.add(u.id)
+    if "members[]" in data or ids:
+        grp.members = [u for u in db.scalars(select(User)) if u.id in ids]
+    db.flush()
+    audit(db, user.email, action, name, f"role={role.name if role else '-'} members="
+          + ",".join(m.email for m in grp.members), ip=client_ip(request))
+    db.commit()
+    flash(request, f"User group '{name}' saved ({len(grp.members)} member(s)).")
+    if missing:
+        flash(request, "Not added (no such user yet; they appear after their first sign-in or create them under Users): "
+              + ", ".join(missing), "warning")
+    return back("/admin/groups")
+
+
+@router.post("/admin/groups/{gid:int}/delete")
+async def group_delete(gid: int, request: Request, user: User = Depends(require("users.manage")),
+                       db: Session = Depends(get_db)):
+    await form_data(request)
+    grp = db.get(UserGroup, gid)
+    if grp:
+        n = 0
+        for g in db.scalars(select(AccessGrant).where(AccessGrant.subject_kind == "group",
+                                                      AccessGrant.subject_value == grp.name)):
+            db.delete(g)
+            n += 1
+        for e in db.scalars(select(ProfileEditor).where(ProfileEditor.kind == "group", ProfileEditor.value == grp.name)):
+            db.delete(e)
+            n += 1
+        audit(db, user.email, "usergroup.delete", grp.name, ip=client_ip(request))
+        db.delete(grp)
+        db.commit()
+        flash(request, f"User group deleted ({n} grant(s) / editor entries on it removed).")
+    return back("/admin/groups")
+
+
 # ------------------------------------------------------------------- roles
 @router.get("/admin/roles")
 def roles_page(request: Request, user: User = Depends(require("roles.manage")), db: Session = Depends(get_db)):
@@ -342,17 +440,17 @@ async def role_save(request: Request, user: User = Depends(require("roles.manage
             continue
         kind, sep, value = line.partition(":")
         kind, value = kind.strip().lower(), value.strip()
-        if not sep or kind not in ("role", "email", "domain") or not value:
+        if not sep or kind not in SUBJECT_KINDS or not value:
             bad.append(line)
             continue
-        if kind != "role":
+        if kind in ("email", "domain"):
             value = value.lower().lstrip("@")
         if kind == "role" and value == name:
             bad.append(line + " (a role cannot approve itself)")
             continue
         approvers.append({"kind": kind, "value": value})
     if bad:
-        flash(request, "Approver lines ignored (use role:Name, email:user@x.com or domain:x.com): " + "; ".join(bad),
+        flash(request, "Approver lines ignored (use role:Name, group:Name, email:user@x.com or domain:x.com): " + "; ".join(bad),
               "warning")
     role.approvers_json = json.dumps(approvers)
     audit(db, user.email, "role.save", name, ",".join(sorted(perms))

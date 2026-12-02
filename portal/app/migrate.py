@@ -39,6 +39,9 @@ ADDED_COLUMNS = {
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
         "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
         "held_desired_json": "MEDIUMTEXT NULL",
+        "listing_text": "MEDIUMTEXT NULL",
+        "listing_at": "DATETIME NULL",
+        "listing_wanted_at": "DATETIME NULL",
     },
 }
 

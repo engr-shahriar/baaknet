@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import alert_recipients, audit, email_matches_domain, fmt_ts, get_bool, get_int, queue_host_mail
+from ...core import alert_recipients, audit, fmt_ts, subject_matches_user, get_bool, get_int, queue_host_mail
 from ...db import get_db
 from ...models import ChangeRequest, Host, HostProfile, Profile, User, utcnow
 from ...rbac import user_permissions
@@ -40,19 +40,26 @@ OPEN = ("draft", "pending")
 
 
 # ------------------------------------------------------------------ who needs / gives approval
+def approval_roles(user: User | None) -> list:
+    """Roles of the user (own + user groups) that require approval. Any one of them is enough."""
+    if user is None or user.is_superadmin:
+        return []
+    return [r for r in user.roles if r.approvers]
+
+
 def needs_approval(user: User | None) -> bool:
-    return bool(user is not None and not user.is_superadmin and user.role is not None and user.role.approvers)
+    return bool(approval_roles(user))
+
+
+def user_approvers(user: User) -> list[dict]:
+    out: list[dict] = []
+    for r in approval_roles(user):
+        out += [a for a in r.approvers if a not in out]
+    return out
 
 
 def subject_matches(subject: dict, user: User) -> bool:
-    kind, value = subject.get("kind"), str(subject.get("value", ""))
-    if kind == "email":
-        return value.lower() == user.email.lower()
-    if kind == "domain":
-        return email_matches_domain(user.email, value)
-    if kind == "role":
-        return user.role is not None and user.role.name == value
-    return False
+    return subject_matches_user(subject.get("kind", ""), subject.get("value", ""), user)
 
 
 def can_approve(user: User, req: ChangeRequest) -> bool:
@@ -122,7 +129,7 @@ def begin_change(db: Session, host: Host, user: User | None) -> ChangeRequest | 
     req = open_request(db, host)
     if req is not None or not needs_approval(user):
         return req
-    req = ChangeRequest(host=host, requested_by=user.email, approvers_json=json.dumps(user.role.approvers),
+    req = ChangeRequest(host=host, requested_by=user.email, approvers_json=json.dumps(user_approvers(user)),
                         before_json=json.dumps(host_state(host)))
     host.held_desired_json = json.dumps(build_desired(host))
     db.add(req)

@@ -43,7 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -178,6 +178,21 @@ def os_info():
 # --------------------------------------------------------------- inspection
 def iptables_save():
     return run(["iptables-save"]).stdout
+
+
+def iptables_listing():
+    """'iptables -nvL --line-numbers' for every table that has rules (filter always), for the portal's
+    readable view. Asked for by the portal on demand (want_listing)."""
+    out = []
+    for table in ("filter", "nat", "mangle", "raw"):
+        p = run(["iptables", "-w", "5", "-t", table, "-nvL", "--line-numbers"], check=False)
+        if p.returncode != 0:
+            continue
+        text = p.stdout.rstrip()
+        if table != "filter" and not re.search(r"^\d+\s", text, re.M):
+            continue
+        out.append("# table %s  (iptables -t %s -nvL --line-numbers)\n%s" % (table, table, text))
+    return "\n\n".join(out)
 
 
 def iptables_version():
@@ -718,15 +733,47 @@ class Agent:
         self.upgrade_info = None
         self.last_upgrade_try = 0.0
         self.cycle_errors = 0
+        self.listing_due = False
         if self.state.get("portal_ips"):
             PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
             if conf.get("insecure"):
                 self.ctx = ssl._create_unverified_context()  # noqa: S323 - explicit opt-in
-            elif conf.get("ca_file") and os.path.isfile(conf["ca_file"]):
-                self.ctx = ssl.create_default_context(cafile=conf["ca_file"])
             else:
-                self.ctx = ssl.create_default_context()
+                self.ctx = self._context(conf.get("trust", "pinned"))
+
+    def _context(self, trust):
+        """'pinned' = the portal certificate saved at enrollment; 'system' = the OS CA store (a publicly
+        trusted certificate such as Let's Encrypt). Both verify the host name."""
+        ca = self.conf.get("ca_file")
+        if trust == "pinned" and ca and os.path.isfile(ca):
+            return ssl.create_default_context(cafile=ca)
+        return ssl.create_default_context()
+
+    def _open(self, req, timeout):
+        """urlopen that survives a portal certificate change: when verification fails with the current
+        trust (pinned / system), try the other one and keep it if it works."""
+        try:
+            return urllib.request.urlopen(req, timeout=timeout, context=self.ctx)
+        except (ssl.SSLError, ssl.CertificateError, urllib.error.URLError) as exc:
+            if (self.ctx is None or self.conf.get("insecure") or "CERTIFICATE_VERIFY_FAILED" not in str(exc)
+                    or not self.conf.get("ca_file")):
+                raise
+            cur = self.conf.get("trust", "pinned")
+            other = "system" if cur == "pinned" else "pinned"
+            ctx = self._context(other)
+            resp = urllib.request.urlopen(req, timeout=timeout, context=ctx)  # raises when this fails too
+            self.ctx = ctx
+            self.conf["trust"] = other
+            try:
+                write_file(CONF_FILE, json.dumps(self.conf, indent=1))
+            except OSError:
+                pass
+            self.event("portal_cert_changed", "info",
+                       "Portal certificate changed: now verified with the %s" %
+                       ("system CA store (publicly trusted certificate)" if other == "system"
+                        else "certificate pinned at enrollment"), str(exc)[:500])
+            return resp
 
     # ---- state
     def save(self):
@@ -769,13 +816,13 @@ class Agent:
             headers={"Content-Type": "application/json", "User-Agent": "baakruddho-agent/" + VERSION,
                      "X-Agent-Id": self.conf.get("agent_id", ""),
                      "Authorization": "Bearer " + self.conf.get("agent_key", "")})
-        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
+        with self._open(req, timeout) as resp:
             return json.loads(resp.read().decode())
 
     def get(self, path, timeout=60):
         req = urllib.request.Request(self.conf["url"].rstrip("/") + path,
                                      headers={"User-Agent": "baakruddho-agent/" + VERSION})
-        with urllib.request.urlopen(req, timeout=timeout, context=self.ctx) as resp:
+        with self._open(req, timeout) as resp:
             return resp.read()
 
     # ---- self-upgrade
@@ -982,7 +1029,17 @@ class Agent:
             payload["ruleset"] = st["raw"]
         if self.want_desired:
             payload["want_desired"] = True
+        listing = self.listing_due
+        if listing:
+            try:
+                payload["listing"] = iptables_listing()
+            except (OSError, subprocess.SubprocessError) as exc:
+                payload["listing"] = "# could not run iptables -nvL: %s" % exc
         resp = self.post("/api/agent/sync", payload, timeout=timeout)
+        if listing:
+            self.listing_due = False
+        if resp.get("want_listing"):
+            self.listing_due = True
         self.last_sync = time.time()
         self.synced = True
         self.state["events"] = self.state["events"][len(events):]
@@ -1006,7 +1063,7 @@ class Agent:
                 log.exception("apply failed")
                 self.state["failed_revision"] = [rev, time.time()]
             return True  # report result right away
-        return False
+        return self.listing_due  # the portal asked for 'iptables -nvL': send it right away
 
     def startup(self):
         self.audit_info = setup_audit()

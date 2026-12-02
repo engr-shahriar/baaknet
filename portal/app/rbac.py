@@ -54,4 +54,7 @@ def user_permissions(user) -> set[str]:
         return set()
     if user.is_superadmin:
         return set(PERMISSIONS)
-    return user.role.permissions if user.role else set()
+    perms: set[str] = set()
+    for role in user.roles:  # own role + roles carried by the user's groups
+        perms |= role.permissions
+    return perms

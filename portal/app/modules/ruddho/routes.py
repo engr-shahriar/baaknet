@@ -9,11 +9,11 @@ import secrets
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from ...config import config
-from ...core import audit, email_matches_domain, get_int
+from ...core import audit, get_int, parse_subject, subject_matches_user
 from ...db import get_db
 from ...models import (AccessGrant, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
                        Role, User, utcnow)
@@ -48,14 +48,8 @@ def can_edit_profile(user: User, profile: Profile) -> bool:
         return True
     if "ruddho.profiles.edit" in perms and profile.created_by == user.email:
         return True
-    for e in profile.editors:  # ACL granted by an admin works even without the global edit permission
-        if e.kind == "email" and e.value == user.email:
-            return True
-        if e.kind == "domain" and email_matches_domain(user.email, e.value):
-            return True
-        if e.kind == "role" and user.role and user.role.name == e.value:
-            return True
-    return False
+    # ACL granted by an admin works even without the global edit permission
+    return any(subject_matches_user(e.kind, e.value, user) for e in profile.editors)
 
 
 def bump_profile(profile: Profile, user: User) -> None:
@@ -170,6 +164,32 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
 def host_ruleset(hid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     host = _host(db, hid, Access(user, db))
     return host.last_ruleset or "# The agent has not reported a ruleset yet."
+
+
+@router.get("/hosts/{hid}/listing")
+def host_listing(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Readable 'iptables -nvL' view. Opening the page asks the agent for a fresh one (next sync)."""
+    from .agent_api import agent_supports_listing
+    from .rules import listing_from_save
+    host = _host(db, hid, Access(user, db))
+    live = agent_supports_listing(host)
+    if live and (host.listing_at is None or (utcnow() - host.listing_at).total_seconds() > 10) \
+            and (host.listing_wanted_at is None or (utcnow() - host.listing_wanted_at).total_seconds() > 5):
+        host.listing_wanted_at = utcnow()
+        db.commit()
+    waiting = live and (host.listing_at is None or host.listing_at < (host.listing_wanted_at or host.listing_at))
+    text = host.listing_text if live and host.listing_text else listing_from_save(host.last_ruleset)
+    return render(request, "ruddho/listing.html", {
+        "host": host, "live": live, "waiting": waiting, "text": text or "",
+        "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
+    })
+
+
+@router.get("/hosts/{hid}/listing.json")
+def host_listing_state(hid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    host = _host(db, hid, Access(user, db))
+    ready = bool(host.listing_at and host.listing_wanted_at and host.listing_at >= host.listing_wanted_at)
+    return {"ready": ready, "status": host.status}
 
 
 @router.post("/hosts/{hid}/edit")
@@ -343,7 +363,7 @@ async def host_resync(hid: int, request: Request, user: User = Depends(current_u
 
 
 @router.get("/events")
-def events_page(request: Request, severity: str = "", page: int = 1,
+def events_page(request: Request, severity: str = "", page: int = 1, q: str = "",
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     acc = Access(user, db)
     if not acc.can_see_module():
@@ -353,9 +373,17 @@ def events_page(request: Request, severity: str = "", page: int = 1,
         stmt = stmt.where(HostEvent.host_id.in_([h.id for h in acc.visible_hosts()] or [0]))
     if severity:
         stmt = stmt.where(HostEvent.severity == severity)
+    q = q.strip()[:200]
+    for word in q.split():  # every word must match somewhere: host, IP, type, message, who or details
+        like = f"%{word}%"
+        stmt = stmt.where(or_(HostEvent.message.ilike(like), HostEvent.type.ilike(like), HostEvent.actor.ilike(like),
+                              HostEvent.details.ilike(like), HostEvent.severity.ilike(like),
+                              HostEvent.host_id.in_(select(Host.id).where(or_(Host.name.ilike(like), Host.ip.ilike(like),
+                                                                               Host.hostname.ilike(like))))))
+    page = max(1, page)
     rows = db.scalars(stmt.order_by(HostEvent.id.desc()).offset((page - 1) * 100).limit(101)).all()
     return render(request, "ruddho/events.html",
-                  {"events": rows[:100], "page": page, "has_next": len(rows) > 100, "severity": severity})
+                  {"events": rows[:100], "page": page, "has_next": len(rows) > 100, "severity": severity, "q": q})
 
 
 @router.get("/events/{eid}", response_class=PlainTextResponse)
@@ -531,12 +559,10 @@ async def editor_add(pid: int, request: Request, user: User = Depends(require("r
                      db: Session = Depends(get_db)):
     data = await form_data(request)
     p = _profile(db, pid)
-    kind, value = data.get("kind", ""), data.get("value", "").strip()
-    if kind not in ("role", "email", "domain") or not value:
-        flash(request, "Choose a type and a value.", "danger")
+    kind, value = parse_subject(data, "kind", "value")
+    if not kind:
+        flash(request, "Choose who may edit: a role, user group, domain or user (or Custom and type it).", "danger")
         return back(f"/ruddho/profiles/{pid}")
-    if kind != "role":
-        value = value.lower().lstrip("@")
     p.editors.append(ProfileEditor(kind=kind, value=value))
     log(db, request, user, "profile.editor_add", p.name, f"{kind}:{value}")
     db.commit()
@@ -698,9 +724,9 @@ async def grant_add(request: Request, user: User = Depends(require("ruddho.acces
                     db: Session = Depends(get_db)):
     data = await form_data(request)
     ret = _return_to(data)
-    kind, value = data.get("subject_kind", ""), data.get("subject_value", "").strip()
-    if kind not in ("role", "email", "domain") or not value:
-        flash(request, "Choose who the grant is for (role, email or domain) and a value.", "danger")
+    kind, value = parse_subject(data)
+    if not kind:
+        flash(request, "Choose who the grant is for (role, user group, domain or user; Custom to type one).", "danger")
         return back(ret)
     pc, hc = str(data.get("profile_choice", "")), str(data.get("host_choice", ""))
     if pc:  # compact form on a host / group page
@@ -711,8 +737,6 @@ async def grant_add(request: Request, user: User = Depends(require("ruddho.acces
             data["host_scope"], data["group_id"] = "group", hc[1:]
         elif hc[:1] == "h" and hc[1:].isdigit():
             data["host_scope"], data["host_id"] = "host", hc[1:]
-    if kind != "role":
-        value = value.lower().lstrip("@")
     host_scope, profile_scope = data.get("host_scope", "all"), data.get("profile_scope", "all")
     host_ref = profile_ref = None
     if host_scope == "group":
