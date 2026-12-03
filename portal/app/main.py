@@ -33,8 +33,10 @@ app.include_router(app_api.router)  # Android app: device token + notifications 
 if "ruddho" in config.modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
     from .modules.ruddho import approvals as ruddho_approvals
+    from .modules.ruddho import bulk_enroll as ruddho_bulk_enroll
     from .modules.ruddho import routes as ruddho_routes
     app.include_router(ruddho_routes.router)
+    app.include_router(ruddho_bulk_enroll.router)
     app.include_router(ruddho_agent_api.router)
     app.include_router(ruddho_approvals.router)
 

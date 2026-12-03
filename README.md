@@ -52,6 +52,9 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **About (i)**: version, installed modules and *Developed by* links, from the navbar or the version text in the sidebar.
 - **Server and Docker widgets** on the dashboard (permission `system.view`, live every 15 s): OS, hostname, IP addresses, public IP, uptime, CPU / memory / root storage with total and use %, Docker version, running and stopped containers and every container's CPU, memory and storage. **Resource alerts**: critical bell + email when CPU, memory or root storage reaches a set % (default 80 %, *Settings → Server monitor*), repeated hourly while it lasts, and a notice when it is back to normal.
 
+**Baak Ruddho: bulk agent install (3.8.0), details in §8.5**
+- *Hosts → Bulk enrollment* downloads one-time tokens for many hosts; the Windows tool `tools/ruddho-bulk-agent` installs and enrolls the agent on all of them over SSH with your sudo account, also on hosts that cannot reach the portal yet.
+
 **Android app (portal 3.6.0 + app 1.1.0), details in §21**
 - **Push notifications** (app 1.1.0, portal 3.6.0): every bell notification of the signed-in user (critical, approvals, warnings, info) also pops up on the phone, with sound for critical and approval ones; a tap opens its page. *Instant* (checks every 30 s) or *every 15 minutes* (saves battery), chosen in the app menu; phones are listed and removable under *Account*.
 - **`baaksal-1.1.0.apk`**: type the portal address once, then the whole portal (every module, Administration, dashboard, bell) runs in the app. Sign-in stays until the portal session ends (`BAAKNET_SESSION_HOURS`).
@@ -113,7 +116,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **3.7.0** | 2026-12-03 | **Dashboard**: every module card is titled *Module - Widget* (e.g. *BAAK RUDDHO - Host groups*) with the module's colour on its left edge. **Baakkalap**: *New session* has a **Port** (the host's port for that protocol, changeable for this session; SSH, RDP, VNC, WinBox); **SSH without a saved login**: leave user name and / or password empty and the terminal asks *login as:* and *password:* like PuTTY (3 tries, keyboard-interactive too). **One host list for Baak Ruddho and Baakkalap** (*Settings → Hosts*): matched by IP, same name in both modules (default), or also add missing hosts both ways; groups, policies and access stay per module. **Baak Boraddo**: new fields **CDR name, Rate, Date, Address, Credit limit, History** (search columns and filters, bulk change, approval form, number page, CSV columns `cdr_name, rate, date, address, credit_limit, history`, backup); CSV header `date` is now the new *Date* field (the status date stays `on`). **Baak Boraddo API sources** (*API sources* page): the server pulls JSON or CSV from another system every N minutes, maps its fields to the number fields and updates the numbers directly (recorded as an approved request `api:<name>`) or as change requests for the approvers; *Test* shows what would change first |
+| **3.8.0** | 2026-12-03 | **Bulk agent install from a Windows workstation** (§8.5). New page **Baak Ruddho → Hosts → Bulk enrollment** (`/ruddho/bulk-enroll`): tick hosts (default: every host you manage that is *awaiting agent*, or *Tick from CSV…* with the CSV you imported), *Download enrollment CSV* gives one new 24 h one-time token per host (`name, ip, token, expires_utc, ssh_port, ssh_user`, audit `host.enroll_token_bulk`). New tool **`tools/ruddho-bulk-agent/`** (`baak-bulk-agent.py`, Python 3 + paramiko, Windows / Linux / macOS): SSHes into every host with your sudo account (ports tried in order, e.g. `78,22`; per-host `ssh_port` / `ssh_user` columns), copies the agent files it downloaded once from the portal, installs and enrolls the agent and starts it, 8 hosts in parallel, `--check` dry run, results CSV + log. **The hosts do not need to reach the portal during the install**: when a host cannot, the workstation enrolls it and writes `/etc/baakruddho/agent.conf`; `--agent-url` sets the portal address the agents use, `--open-route` opens a temporary iptables ACCEPT for the portal on hosts that block it. No database change, agent stays 1.10.0 |
+| 3.7.0 | 2026-12-03 | **Dashboard**: every module card is titled *Module - Widget* (e.g. *BAAK RUDDHO - Host groups*) with the module's colour on its left edge. **Baakkalap**: *New session* has a **Port** (the host's port for that protocol, changeable for this session; SSH, RDP, VNC, WinBox); **SSH without a saved login**: leave user name and / or password empty and the terminal asks *login as:* and *password:* like PuTTY (3 tries, keyboard-interactive too). **One host list for Baak Ruddho and Baakkalap** (*Settings → Hosts*): matched by IP, same name in both modules (default), or also add missing hosts both ways; groups, policies and access stay per module. **Baak Boraddo**: new fields **CDR name, Rate, Date, Address, Credit limit, History** (search columns and filters, bulk change, approval form, number page, CSV columns `cdr_name, rate, date, address, credit_limit, history`, backup); CSV header `date` is now the new *Date* field (the status date stays `on`). **Baak Boraddo API sources** (*API sources* page): the server pulls JSON or CSV from another system every N minutes, maps its fields to the number fields and updates the numbers directly (recorded as an approved request `api:<name>`) or as change requests for the approvers; *Test* shows what would change first |
 | 3.6.0 | 2026-12-03 | **Push notifications on Android** (app **1.1.0**, `baaksal-1.1.0.apk`, §21.7). The app registers the phone once per signed-in user (`POST /api/app/device` from `static/app.js`, answers a device token signed with `BAAKNET_SECRET_KEY`); its background check asks `GET /api/app/notifications?after=<id>` (`Authorization: Bearer`) for new unread bell notifications and shows them as Android notifications (channel *Critical and approvals* with sound, *Other notifications*), a tap opens the notification's page. Modes in the app menu (*Notifications on this phone…*): **Instant** (foreground service, every 30 s, a silent minimised notification shows it runs; Android asks to let the app ignore battery optimisation) or **every 15 minutes** (JobScheduler), or off; restarts after a phone restart. *Account* lists the user's phones (added, last check, IP) with *Remove* (stops that phone at once). No Google / Firebase services and no new database table (phones are kept in `settings` as `app_devices:<user id>`). New file `portal/app/app_api.py`; `base.html` gets `<meta name="baak-user">`. The app now compiles against the Android 14 framework (`android-all` from Maven Central) |
 | **3.5.0** | 2026-12-03 | **Sidebar: one colour per module** (Baak Ruddho red, Baakkalap blue, Baak Boraddo green, Administration purple; section header, icons and the active page), also in the dark themes. **Server widget: network interfaces** with every IP / CIDR (IPv4 and IPv6, from netlink), kind (physical, Docker bridge, container link, …), state, MAC, speed, traffic in / out; container links hidden behind a switch. **Docker widget: networks** (subnet, gateway, server bridge interface, container count) and **each container's IP / CIDR per network** plus published ports. **Baakkalap**: a failed SSH connection now says the likely cause (127.0.0.1 is the portal container itself, nothing listening on port 22, firewall / no answer) |
 | 3.4.0 | 2026-12-03 | **Android app 1.0.0** (`android-app/`, APK `baaksal-1.0.0.apk`, §21): server address setup, WebView of the whole portal, Google sign-in through the phone's browser (`GET /auth/app/google` and `/auth/app/redeem`: one-time code signed with `BAAKNET_SECRET_KEY`, 3 minutes, single use, bound to a PKCE-style verifier only the app knows), trust-once certificate fingerprints, downloads to *Downloads/Baak SAL*, uploads, clipboard, full screen. **Portal on phones** (any browser): slide-in menu (Bootstrap `offcanvas-md`), compact navbar (icons only, About in the sidebar footer), wide tables scroll sideways; Baakkalap **key bar** for SSH and RDP / VNC / WinBox, finger as mouse on RDP / VNC (tap = click, long press = right click), phone keyboard for RDP / VNC (an invisible text box sends what you type, word suggestions included). `static/app.js` hands POST downloads and SFTP files to the app; the login page sends *Continue with Google* to the app and adds *Change server* |
@@ -252,6 +256,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.8.0**: just run `sudo ./install.sh` (same answers). No database change, agents stay 1.10.0. The bulk installer runs on your workstation from the repository folder `tools\ruddho-bulk-agent` (§8.5); nothing is installed on the server for it.
 - **3.7.0**: just run `sudo ./install.sh` (same answers). New columns on `boraddo_numbers` (`cdr_name`, `rate`, `rec_date`, `address`, `credit_limit`, `history`) are added automatically. **Host list**: with both Baak Ruddho and Baakkalap installed the default is *same IP = same name*, so on the first worker cycle Baakkalap hosts that share an IP with a Baak Ruddho host take the Baak Ruddho name (switch it off under *Settings → Hosts* before upgrading if you do not want that). The phone app needs no update.
 - **3.6.0**: just run `sudo ./install.sh` (same answers). No database change. Install `baaksal-1.1.0.apk` over the old app on the phones (same signing key, data and login stay), open it once and allow notifications.
 - **3.5.0**: just run `sudo ./install.sh` (same answers). No database change. `sysmon` is rebuilt with the new image and lists interfaces and Docker networks at once.
@@ -377,6 +382,62 @@ Client files:
 | `/var/lib/baakruddho/last_seen.rules` | baseline used to diff outside changes |
 
 To uninstall: `sudo /opt/baakruddho/uninstall.sh`. Add `--remove-chains` to also delete every `BR_*` chain.
+
+Many hosts at once (e.g. after a CSV import): use the bulk installer from your workstation, §8.5.
+
+### 8.5 Bulk install from a Windows workstation (3.8.0)
+
+For hosts you can SSH into from your workstation with a sudo account, but where running the one-line command on each host is too much work.
+
+**What has to reach what**
+
+| Connection | Needed for | Notes |
+|---|---|---|
+| Workstation → hosts, SSH (e.g. port 78 or 22) | the install | your sudo user and password (or a key) |
+| Workstation → portal, HTTPS | the install | downloads the agent files once and checks the tokens; enrolls hosts that cannot reach the portal themselves |
+| Host → portal, HTTPS (outgoing from the host) | **the running agent** | the agent *pulls* every 15 s; nothing connects *into* the host, so the portal does **not** have to be whitelisted for inbound traffic. Once the agent has synced, its baseline keeps the portal open in INPUT and OUTPUT by itself (`BR_BASE_TOP_IN` / `BR_BASE_TOP_OUT`, §10.3) |
+
+So the install works even if a host cannot reach the portal yet. Such a host is reported *installed, offline* and turns online as soon as its route is open. The usual reasons and fixes:
+- **The address is not reachable from the host** (e.g. the NAT name `voicecloud.bol-online.com` only works from outside): give the address the hosts can reach with `--agent-url https://10.1.1.138:14135`. With the self-signed certificate that address must be in it (the installer puts the domain, `localhost` and the server's IP in it; check with `openssl x509 -in /opt/baaknet/certs/portal.crt -noout -ext subjectAltName`, otherwise `reconfigure.sh`).
+- **The host's own iptables drops the portal's replies** (INPUT DROP without a `RELATED,ESTABLISHED` rule) or **OUTPUT is DROP**: add `--open-route`. On such hosts the tool inserts `iptables -I INPUT 1 -s <portal IP> -j ACCEPT` and `iptables -I OUTPUT 1 -d <portal IP> -p tcp --dport <port> -j ACCEPT` (comment *Baak SAL portal (bulk installer)*). They are not saved, the agent's baseline takes over after the first sync. Remove them later with `sudo iptables -D …` (same rule) if you like.
+- **A firewall between host and portal**: open TCP to the portal port there; the tool cannot fix that.
+
+**Once on the workstation**
+1. Install Python 3 from python.org (tick *Add python.exe to PATH*).
+2. In the repository folder (e.g. `E:\NewDocuments20261019\GitProjects\baaknet\tools\ruddho-bulk-agent`) double-click `run-windows.bat` once; it installs `paramiko` for your user. Or: `py -m pip install -r requirements.txt`.
+
+**Every run**
+1. Portal: **Baak Ruddho → Hosts → Bulk enrollment**. The hosts *awaiting agent* are ticked (or *Tick from CSV…* with the file you imported). **Download enrollment CSV** and save it in the tool folder. It holds one new token per host, valid 24 h, usable once, and is a **secret**: delete it after the run.
+2. Test first (installs nothing, uses no token; shows SSH port, sudo, and whether each host can reach the portal):
+   ```bat
+   cd E:\NewDocuments20261019\GitProjects\baaknet\tools\ruddho-bulk-agent
+   py baak-bulk-agent.py --portal https://voicecloud.bol-online.com:14135 --tokens baak-ruddho-enrollment-20261203-0900.csv --user shahriar --ports 78,22 --check
+   ```
+3. Install: the same command without `--check` (add `--agent-url …` / `--open-route` if the check said *CANNOT reach the portal*). The tool asks for the SSH password once (used for sudo too; `--ask-sudo` for a different one, `--key file` for a key) and for a confirmation (`-y` skips it).
+4. Look at the summary, the `…-results.csv` and the Hosts page.
+
+Double-click `run-windows.bat` with no options to be asked for everything. All options: `py baak-bulk-agent.py --help`.
+
+| Option | Meaning |
+|---|---|
+| `--portal URL` | portal as **this computer** reaches it |
+| `--agent-url URL` | portal as the **hosts' agents** reach it (default: the portal's public URL, the one in its one-line command) |
+| `--tokens file.csv` | the enrollment CSV from the portal |
+| `--hosts file.csv` | optional: your host CSV (e.g. the one imported into Baak Ruddho) to limit the run to its hosts; its `ssh_port` / `ssh_user` columns are used too |
+| `--only a,b` | optional: only these host names or IPs |
+| `--user`, `--ports 78,22`, `--key`, `--ask-sudo` | SSH login; ports are tried in that order per host. Per host, the CSV columns `ssh_port` / `ssh_user` win |
+| `--enroll auto\|host\|workstation` | who enrolls: `auto` = the host if it can reach the portal, else the workstation |
+| `--open-route` | open the host's iptables for the portal when it blocks it (see above) |
+| `--check` | dry run: SSH, sudo, reachability only |
+| `--workers 8`, `--timeout 10` | hosts in parallel, SSH connect timeout |
+| `--portal-ca file`, `--portal-insecure` | how this workstation trusts the portal certificate. Without them, a self-signed certificate is shown with its SHA-256 fingerprint once and saved as `portal-ca.crt` after you accept it |
+| `-y`, `-v` | no confirmation; print every line the hosts print |
+
+**What happens on each host** (`remote-setup.sh`, mirrors `agent/install-agent.sh`): log in (first port that answers) → private temp folder `/tmp/baak-bulk.XXXXXX` → `sudo`: install `python3`, `iptables`, `auditd` if missing (needs the host's package repository) → copy the agent, unit and uninstaller to `/opt/baakruddho`, pin the portal certificate → test HTTPS to the portal from the host → enroll (`baakruddho-agent.py enroll` on the host, or the workstation calls `/api/agent/enroll` and writes `/etc/baakruddho/agent.conf`, mode 600) → enable and start `baakruddho-agent` → delete the temp folder. The result is the same as the one-line command.
+
+**Statuses in the results**: `installed` (online within a few seconds), `installed, offline` (agent runs, host cannot reach the portal: see above), `installed, service not running` (see `journalctl -u baakruddho-agent` on the host), `skipped` (token expired or used: download a new CSV), `failed` (reason in the *detail* column), `checked` (`--check`).
+
+**Safety**: the SSH password is only held in memory. SSH host keys are remembered in `known_hosts.baak` the first time (your `~/.ssh/known_hosts` is honoured too); a changed key stops that host. If the workstation enrolled a host but the run broke before the agent started, the agent key is kept in `baak-bulk-agent-state.json` and the next run finishes that host without a new token (the file is deleted when nothing is left in it). Generating a new token for a host that already has an agent does not cut it off; the old agent stops only when a new one enrolls. `tools/ruddho-bulk-agent/.gitignore` keeps the CSV, logs, state, `known_hosts.baak` and `portal-ca.crt` out of Git.
 
 ## 9. Client hosts (agent): upgrade
 
@@ -569,6 +630,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
 | `winbox-gw/Dockerfile`, `winbox-gw/gateway.py` | WinBox gateway image (python:3.12-slim-bookworm + Xvfb, x11vnc, matchbox, Qt/X libraries; user 10002). `gateway.py` (standard library only): WinBox download / update (`ensure_winbox`, `WINBOX_URL`, hand-copied zip), `start()` (display :20 and up, VNC port 5900 + display, one-time VNC password via `-passwdfile rm:`), `stop()`, `reaper()` (ends desktops whose WinBox or x11vnc exited), HTTP API `/health`, `/start`, `/stop` with header `X-Token`. `WINBOX_CMD` runs another program instead of WinBox (tests) |
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
+| `tools/ruddho-bulk-agent/` | Workstation tool, not deployed (§8.5): `baak-bulk-agent.py` (CLI: reads the enrollment CSV, checks tokens via `/agent/install.sh`, downloads `/agent/files/*` once, SSH with paramiko, thread pool, `Job` per host, `HostKeyBook` trust-on-first-use, results CSV, state file), `remote-setup.sh` (runs on the host as root in phases `prepare`, `enroll`, `conf`, `start`, `cleanup`; prints `@@KEY value` lines the tool reads; keep it in step with `agent/install-agent.sh`), `run-windows.bat`, `requirements.txt`, `hosts-example.csv` |
 | `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java`, `build.sh` (builds and signs the APK) |
 
 ### 11.2 Portal backend (`portal/app/`)
@@ -602,6 +664,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 |---|---|
 | `rules.py` | Validates rule input (`validate_rule`, `norm_iface`), `agent_supports_iface()`, `expected_save()` (expected iptables-save for approvals), `managed_lines()` / `managed_compare()` (current vs requested managed rules for emails), `desired_hash()`,, names (`make_slug`, `chain_name`), comment format (`rule_comment`), snapshots, **`build_desired(host)`** (the JSON the agent receives, including the baseline), `preview_commands`, `ssh_allowed` |
 | `routes.py` | Pages and actions: hosts (add, edit, delete, enroll token, **apply**, remove, **disable / enable**, reorder, push, resync, **baseline**), events (with free-text search `q`), **iptables -nvL page** (`/ruddho/hosts/<id>/listing` + `.json` poll), profiles (create, **rename**, rules CRUD and order, editors ACL, push to all, **disable everywhere**, delete), **host groups and access grants** (`/ruddho/access`). `can_edit_profile()` holds the profile editor ACL |
+| `bulk_enroll.py` | **Bulk enrollment** (3.8.0): `/ruddho/bulk-enroll` page (hosts the user may manage, template `ruddho/bulk_enroll.html` with client-side *Tick from CSV*) and POST → CSV with a new token per ticked host (`new_enroll_token()` from `routes.py`), audit `host.enroll_token_bulk`. Its router is included after `routes.router` in `main.py` |
 | `csvio.py` | CSV columns per kind, `export_csv()`, `import_csv()` (detects the kind from the header and `,` or `;` delimiter, add / update, dry run through the caller's rollback). Routes `/ruddho/transfer`, `/ruddho/export/<kind>.csv`, `/ruddho/import` live in `routes.py` |
 | `approvals.py` | Change approval: `needs_approval()`, `begin_change()` (call **before** a change that reaches a host: opens the request and freezes `Host.held_desired_json`), `record_change()` (call **after**: logs it, or bumps the revision when not held), `submit()` / `approve()` / `reject()`, `auto_submit()` (worker), pages `/ruddho/approvals*`. Any new route that changes host assignments or baseline must call both |
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
@@ -706,6 +769,8 @@ ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.
 ```
 In the portal: **Firewall events** (per host and global), **Audit log** (Baakkalap actions are `sutra.*`, incl. every SFTP upload / download / delete), **Baakkalap → Sessions & logs**, and **Settings → Email delivery** (outbox, status and last error).
 
+**Bulk installer (workstation, §8.5)**: next to the enrollment CSV, `baak-bulk-agent-<date-time>.log` (every step and every line the hosts printed) and `baak-bulk-agent-<date-time>-results.csv` (one row per host: SSH port, status, enrolled by, portal reachable, service, hostname, OS, detail). Add `-v` to see host output live.
+
 **Client host (agent)**
 ```bash
 journalctl -u baakruddho-agent -f                       # live log
@@ -722,6 +787,13 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 
 | Symptom | Check / fix |
 |---|---|
+| Bulk installer: *SSH failed (78: … timed out; 22: login refused …)* | Each port tried is listed with its error. *timed out / Unable to connect*: wrong port or the host's firewall does not allow your workstation on it. *login refused*: user / password (or `PasswordAuthentication no` on that host: use `--key`) |
+| Bulk installer: *sudo refused* | The user is not in sudoers on that host, or the sudo password differs from the SSH one (`--ask-sudo`). Hosts with `requiretty` are handled automatically |
+| Bulk installer: *installed, offline* / *host CANNOT reach the portal* | The agent runs but cannot pull from the portal. Test on the host: `curl -sv --cacert /etc/baakruddho/portal-ca.crt https://<portal>:<port>/healthz`. Wrong address → run again for those hosts with `--agent-url` (or fix `url` in `/etc/baakruddho/agent.conf` and `sudo systemctl restart baakruddho-agent`); dropped by the host's iptables → `--open-route`; *hostname mismatch* → the address is not in the portal certificate (§8.5) |
+| Bulk installer: *skipped: token invalid, expired or already used* | Tokens last 24 h and work once. Download a fresh CSV on *Bulk enrollment* (tick those hosts). A host that shows *online* is already done |
+| Bulk installer: *SSH host key … CHANGED* | The host was reinstalled or something sits in between. If you trust it, delete its line from `tools/ruddho-bulk-agent/known_hosts.baak` (and `~/.ssh/known_hosts`) |
+| Bulk installer: *portal certificate is not trusted* | Accept the fingerprint when asked (compare with `sudo openssl x509 -in /opt/baaknet/certs/portal.crt -noout -fingerprint -sha256`), or download `<portal>/portal-cert.crt` and pass `--portal-ca` |
+| Bulk installer: *could not install python3 iptables* | The host has no reachable package repository. Install them there by hand (or from a local mirror) and run the tool again for that host |
 | `install.sh`: *Could not get lock /var/lib/apt/lists/lock* | Another package tool is running (Mint `mint-refresh-cache`, unattended-upgrades). The installer waits 10 minutes. If the process is stuck: `ps -o pid,etime,cmd -p <PID>`, then `sudo kill <PID>` |
 | `sudo: ./x.sh: command not found` / *Permission denied* | Exec bit lost (repo pushed from Windows): `chmod +x *.sh agent/*.sh`. Permanent fix in §14 |
 | App: *Could not connect* on the first screen | Type the address exactly as in a browser, with the port (e.g. `https://voicecloud.bol-online.com:14135`). From inside the office, the LAN address works too (`https://10.1.1.138:14135`). Open `<address>/healthz` in the phone's browser: it must show `"status":"ok"` |

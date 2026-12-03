@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "ruddho/_macros.html" import host_badge %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-cloud-download"></i> Bulk enrollment</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-arrow-left"></i> Target hosts</a>
+</div>
+<p class="text-secondary small mb-3">Install the agent on many hosts at once from your own workstation: tick the hosts, download the
+enrollment CSV (one new token per host, valid {{ ttl }} h, usable once) and run the <b>bulk agent installer</b>
+(<code>tools/ruddho-bulk-agent</code> in the repository) with it. The installer logs in to each host over SSH with your sudo account,
+installs the agent and enrolls it. The hosts do not need to reach the portal during the install; the running agent does
+(README §8.5).</p>
+
+<div class="row g-3">
+<div class="col-xl-8">
+<form method="post" action="/ruddho/bulk-enroll" id="bulkForm">{{ csrf_field() }}
+<div class="card">
+  <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+    <span class="me-auto"><b id="pickCount">0</b> of {{ hosts|length }} ticked · {{ awaiting }} awaiting agent</span>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-pick="awaiting">Awaiting agent</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-pick="all">All</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-pick="none">None</button>
+    <label class="btn btn-outline-primary btn-sm mb-0" title="Tick the hosts named (or with an IP) in a CSV, e.g. the one you imported">
+      <i class="bi bi-filetype-csv"></i> Tick from CSV…<input type="file" accept=".csv,text/csv,.txt" id="pickCsv" hidden></label>
+  </div>
+  <div class="px-3 pt-2"><input class="form-control form-control-sm" data-table-filter="#bulkTable" placeholder="Search name, IP, status…"></div>
+  <div class="table-responsive" style="max-height:60vh"><table class="table table-sm mb-0 align-middle" id="bulkTable">
+  <thead class="sticky-top"><tr><th style="width:2rem"></th><th>Name</th><th>IP</th><th>Agent</th><th>Version</th><th>Token</th></tr></thead><tbody>
+  {% for h in hosts %}
+  <tr data-search="{{ h.status }} {{ 'awaiting' if h.status == 'pending' }}">
+    <td><input class="form-check-input" type="checkbox" name="ids[]" value="{{ h.id }}" data-name="{{ h.name }}" data-ip="{{ h.ip }}"
+         data-awaiting="{{ 1 if h.status == 'pending' else 0 }}" {% if h.status == 'pending' %}checked{% endif %}></td>
+    <td>{{ h.name }}</td><td><code>{{ h.ip }}</code></td><td>{{ host_badge(h) }}</td>
+    <td class="small">{{ h.agent_version or '' }}</td>
+    <td class="small text-secondary">{% if h.enroll_expires %}valid until {{ h.enroll_expires|ts }}{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No hosts you may manage.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="card-footer">
+    <div class="small text-warning-emphasis mb-2" id="enrolledWarn" hidden><i class="bi bi-exclamation-triangle"></i>
+      Some ticked hosts already have an agent. They keep it until the installer enrolls a new one, which replaces its key.</div>
+    <button class="btn btn-baak"><i class="bi bi-download"></i> Download enrollment CSV</button>
+    <span class="small text-secondary ms-2">Generates new tokens: an older command or CSV for these hosts stops working.</span>
+  </div>
+</div>
+</form>
+</div>
+<div class="col-xl-4">
+<div class="card"><div class="card-header"><i class="bi bi-windows"></i> Then on your workstation</div><div class="card-body small">
+<ol class="ps-3 mb-2">
+  <li>Once: install Python 3 and run <code>run-windows.bat</code> (or <code>py -m pip install -r requirements.txt</code>) in <code>tools\ruddho-bulk-agent</code>.</li>
+  <li>Test first (installs nothing, uses no token):
+<pre class="mb-1 bg-body-tertiary p-2 rounded small" style="white-space:pre-wrap">py baak-bulk-agent.py --portal {{ public_url }} --tokens baak-ruddho-enrollment-….csv --user YOURUSER --ports 78,22 --check</pre></li>
+  <li>Install: the same command without <code>--check</code>.</li>
+</ol>
+<p class="mb-1">The CSV is a secret: anyone holding it can enroll a machine as one of these hosts for {{ ttl }} h. Delete it after the run.</p>
+<p class="mb-0">Optional columns <code>ssh_port</code> and <code>ssh_user</code> in the CSV override <code>--ports</code> / <code>--user</code> per host.</p>
+</div></div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const boxes = () => Array.from(document.querySelectorAll('#bulkTable input[name="ids[]"]'));
+  function refresh() {
+    const on = boxes().filter(b => b.checked);
+    document.getElementById('pickCount').textContent = on.length;
+    document.getElementById('enrolledWarn').hidden = !on.some(b => b.dataset.awaiting === '0');
+  }
+  document.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => {
+    const mode = btn.dataset.pick;
+    boxes().forEach(b => { b.checked = mode === 'all' || (mode === 'awaiting' && b.dataset.awaiting === '1'); });
+    refresh();
+  }));
+  document.getElementById('bulkTable').addEventListener('change', refresh);
+  document.getElementById('pickCsv').addEventListener('change', ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    f.text().then(text => {
+      const words = new Set();
+      text.split(/\r?\n/).forEach(line => line.split(/[,;\t]/).forEach(c => { c = c.trim().replace(/^"|"$/g, ''); if (c) words.add(c); }));
+      boxes().forEach(b => { b.checked = words.has(b.dataset.name) || words.has(b.dataset.ip); });
+      refresh();
+      ev.target.value = '';
+    });
+  });
+  refresh();
+})();
+</script>
+{% endblock %}

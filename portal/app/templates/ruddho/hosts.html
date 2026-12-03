@@ -3,7 +3,10 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h4 mb-0"><i class="bi bi-hdd-network"></i> Target hosts</h1>
+  <div class="d-flex gap-2">
+  <a class="btn btn-outline-primary" href="/ruddho/bulk-enroll" title="Enrollment CSV for many hosts, for the bulk agent installer"><i class="bi bi-cloud-download"></i> Bulk enrollment</a>
   {% if 'ruddho.hosts.manage' in perms %}<button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addHost"><i class="bi bi-plus-lg"></i> Add host</button>{% endif %}
+  </div>
 </div>
 {% if 'ruddho.hosts.manage' in perms %}
 <div class="collapse {% if not hosts %}show{% endif %} mb-3" id="addHost"><div class="card card-body">

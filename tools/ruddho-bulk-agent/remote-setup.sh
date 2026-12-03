@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Baak Ruddho bulk installer - the part that runs ON each target host (as root, through sudo).
+# Uploaded with the agent files by baak-bulk-agent.py into a private temp folder and run as:
+#   sudo bash remote-setup.sh prepare  <dir> <agent_url> <open_route 0|1>
+#   sudo bash remote-setup.sh enroll   <dir> <agent_url>          (host enrolls itself: needs host -> portal)
+#   sudo bash remote-setup.sh conf     <dir>                      (workstation enrolled: install agent.conf)
+#   sudo bash remote-setup.sh start    <dir>
+#   sudo bash remote-setup.sh cleanup  <dir>
+# Lines starting with @@ are read by the Windows tool; everything else goes to its log.
+# Mirrors agent/install-agent.sh (keep them in step), but takes the agent files from <dir> instead of
+# downloading them, so installing does not need the host to reach the portal.
+set -uo pipefail
+
+APP_DIR=/opt/baakruddho
+CONF_DIR=/etc/baakruddho
+STATE_DIR=/var/lib/baakruddho
+CA_FILE="$CONF_DIR/portal-ca.crt"
+CONF_FILE="$CONF_DIR/agent.conf"
+
+say() { echo "[host] $*"; }
+die() { echo "@@ERROR $*"; exit 1; }
+
+PHASE="${1:-}"; DIR="${2:-}"
+[ "$(id -u)" -eq 0 ] || die "not root (sudo failed?)"
+[ -n "$DIR" ] && [ -d "$DIR" ] || die "work folder '$DIR' missing"
+
+install_pkgs() {
+  if command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+  elif command -v dnf >/dev/null; then dnf install -y -q "$@"
+  elif command -v yum >/dev/null; then yum install -y -q "$@"
+  else return 1; fi
+}
+
+# reach <url>: can this host open the portal over HTTPS (certificate + host name verified)?
+reach() {
+  python3 - "$1" "$CA_FILE" <<'PY'
+import ssl, sys, urllib.request
+url, ca = sys.argv[1].rstrip("/"), sys.argv[2]
+import os
+ctx = None
+if url.startswith("https"):
+    ctx = ssl.create_default_context(cafile=ca) if os.path.isfile(ca) else ssl.create_default_context()
+try:
+    req = urllib.request.Request(url + "/agent/files/uninstall.sh", headers={"User-Agent": "baak-bulk-installer"})
+    with urllib.request.urlopen(req, timeout=8, context=ctx) as r:
+        r.read(64)
+    print("@@REACH ok")
+except Exception as exc:  # noqa: BLE001 - reported to the operator as-is
+    print("@@REACH fail %s" % str(exc).replace("\n", " ")[:300])
+PY
+}
+
+case "$PHASE" in
+prepare)
+  AGENT_URL="${3:-}"; OPEN_ROUTE="${4:-0}"
+  command -v systemctl >/dev/null || die "systemd is required"
+  . /etc/os-release 2>/dev/null || true
+  echo "@@HOSTNAME $(hostname -f 2>/dev/null || hostname)"
+  echo "@@OS ${PRETTY_NAME:-$(uname -sr)}"
+  need=()
+  command -v python3 >/dev/null || need+=(python3)
+  command -v iptables >/dev/null || need+=(iptables)
+  if [ ${#need[@]} -gt 0 ]; then
+    say "installing: ${need[*]}"
+    install_pkgs "${need[@]}" >/dev/null 2>&1 || die "could not install ${need[*]} (no package repository reachable?)"
+  fi
+  command -v iptables-save >/dev/null || die "iptables-save not found"
+  if ! command -v auditctl >/dev/null; then
+    say "installing auditd (names who changes iptables)"
+    if command -v apt-get >/dev/null; then install_pkgs auditd >/dev/null 2>&1 || say "WARNING: auditd install failed"
+    else install_pkgs audit >/dev/null 2>&1 || say "WARNING: audit install failed"; fi
+  fi
+  command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
+  systemctl is-active --quiet firewalld 2>/dev/null && say "WARNING: firewalld is active; its reloads can remove Baak Ruddho chains"
+
+  mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"
+  chmod 700 "$CONF_DIR" "$STATE_DIR"
+  for f in baakruddho-agent.py baakruddho-agent.service uninstall.sh; do
+    [ -s "$DIR/$f" ] || die "missing uploaded file $f"
+    install -m 755 "$DIR/$f" "$APP_DIR/$f.new" && mv "$APP_DIR/$f.new" "$APP_DIR/$f"
+  done
+  chmod 644 "$APP_DIR/baakruddho-agent.service"
+  if [ -s "$DIR/portal-ca.crt" ]; then
+    install -m 644 "$DIR/portal-ca.crt" "$CA_FILE"; say "pinned portal certificate to $CA_FILE"
+  else
+    rm -f "$CA_FILE"
+  fi
+  echo "@@AGENT_VERSION $(python3 "$APP_DIR/baakruddho-agent.py" version 2>/dev/null)"
+  r=$(reach "$AGENT_URL"); echo "$r"
+  if [ "$r" != "@@REACH ok" ] && [ "$OPEN_ROUTE" = "1" ]; then
+    # Open this host's firewall for the portal (both directions) so the agent can make first contact.
+    # Not saved: after the first sync the agent's own baseline keeps the portal open (BR_BASE_TOP_IN/OUT).
+    PHOST=$(python3 -c 'import sys,urllib.parse as u;print(u.urlsplit(sys.argv[1]).hostname or "")' "$AGENT_URL")
+    PPORT=$(python3 -c 'import sys,urllib.parse as u;p=u.urlsplit(sys.argv[1]);print(p.port or (443 if p.scheme=="https" else 80))' "$AGENT_URL")
+    IPS=$(getent ahostsv4 "$PHOST" 2>/dev/null | awk '{print $1}' | sort -u)
+    [ -n "$IPS" ] || IPS="$PHOST"
+    for ip in $IPS; do
+      c=(-m comment --comment "Baak SAL portal (bulk installer)")
+      iptables -C INPUT -s "$ip" "${c[@]}" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -s "$ip" "${c[@]}" -j ACCEPT
+      iptables -C OUTPUT -d "$ip" -p tcp --dport "$PPORT" "${c[@]}" -j ACCEPT 2>/dev/null \
+        || iptables -I OUTPUT 1 -d "$ip" -p tcp --dport "$PPORT" "${c[@]}" -j ACCEPT
+      say "opened iptables INPUT/OUTPUT for portal $ip:$PPORT"
+    done
+    echo "@@ROUTE_OPENED $IPS"
+    r=$(reach "$AGENT_URL"); echo "$r"
+  fi
+  echo "@@OK prepare"
+  ;;
+enroll)
+  AGENT_URL="${3:-}"; TOKEN=$(cat "$DIR/token" 2>/dev/null)
+  [ -n "$TOKEN" ] || die "no token"
+  systemctl stop baakruddho-agent 2>/dev/null || true
+  args=(enroll --url "$AGENT_URL" --token "$TOKEN")
+  [ -s "$CA_FILE" ] && args+=(--ca "$CA_FILE")
+  python3 "$APP_DIR/baakruddho-agent.py" "${args[@]}" 2>&1 || die "agent enroll failed"
+  echo "@@OK enroll"
+  ;;
+conf)
+  [ -s "$DIR/agent.conf" ] || die "no agent.conf uploaded"
+  systemctl stop baakruddho-agent 2>/dev/null || true
+  install -m 600 "$DIR/agent.conf" "$CONF_FILE"
+  rm -f "$STATE_DIR/state.json"
+  say "wrote $CONF_FILE (enrolled by the workstation)"
+  echo "@@OK conf"
+  ;;
+start)
+  install -m 644 "$APP_DIR/baakruddho-agent.service" /etc/systemd/system/baakruddho-agent.service
+  systemctl daemon-reload
+  systemctl enable baakruddho-agent >/dev/null 2>&1
+  systemctl restart baakruddho-agent
+  sleep 3
+  if systemctl is-active --quiet baakruddho-agent; then echo "@@SERVICE active"
+  else echo "@@SERVICE $(systemctl is-active baakruddho-agent 2>/dev/null)"; journalctl -u baakruddho-agent -n 15 --no-pager 2>/dev/null; fi
+  echo "@@OK start"
+  ;;
+cleanup)
+  case "$DIR" in /tmp/baak-bulk.*|/var/tmp/baak-bulk.*) rm -rf "$DIR" ;; esac
+  echo "@@OK cleanup"
+  ;;
+*) die "unknown phase '$PHASE'" ;;
+esac
