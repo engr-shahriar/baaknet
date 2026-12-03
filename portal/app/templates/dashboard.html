@@ -11,11 +11,12 @@
 </div>
 {% if 'system.view' in perms %}
 <div class="row g-3 mb-3" id="sysWidgets">
-<div class="col-xl-5"><div class="card h-100"><div class="card-header d-flex justify-content-between align-items-center">
+<div class="col-12"><div class="card"><div class="card-header d-flex justify-content-between align-items-center">
   <span><i class="bi bi-server"></i> Server <span class="small text-secondary" id="sysHostname"></span></span>
   <span class="small text-secondary" id="sysAt" title="Updates every 15 seconds"><span class="spinner-border spinner-border-sm"></span></span></div>
 <div class="card-body small">
   <div id="sysErr" class="alert alert-warning py-2 d-none mb-2"></div>
+  <div class="row g-3"><div class="col-lg-5">
   <table class="table table-sm mb-2 sys-kv"><tbody>
     <tr><th>OS</th><td id="sysOs">…</td></tr>
     <tr><th>Hostname</th><td id="sysHost" class="font-monospace">…</td></tr>
@@ -29,15 +30,25 @@
     <div class="progress" style="height:.6rem" role="progressbar"><div class="progress-bar" id="sys-{{ key }}-bar" style="width:0"></div></div></div>
   {% endfor %}
   <div class="text-secondary" id="sysLimits"></div>
+  </div>
+  <div class="col-lg-7"><div class="d-flex justify-content-between align-items-center mb-1"><b><i class="bi bi-ethernet"></i> Network interfaces</b>
+    <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="sysVeth"><label class="form-check-label text-secondary" for="sysVeth">show container links (<span id="sysVethN">0</span>)</label></div></div>
+    <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Interface</th><th>IP / CIDR</th><th>MAC</th><th class="text-end">Traffic in / out</th></tr></thead>
+    <tbody id="sysIfaces"><tr><td colspan="4" class="text-secondary">Loading…</td></tr></tbody></table></div></div>
+  </div>
 </div></div></div>
-<div class="col-xl-7"><div class="card h-100"><div class="card-header d-flex justify-content-between align-items-center">
+<div class="col-12"><div class="card"><div class="card-header d-flex justify-content-between align-items-center">
   <span><i class="bi bi-box-seam"></i> Docker <span class="small text-secondary" id="dkVer"></span></span>
   <span class="d-flex gap-2 small"><span class="badge text-bg-success" id="dkRun" title="Running containers">… running</span><span class="badge text-bg-secondary" id="dkStop" title="Stopped containers">… stopped</span></span></div>
 <div class="card-body p-0">
   <div id="dkErr" class="alert alert-warning py-2 m-2 d-none small"></div>
-  <div class="table-responsive"><table class="table table-sm mb-0 align-middle small"><thead><tr><th>Container</th><th>State</th><th class="text-end">CPU</th><th class="text-end">Memory</th><th class="text-end" title="Data written inside the container (writable layer); image size below">Storage</th></tr></thead>
-  <tbody id="dkRows"><tr><td colspan="5" class="text-secondary p-3">Loading…</td></tr></tbody></table></div>
-  <div class="small text-secondary px-2 py-1 border-top">CPU is the share of the whole server (100% = all <span id="dkCpus">?</span> cores). Storage is what the container wrote itself; the image size is below it.</div>
+  <div class="px-2 pt-2 small fw-semibold"><i class="bi bi-diagram-3"></i> Docker networks</div>
+  <div class="table-responsive"><table class="table table-sm mb-2 align-middle small"><thead><tr><th>Network</th><th>Driver</th><th>Subnet (IP / CIDR)</th><th>Gateway (on the server)</th><th>Server interface</th><th class="text-end">Containers</th></tr></thead>
+  <tbody id="dkNets"><tr><td colspan="6" class="text-secondary">Loading…</td></tr></tbody></table></div>
+  <div class="px-2 small fw-semibold border-top pt-2"><i class="bi bi-box"></i> Containers</div>
+  <div class="table-responsive"><table class="table table-sm mb-0 align-middle small"><thead><tr><th>Container</th><th>State</th><th>IP / CIDR (network)</th><th class="text-end">CPU</th><th class="text-end">Memory</th><th class="text-end" title="Data written inside the container (writable layer); image size below">Storage</th></tr></thead>
+  <tbody id="dkRows"><tr><td colspan="6" class="text-secondary p-3">Loading…</td></tr></tbody></table></div>
+  <div class="small text-secondary px-2 py-1 border-top">CPU is the share of the whole server (100% = all <span id="dkCpus">?</span> cores). Storage is what the container wrote itself; the image size is below it. Every container on a bridge network gets its own private IP from that network's subnet (reachable only from the server and the other containers there); <i>host</i> network containers use the server's own addresses.</div>
 </div></div></div>
 </div>
 {% endif %}

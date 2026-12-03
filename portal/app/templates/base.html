@@ -75,10 +75,12 @@
         {% set m = module_info[sec] %}{% set ns = namespace(active=false) %}
         {% for n in items %}{% if request.url.path.startswith(n.url) %}{% set ns.active = true %}{% endif %}{% endfor %}
         {% set open = ns.active or (sec != 'admin' and nsec.n < 2) %}{# folded except the current page's section; a user with one module sees it open #}
+        <div class="mod-group mod-{{ sec }}">
         <button class="sidebar-section{{ '' if open else ' collapsed' }}" type="button" data-bs-toggle="collapse" data-bs-target="#nav-{{ sec }}" aria-expanded="{{ 'true' if open else 'false' }}" aria-controls="nav-{{ sec }}" data-active="{{ 1 if ns.active else 0 }}">
           <i class="bi bi-{{ m.icon }}"></i><span><span class="d-block">{{ m.title }}</span><small>{{ m.subtitle }}</small></span><i class="bi bi-chevron-down chev"></i></button>
         <div class="collapse{{ ' show' if open else '' }}" id="nav-{{ sec }}">
         {% for n in items %}<a class="nav-link {% if request.url.path.startswith(n.url) %}active{% endif %}" href="{{ n.url }}"><i class="bi bi-{{ n.icon }}"></i> {{ n.label }}</a>{% endfor %}
+        </div>
         </div>
       {% endif %}{% endfor %}
       <div class="sidebar-foot"><a href="#" data-bs-toggle="modal" data-bs-target="#aboutModal" title="About / version">v{{ version }}</a></div>

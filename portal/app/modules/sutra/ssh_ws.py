@@ -110,7 +110,7 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
         await ws.close(4401)
         return
     except (OSError, asyncssh.Error, asyncio.TimeoutError) as exc:
-        await _send(ws, t="error", msg=f"Cannot connect: {exc}")
+        await _send(ws, t="error", msg=f"Cannot connect: {exc or type(exc).__name__}. {connect_hint(host.address, exc)}")
         await ws.close(4502)
         return
 
@@ -378,3 +378,25 @@ async def _sftp(ws: WebSocket, sftp, m: dict, max_bytes: int, user: User, host: 
                 db.commit()
     except (asyncssh.SFTPError, OSError, ValueError) as exc:
         await _send(ws, t="sftp", id=rid, ok=False, error=str(exc))
+
+
+def connect_hint(address: str, exc: BaseException) -> str:
+    """One plain sentence on the likely cause of a failed SSH connection (shown in the console)."""
+    import ipaddress
+    addr = (address or "").strip().lower()
+    try:
+        loop = addr == "localhost" or ipaddress.ip_address(addr).is_loopback
+    except ValueError:
+        loop = False
+    if loop:
+        return ("127.0.0.1 / localhost is the portal container itself, not the server. To reach the Baak SAL server, "
+                "use its LAN address (e.g. 10.1.1.138) or the Docker gateway 172.18.0.1 as the host address.")
+    if isinstance(exc, ConnectionRefusedError):
+        return ("Nothing accepts SSH on that address and port: check that the SSH server runs there "
+                "(sudo systemctl status ssh; on Linux Mint install it with sudo apt install openssh-server) "
+                "and listens on that port (sudo ss -ltnp | grep sshd).")
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or "timed out" in str(exc).lower():
+        return "No answer: a firewall drops the connection or the address / port is wrong."
+    if "unreachable" in str(exc).lower():
+        return "No route from the Baak SAL server to that address."
+    return ""

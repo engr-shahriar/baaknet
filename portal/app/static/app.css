@@ -198,3 +198,22 @@ pre { white-space: pre-wrap; word-break: break-all; }
   .sutra-sftp:not(.collapsed) { position: absolute; right: 0; top: 0; bottom: 0; width: min(92vw, 360px); z-index: 5; }
   .sutra-ssh-main { position: relative; }
 }
+
+/* sidebar: one colour per module (3.5.0) */
+.mod-group { --mod: #5b6b7a; --mod-soft: rgba(91,107,122,.10); border-left: 3px solid var(--mod); border-radius: .4rem; margin: .6rem 0 .2rem; padding-bottom: .15rem; }
+.mod-ruddho  { --mod: #c62828; --mod-soft: rgba(198,40,40,.09); }
+.mod-sutra   { --mod: #1565c0; --mod-soft: rgba(21,101,192,.09); }
+.mod-boraddo { --mod: #2e7d32; --mod-soft: rgba(46,125,50,.10); }
+.mod-admin   { --mod: #6a4fb3; --mod-soft: rgba(106,79,179,.10); }
+[data-bs-theme="dark"] .mod-ruddho  { --mod: #ef5350; --mod-soft: rgba(239,83,80,.14); }
+[data-bs-theme="dark"] .mod-sutra   { --mod: #42a5f5; --mod-soft: rgba(66,165,245,.14); }
+[data-bs-theme="dark"] .mod-boraddo { --mod: #66bb6a; --mod-soft: rgba(102,187,106,.14); }
+[data-bs-theme="dark"] .mod-admin   { --mod: #a68bf0; --mod-soft: rgba(166,139,240,.15); }
+.mod-group .sidebar-section { margin: 0 0 .1rem; color: var(--mod); background: var(--mod-soft); border-radius: 0 .4rem .4rem 0; }
+.mod-group .sidebar-section small { color: var(--side-head); }
+.mod-group .sidebar-section:hover { filter: brightness(1.05); background: var(--mod-soft); }
+.mod-group .nav-link { border-radius: 0 .4rem .4rem 0; }
+.mod-group .nav-link i { color: var(--mod); }
+.mod-group .nav-link:hover { background: var(--mod-soft); }
+.mod-group .nav-link.active { background: var(--mod); color: #fff; }
+.mod-group .nav-link.active i { color: #fff; }
