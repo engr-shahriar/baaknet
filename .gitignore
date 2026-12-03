@@ -11,3 +11,6 @@ backups/
 *.tar.gz
 *.tgz
 *.zip
+*.jks
+*.keystore
+android-app/build/

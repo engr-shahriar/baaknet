@@ -8,6 +8,7 @@
 | **2 · Baakkalap** (বাককলাপ) · *Accessing Remote Host* | v2.0.0 (new) | Central access terminal in the browser: SSH (colour terminal + SFTP), RDP and VNC, tabbed sessions, session logs, private saved credentials |
 | **3 · Baak Boraddo** (বাক বরাদ্দ) · *Search, Book, Allot* | v3.0.0 (new) | Number pool booking for an ANS operator: search any number or range of the allowed prefix(es), see Free / Prebooked / Allotted / Discontinued with client, by, on and remarks, bulk changes with approval (email link + bell), CSV import / export |
 | **Administration** · *common to all modules* | v2.0.0 | Login, users, user groups, roles (per-module permissions), settings, backup, audit |
+| **Android app** · *Baak SAL on the phone* | app 1.0.0 (portal 3.4.0) | Every module of your portal on an Android phone: Google or password sign-in, SSH / RDP / VNC / WinBox with a key bar, downloads and uploads, self-signed certificates (§21) |
 
 `install.sh` asks on every run which modules this server runs: any mix of Baak Ruddho, Baakkalap and Baak Boraddo, all, or none (Administration only).
 
@@ -37,6 +38,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 18. [Check the version](#18-check-the-version)
 19. [Docker / container operations](#19-docker--container-operations)
 20. [Baak Boraddo: number pool booking (module 3)](#20-baak-boraddo-number-pool-booking-module-3)
+21. [Android app](#21-android-app)
 
 ---
 
@@ -49,6 +51,13 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Notification bell** (top right): each user's own events, coloured by severity (critical and approval requests red, warning amber, info blue, success green), unread count, mark read, full list with a severity filter.
 - **About (i)**: version, installed modules and *Developed by* links, from the navbar or the version text in the sidebar.
 - **Server and Docker widgets** on the dashboard (permission `system.view`, live every 15 s): OS, hostname, IP addresses, public IP, uptime, CPU / memory / root storage with total and use %, Docker version, running and stopped containers and every container's CPU, memory and storage. **Resource alerts**: critical bell + email when CPU, memory or root storage reaches a set % (default 80 %, *Settings → Server monitor*), repeated hourly while it lasts, and a notice when it is back to normal.
+
+**Android app (portal 3.4.0 + app 1.0.0), details in §21**
+- **`baaksal-1.0.0.apk`**: type the portal address once, then the whole portal (every module, Administration, dashboard, bell) runs in the app. Sign-in stays until the portal session ends (`BAAKNET_SESSION_HOURS`).
+- **Google sign-in** opens in the phone's browser (Google blocks it inside apps) and comes back to the app with a one-time code; password sign-in works in the app itself.
+- **Self-signed certificate**: the app shows its SHA-256 fingerprint once; after *Trust* it accepts exactly that certificate (pinned per address).
+- **Downloads** (CSV exports, backups, session logs, SFTP files) are saved in *Downloads/Baak SAL* with *Open* / *Share*; **uploads** (CSV import, restore, SFTP) use the phone's file picker.
+- **Phones in any browser too**: menu button with a slide-in sidebar, compact navbar, wide tables scroll sideways; **key bar** under SSH (Esc, Tab, Ctrl, Alt, arrows, Home/End, PgUp/PgDn, `| / ~ -`, Paste) and RDP / VNC / WinBox (also Win, Del, Enter); on RDP / VNC a tap clicks, a long press right-clicks, and the keyboard button opens the phone keyboard.
 
 **Baak Boraddo (module 3), details in §20**
 - **Number pools**: allowed prefixes with their number length (e.g. `09609` and 11 digits = `09609000000`–`09609999999`); every number starts Free.
@@ -103,6 +112,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.4.0** | 2026-12-03 | **Android app 1.0.0** (`android-app/`, APK `baaksal-1.0.0.apk`, §21): server address setup, WebView of the whole portal, Google sign-in through the phone's browser (`GET /auth/app/google` and `/auth/app/redeem`: one-time code signed with `BAAKNET_SECRET_KEY`, 3 minutes, single use, bound to a PKCE-style verifier only the app knows), trust-once certificate fingerprints, downloads to *Downloads/Baak SAL*, uploads, clipboard, full screen. **Portal on phones** (any browser): slide-in menu (Bootstrap `offcanvas-md`), compact navbar (icons only, About in the sidebar footer), wide tables scroll sideways; Baakkalap **key bar** for SSH and RDP / VNC / WinBox, finger as mouse on RDP / VNC (tap = click, long press = right click), phone keyboard for RDP / VNC (an invisible text box sends what you type, word suggestions included). `static/app.js` hands POST downloads and SFTP files to the app; the login page sends *Continue with Google* to the app and adds *Change server* |
 | **3.3.0** | 2026-12-03 | **Dashboard: Server and Docker widgets**, live every 15 s, for the new permission `system.view` (built-in *Admin* gets it once). *Server*: OS and kernel, hostname, IP addresses, public IP, uptime, CPU (cores, model, use %), memory and root storage (total, used, use %), coloured against the alert levels. *Docker*: version, running / stopped count, every container with state, CPU (share of the server), memory and storage (written data + image size). The data comes from the new small container **`sysmon`** (read-only host root and Docker socket, no port). **Server resource alerts**: critical bell + email when CPU (1-minute average), memory or root storage reaches its % (default 80 each, 0 = off), repeated every 60 minutes while it lasts, info notice when it is back below (*Settings → Server monitor*). **Baak Boraddo CSV import**: the error for a refused number now lists the prefixes this server allows (or says that none is set), and *Import / export CSV* shows the allowed prefixes or a warning when there is none |
 | 3.2.0 | 2026-12-03 | **Baak Boraddo**: every number of an allowed prefix is now **generated as a Free row** as soon as the prefix is added (about a minute per million, *Generated* column on *Prefixes & approvers*; the worker fills in anything missing, e.g. after an upgrade or a restore). Search, counts and export of a generated pool run in the database (count + page with an index), filters included. New numeric **Shortcode** field before *Remarks* (search column and filter, bulk change, approval form, CSV column `shortcode`, backup). Removing a prefix deletes only its plain Free rows. Backups leave the plain Free rows out (they are generated again) |
 | 3.1.0 | 2026-12-03 | **Baak Boraddo**: every number has a numeric **Channel** field (search column with its own filter, bulk change, approval form, CSV column `channel`, backup). **CSV import** accepts numbers without the leading 0 (`9609000100` for prefix `09609`; also in the search fields) and now works in two steps: *Check file* shows every number whose current information would be overridden as **current → new** (and the new values of free numbers), then *Confirm and send for approval*; overriding needs an extra tick. The dry-run box is gone (step 1 is the dry run) |
@@ -148,6 +158,8 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 
 - **sysmon** (server monitor, 3.3.0) is a small container from the portal image that runs as root with the host network, the host's `/` mounted **read-only** at `/hostroot` and the Docker socket mounted read-only. It opens **no port**: every 5 s (Docker every 15 s) it writes one JSON snapshot that the portal (dashboard widgets, `GET /api/sysinfo`) and the worker (resource alerts) read over a unix socket in the volume `baaknet_sysmon_run`. Its only outside connection is the public-IP lookup (`https://api.ipify.org` every 30 minutes; change it with `SYSMON_PUBLIC_IP_URL=` in `.env`). Note: read access to the Docker socket still allows Docker API calls, so the container runs only our own standard-library code and is reachable by nothing else.
 
+- The **Android app** (§21) is a WebView of the same portal plus a small bridge (`window.BaakSALApp`): it talks to nginx like a browser (HTTPS and WSS), so the server needs nothing extra. Only Google sign-in takes a detour through the phone's browser.
+
 - **Baak Boraddo** runs entirely inside the portal and the database (no extra container, no agent, no outside connection); its emails go through the worker like every other email.
 
 - Agents **only connect out** to the portal. Nothing listens on a client host, so it needs no inbound port.
@@ -182,6 +194,7 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 | Client firewall | **iptables** (legacy or nf_tables backend): `iptables`, `iptables-save`, `iptables-restore` | IPv4 |
 | Client service / audit | **systemd** unit, **auditd** (who-did-it) | |
 | Data formats | JSON (agent API, backups, gzip), CSV (import / export) | |
+| Android app | **Java** (Android framework only, no libraries), Android **WebView** (Chromium), Chrome **Custom Tabs** for Google sign-in, MediaStore for downloads | min Android 7.0 (API 24), target API 34; built with `aapt2`, `javac`, `dx`, `zipalign`, `apksigner` by `android-app/build.sh` (no Gradle) |
 
 ## 4. Server (portal): new install
 
@@ -235,6 +248,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.4.0**: just run `sudo ./install.sh` (same answers). No database change, no new container. Then install the Android app on phones (§21). Google sign-in in the app uses the same Google redirect URI as before (`<public URL>/auth/google/callback`), so nothing changes in the Google console.
 - **3.3.0**: just run `sudo ./install.sh` (same answers). It adds the container `sysmon` and the volume `baaknet_sysmon_run`. The built-in *Admin* role gets `system.view` once; for custom roles tick it under *Roles* (Administration card) so they see the Server and Docker widgets and get the resource alerts. Alert levels are under *Settings → Server monitor* (80 % each by default). If the dashboard says *the server monitor is not running*: `sudo docker compose up -d sysmon` and `sudo docker compose logs sysmon`.
 - **3.2.0**: just run `sudo ./install.sh`. The column `boraddo_numbers.shortcode` is added automatically, and right after start the portal creates every number of your existing prefixes as a Free row (1,000,000 rows take about a minute and some 100 MB in MariaDB; watch *Generated* on *Prefixes & approvers*, or `sudo docker compose logs worker | grep generated`).
 - **3.1.0**: just run `sudo ./install.sh` (same answers). The column `boraddo_numbers.channel` is added automatically. CSV files exported by 3.0.0 import fine (no `channel` column = channels unchanged).
@@ -548,6 +562,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
 | `winbox-gw/Dockerfile`, `winbox-gw/gateway.py` | WinBox gateway image (python:3.12-slim-bookworm + Xvfb, x11vnc, matchbox, Qt/X libraries; user 10002). `gateway.py` (standard library only): WinBox download / update (`ensure_winbox`, `WINBOX_URL`, hand-copied zip), `start()` (display :20 and up, VNC port 5900 + display, one-time VNC password via `-passwdfile rm:`), `stop()`, `reaper()` (ends desktops whose WinBox or x11vnc exited), HTTP API `/health`, `/start`, `/stop` with header `X-Token`. `WINBOX_CMD` runs another program instead of WinBox (tests) |
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
+| `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java`, `build.sh` (builds and signs the APK) |
 
 ### 11.2 Portal backend (`portal/app/`)
 
@@ -637,6 +652,8 @@ Tables (in `models.py`): `boraddo_numbers` (one row per number somebody has set;
 - `static/sysmon-widgets.js`: fills the dashboard's Server and Docker cards from `/api/sysinfo` every 15 s (paused while the tab is hidden). Bars are green, amber within 10 % of the alert level, red at it.
 - `static/app.js`: copy buttons, the table → chain select, select-all / filter on the apply list, the who-picker (*Custom…* toggle, *Add* to the approvers list).
 
+- **Phones and the Android app (3.4.0)**: `base.html` turns the sidebar into a slide-in panel below 768 px (`offcanvas-md`, button `.nb-menu`); the phone rules are in `static/app.css` (`@media (max-width: 767.98px)`). `static/app.js` (end of file) runs only inside the app (`window.BaakSALApp`): POST forms whose action ends in `/export` or `/download` and `blob:` / `data:` links are fetched and handed to the app in 384 KB base64 pieces (`downloadBegin` / `downloadChunk` / `downloadEnd`), and an app-menu button is added to the navbar. `static/sutra-console.js`: `keyBar()` and `BAR_KEYS` (shown on touch screens and in the app), SSH sticky Ctrl / Alt in `withMods()`, RDP / VNC `Guacamole.Mouse.Touchscreen` and the invisible `.sutra-ime` text box (diffs what the phone keyboard typed into key presses). `copyText()` / `readText()` use the app's clipboard when there is one.
+
 ### 11.6 Common changes
 - **New permission**: add it to `rbac.PERMISSIONS`, then use `Depends(require("x.y"))` in a route.
 - **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
@@ -697,6 +714,13 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 |---|---|
 | `install.sh`: *Could not get lock /var/lib/apt/lists/lock* | Another package tool is running (Mint `mint-refresh-cache`, unattended-upgrades). The installer waits 10 minutes. If the process is stuck: `ps -o pid,etime,cmd -p <PID>`, then `sudo kill <PID>` |
 | `sudo: ./x.sh: command not found` / *Permission denied* | Exec bit lost (repo pushed from Windows): `chmod +x *.sh agent/*.sh`. Permanent fix in §14 |
+| App: *Could not connect* on the first screen | Type the address exactly as in a browser, with the port (e.g. `https://voicecloud.bol-online.com:14135`). From inside the office, the LAN address works too (`https://10.1.1.138:14135`). Open `<address>/healthz` in the phone's browser: it must show `"status":"ok"` |
+| App: *Certificate not trusted* | Normal for the self-signed certificate. Compare the fingerprint with `sudo openssl x509 -in /opt/baaknet/certs/portal.crt -noout -fingerprint -sha256` on the server, then *Trust*. After a new certificate (`reconfigure.sh`, `letsencrypt.sh`) the app asks again. A Let's Encrypt certificate (`letsencrypt.sh`, §6.1) needs no question at all |
+| App: *Continue with Google* shows *redirect_uri_mismatch* or a certificate warning in the browser | Google always returns to the public URL (`BAAKNET_PUBLIC_URL`), so the phone must reach that address. With the self-signed certificate the phone's browser shows a warning once: *Advanced → Proceed*. *The app sign-in expired or was already used*: start it again within 3 minutes |
+| App: Google sign-in ends in the browser instead of the app | The browser must be allowed to open the app (link `baaksal://auth`): use Chrome or another browser with Custom Tabs, and say *Open* if it asks. Password sign-in always works |
+| App: SSH / RDP sessions do not connect but pages work | WebSockets need the nginx `location /sutra/ws/` (present since 2.0.0). With the self-signed certificate, *Trust* it in the app first (sessions use the same trust) |
+| App: download does nothing / *Allow storage* | Android 7–9 asks once for storage permission: allow it and download again. Files are in *Downloads/Baak SAL* (*Files* app) |
+| App: *App not installed* on update | The new APK must be signed with the same key as the installed one (§21.6). Uninstall the old app once if the key was lost |
 | Dashboard: *the server monitor (container sysmon) is not running* | `sudo docker compose ps sysmon`; start it with `sudo docker compose up -d sysmon`, see `sudo docker compose logs sysmon`. The Server and Docker widgets show only for roles with `system.view` |
 | Docker widget: *Docker socket not mounted* / *Permission denied* | The compose file mounts `/var/run/docker.sock` into `sysmon` (runs as root). With rootless Docker or another socket path, change that volume line in `docker-compose.yml` |
 | Public IP shows *unknown* | The server cannot reach `https://api.ipify.org` (firewall / proxy). Set another service with `SYSMON_PUBLIC_IP_URL=https://…` in `/opt/baaknet/.env`, then `sudo docker compose up -d sysmon` |
@@ -1083,3 +1107,61 @@ Each number shows **Status** (Free / Prebooked / Allotted / Discontinued), **Cha
 
 ### 20.5 How it is stored
 When a prefix is added, **every number of it is created in `boraddo_numbers` with status Free** (in batches of 20,000, by the portal at once and by the worker for anything still missing; *Generated* on *Prefixes & approvers* shows the progress, the setting `boraddo_generated` lists the complete pools). Searches, counts and exports of a complete pool are database queries (index on `number`); while a pool is still being generated the search fills the gaps with virtual Free numbers, so it is never incomplete. Removing a prefix deletes its plain Free rows and keeps numbers that hold information. Requests keep the values of each number before and after approval (the number history). The section `boraddo` of the portal backup holds the numbers that hold information and all requests; plain Free rows are generated again after a restore.
+
+## 21. Android app
+
+The Android app shows your Baak SAL portal on a phone with everything it has: Baak Ruddho, Baakkalap (SSH, SFTP, RDP, VNC, WinBox), Baak Boraddo, Administration, the dashboard widgets and the bell. It is the portal itself in a WebView, so every portal update reaches the app at once; the app adds what a WebView cannot do alone. Needs **portal 3.4.0** or newer (older portals: password sign-in works, Google sign-in and some downloads do not) and **Android 7.0** or newer.
+
+### 21.1 Install on a phone
+1. Copy `baaksal-1.0.0.apk` to the phone (email, Google Drive, USB, or a download link on your own server).
+2. Open it on the phone. Android asks to allow installs from that app (Chrome, Files, Gmail …): *Settings → Allow from this source*, then *Install*. Play Protect may say the developer is unknown: *More details → Install anyway*.
+3. Open **Baak SAL**, type the portal address, e.g. `https://voicecloud.bol-online.com:14135` (or `https://10.1.1.138:14135` inside the office), *Connect*.
+4. With the self-signed certificate the app shows *Certificate not trusted* with the SHA-256 fingerprint. Compare it with the server's and tap *Trust*:
+```bash
+sudo openssl x509 -in /opt/baaknet/certs/portal.crt -noout -fingerprint -sha256
+```
+5. Sign in: email / user name and password, or *Continue with Google*.
+
+### 21.2 Signing in with Google
+Google does not allow its sign-in inside an app's WebView, so *Continue with Google* opens the phone's browser (a Chrome Custom Tab):
+1. The app makes a random secret (verifier) and opens `<portal>/auth/app/google?challenge=<sha256 of the secret>`.
+2. The portal moves to the public address if needed (Google returns only there), remembers the challenge and starts the normal Google sign-in.
+3. After Google, `/auth/google/callback` checks the allowlist as always, then sends the browser to `baaksal://auth?code=…`, a one-time code signed with `BAAKNET_SECRET_KEY`, valid 3 minutes. The browser keeps no login.
+4. Android opens the app with that link; the app loads `/auth/app/redeem?code=…&verifier=…`. The portal checks the signature, the age, that the code was not used before and that sha256(verifier) is the challenge, then signs the user in inside the app (audit: `login` / `app-google`).
+
+Another app that catches the link gets nothing: without the verifier, which never leaves the app, the code is useless. Nothing changes in the Google console.
+
+### 21.3 Using it
+- **Menu**: the ☰ button (top left) opens the sidebar; the 📱 button (top right) has *Reload*, *Home*, *Change server*, *Sign out and clear app data* and *About*. Android *Back* goes to the previous page; twice on the first page leaves the app. Pinch to zoom wide pages.
+- **Baakkalap**: the key bar under each session has the keys a phone keyboard lacks; scroll it sideways. SSH: ⌨ shows the keyboard, *Ctrl* / *Alt* apply to the next key (Ctrl then `c` = Ctrl+C), 📋 pastes the phone's clipboard; selecting text copies it. RDP / VNC / WinBox: your finger is the mouse (tap = click, long press = right click, tap and at once touch again and move = drag), ⌨ opens the phone keyboard (what you type is sent as keys, Backspace and Enter included), plus Win, Del, Enter, *Clipboard* and *Ctrl+Alt+Del* in the status bar. Turning the phone resizes an RDP session. Sessions keep running when you switch apps, until the idle timeout, like in a browser.
+- **Downloads** (CSV exports, backups, session logs, SFTP files) go to *Downloads/Baak SAL*; a box offers *Open* and *Share*. **Uploads** (CSV import, backup restore, SFTP upload) open the phone's file picker.
+- **Staying signed in**: the session lasts `BAAKNET_SESSION_HOURS` (default 8), as in a browser.
+
+### 21.4 How it works
+| Part | What it does |
+|---|---|
+| `SetupActivity` | First screen: normalises the address, calls `GET /healthz` (shows the portal version), asks to trust an unknown certificate, saves the address |
+| `MainActivity` | The WebView: JavaScript, DOM storage and cookies on, file access off, user agent `… BaakSALApp/1.0.0`. Links to the portal stay in the app, other sites open in the phone's browser, `accounts.google.com` and `/auth/google` start the Google flow (§21.2). Certificate errors: accepted only for the pinned fingerprint. Full screen (RDP / VNC), file picker, progress bar, error screen with *Try again* / *Change server* |
+| `Tls` | Settings (`SharedPreferences`), SHA-256 fingerprints, pinned trust for the app's own connections (health check, downloads): system CAs first, else the pinned certificate (also when its name is an IP address) |
+| `Downloads` | Saves to *Downloads/Baak SAL* (MediaStore on Android 10+, the folder plus `DownloadManager` on 7–9). Plain download links are fetched by the app with the WebView's login cookie; files made in the page and POST downloads arrive from `app.js` in pieces |
+| Bridge `window.BaakSALApp` | `googleSignIn`, `changeServer`, `menu`, `toast`, `setClipboard`, `getClipboard`, `downloadBegin/Chunk/End/Fail`, `version`. Clipboard and downloads answer only while a page of the configured portal is shown |
+| Portal side | `auth.py` (`/auth/app/google`, `/auth/app/redeem`), `login.html` (Google button → app, *Change server*), `static/app.js` (downloads, app menu), `static/sutra-console.js` (key bar, touch, phone keyboard, clipboard), `base.html` + `app.css` (phone layout) |
+
+### 21.5 Security notes
+- The app stores only the portal address, pinned fingerprints and the WebView's cookies, all in its private storage (`allowBackup` off). Saved Baakkalap credentials stay on the server (§17.3).
+- Plain `http://` portals work (for a lab) but send passwords unencrypted; use HTTPS.
+- A pinned certificate is trusted for that address only. If the server certificate changes, the app warns that it is *not the one you trusted before*.
+
+### 21.6 Build the APK (developers)
+On Linux Mint / Ubuntu, without Android Studio or Gradle:
+```bash
+sudo apt-get install -y default-jdk-headless android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner zip
+cd android-app
+PATH=$PATH:/usr/lib/android-sdk/build-tools/debian VERSION=1.0.1 ./build.sh     # -> build/baaksal-1.0.1.apk
+```
+- `build.sh`: `aapt2` compiles and links the resources against the API 23 `android.jar` (target API 34, minimum 24), `javac` (Java 8 syntax, no lambdas: `dx` does not desugar them), `dx`, `zipalign`, `apksigner` (v2 + v3 signatures).
+- **Signing key**: `~/.baaksal/baaksal-release.jks`, password in `~/.baaksal/keystore.pass` (override with `KEYSTORE=`, `PASSFILE=`). The first build makes a new key. **Keep the key and use it for every release**: Android installs an update only when it is signed with the same key. The key of the published 1.0.0 is kept outside the repository (never commit it; `*.jks` is in `.gitignore`).
+- Bump `VERSION` for every release (the version code is derived from it, e.g. 1.0.1 → 10001), so phones accept it as an update.
+- The app compiles against the API 23 stubs; newer Android calls are used by name (e.g. `shouldOverrideUrlLoading(WebView, WebResourceRequest)` without `@Override`, MediaStore column names as strings) and guarded by `Build.VERSION.SDK_INT`.
+- Test the portal side in a desktop browser with the phone emulation of the developer tools: the key bar appears on touch screens, the app-only parts when `window.BaakSALApp` exists.
+

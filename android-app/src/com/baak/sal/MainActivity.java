@@ -1,0 +1,598 @@
+package com.baak.sal;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Bundle;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.net.URLEncoder;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.HashSet;
+import java.util.Set;
+
+/** The portal in a WebView. Sessions, terminals and pages are the portal's own; this class adds what a WebView lacks. */
+public class MainActivity extends Activity {
+    private static final int FILE_CHOOSER = 11;
+
+    private WebView web;
+    private ProgressBar bar;
+    private FrameLayout root;
+    private View errorView;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCallback;
+    private ValueCallback<Uri[]> fileCallback;
+    private Downloads downloads;
+    private String server = "";
+    private volatile String pageUrl = "";
+    private final Set<String> askingTrust = new HashSet<>();
+    private long backAt = 0;
+    private Chrome chrome;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        server = Tls.server(this);
+        if (server.length() == 0) {
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
+        downloads = new Downloads(this);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#070b18"));
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        blp.gravity = Gravity.TOP;
+        root.addView(bar, blp);
+        setContentView(root);
+        setupWebView();
+        if (saved != null) web.restoreState(saved);
+        if (!handleIntent(getIntent()) && (saved == null || web.getUrl() == null)) web.loadUrl(server + "/");
+    }
+
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void setupWebView() {
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(false);
+        s.setTextZoom(100);
+        s.setSupportMultipleWindows(false);  // target=_blank opens in the same view
+        s.setUserAgentString(s.getUserAgentString() + " BaakSALApp/" + BuildInfo.VERSION);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(web, false);
+        web.addJavascriptInterface(new Bridge(), "BaakSALApp");
+        web.setWebViewClient(new Client());
+        chrome = new Chrome();
+        web.setWebChromeClient(chrome);
+        web.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long length) {
+                if (url.startsWith("blob:") || url.startsWith("data:")) return;  // the page hands these over itself
+                downloads.fromUrl(url, userAgent, contentDisposition, mimetype);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ navigation
+    private boolean sameServer(Uri u) {
+        Uri s = Uri.parse(server);
+        return u.getScheme() != null && u.getScheme().equalsIgnoreCase(s.getScheme())
+                && Tls.hostPort(u).equals(Tls.hostPort(s));
+    }
+
+    private class Client extends WebViewClient {
+        // Android 7+ calls this one (no @Override: the app compiles against the API 23 stubs)
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+            return route(req.getUrl());
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return route(Uri.parse(url));
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            pageUrl = url;
+            bar.setVisibility(View.VISIBLE);
+            hideError();
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            pageUrl = url;
+            bar.setVisibility(View.GONE);
+            CookieManager.getInstance().flush();
+        }
+
+        @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+            pageUrl = url;
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+            if (req.isForMainFrame()) showError(String.valueOf(err.getDescription()));
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, final SslErrorHandler handler, SslError error) {
+            final X509Certificate cert = Tls.fromWebView(error.getCertificate());
+            final Uri u = Uri.parse(error.getUrl());
+            final String hp = Tls.hostPort(u);
+            final String fp = cert == null ? "" : Tls.fingerprint(cert);
+            if (fp.length() > 0 && fp.equals(Tls.pin(MainActivity.this, hp))) {
+                handler.proceed();
+                return;
+            }
+            if (cert == null || askingTrust.contains(hp)) {  // no certificate to show, or already asking
+                handler.cancel();
+                return;
+            }
+            askingTrust.add(hp);
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Certificate not trusted")
+                    .setMessage(u.getHost() + " uses a certificate that this phone does not trust"
+                            + (Tls.pin(MainActivity.this, hp).length() > 0 ? ", and it is NOT the one you trusted before" : "")
+                            + ".\n\n" + Tls.describe(cert))
+                    .setPositiveButton("Trust", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int w) {
+                            Tls.savePin(MainActivity.this, hp, fp);
+                            handler.proceed();
+                        }
+                    })
+                    .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int w) {
+                            handler.cancel();
+                        }
+                    })
+                    .setOnDismissListener(new DialogInterface.OnDismissListener() {
+                        @Override
+                        public void onDismiss(DialogInterface d) {
+                            askingTrust.remove(hp);
+                        }
+                    })
+                    .setCancelable(false)
+                    .show();
+        }
+    }
+
+    /** true = handled here (not loaded in the WebView). */
+    private boolean route(Uri u) {
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+        if (scheme.equals("baaksal")) {
+            handleIntent(new Intent(Intent.ACTION_VIEW, u));
+            return true;
+        }
+        if (sameServer(u)) {
+            String p = u.getPath() == null ? "" : u.getPath();
+            if (p.equals("/auth/google")) {  // Google refuses sign-in inside an app
+                googleSignIn();
+                return true;
+            }
+            return false;
+        }
+        if (u.getHost() != null && u.getHost().endsWith("accounts.google.com")) {
+            googleSignIn();
+            return true;
+        }
+        if (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto") || scheme.equals("tel")) {
+            try {  // links to other sites open in the phone's browser / apps
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, "No app opens " + u, Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Google sign-in in the phone's browser
+    private static String b64url(byte[] b) {
+        return Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    void googleSignIn() {
+        try {
+            byte[] r = new byte[32];
+            new SecureRandom().nextBytes(r);
+            String verifier = b64url(r);
+            String challenge = b64url(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes("US-ASCII")));
+            Tls.prefs(this).edit().putString("verifier", verifier).putLong("verifier_at", System.currentTimeMillis()).apply();
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(server + "/auth/app/google?challenge=" + challenge));
+            Bundle extras = new Bundle();
+            extras.putBinder("android.support.customtabs.extra.SESSION", null);  // Chrome Custom Tab
+            i.putExtras(extras);
+            i.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", Color.parseColor("#0f4c5c"));
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Google sign-in needs a web browser (Chrome) on this phone", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Google sign-in failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** baaksal://auth?code=... from the browser: sign in inside the app. */
+    private boolean handleIntent(Intent intent) {
+        if (intent == null || intent.getData() == null || !"baaksal".equals(intent.getData().getScheme())) return false;
+        Uri d = intent.getData();
+        intent.setData(null);
+        String code = d.getQueryParameter("code");
+        String verifier = Tls.prefs(this).getString("verifier", "");
+        long at = Tls.prefs(this).getLong("verifier_at", 0);
+        Tls.prefs(this).edit().remove("verifier").remove("verifier_at").apply();
+        if (code == null || verifier.length() == 0 || System.currentTimeMillis() - at > 15 * 60 * 1000L) {
+            Toast.makeText(this, "That sign-in was not started here, or it is too old. Try again.", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        try {
+            web.loadUrl(server + "/auth/app/redeem?code=" + URLEncoder.encode(code, "UTF-8")
+                    + "&verifier=" + URLEncoder.encode(verifier, "UTF-8"));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (web != null) handleIntent(intent);
+    }
+
+    // ------------------------------------------------------------------ page <-> app
+    private boolean fromServer() {
+        try {
+            return sameServer(Uri.parse(pageUrl));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** window.BaakSALApp in the portal's pages (see portal static/app.js, login.html, sutra-console.js). */
+    private class Bridge {
+        @JavascriptInterface
+        public String version() {
+            return BuildInfo.VERSION;
+        }
+
+        @JavascriptInterface
+        public void googleSignIn() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.googleSignIn();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void changeServer() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    openSetup();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void menu() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    showMenu();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void toast(final String msg) {
+            downloads.toast(msg);
+        }
+
+        @JavascriptInterface
+        public void setClipboard(String text) {
+            if (!fromServer()) return;
+            ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cb.setPrimaryClip(ClipData.newPlainText("Baak SAL", text));
+        }
+
+        @JavascriptInterface
+        public String getClipboard() {
+            if (!fromServer()) return "";
+            ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData c = cb.getPrimaryClip();
+            if (c == null || c.getItemCount() == 0) return "";
+            CharSequence t = c.getItemAt(0).coerceToText(MainActivity.this);
+            return t == null ? "" : t.toString();
+        }
+
+        @JavascriptInterface
+        public String downloadBegin(String name, String mime, double size) {
+            return fromServer() ? downloads.begin(name, mime) : "";
+        }
+
+        @JavascriptInterface
+        public void downloadChunk(String id, String b64) {
+            downloads.chunk(id, b64);
+        }
+
+        @JavascriptInterface
+        public void downloadEnd(String id) {
+            downloads.end(id);
+        }
+
+        @JavascriptInterface
+        public void downloadFail(String id, String msg) {
+            downloads.fail(id, msg);
+        }
+    }
+
+    private void showMenu() {
+        final String[] items = {"Reload", "Home (dashboard)", "Change server", "Sign out and clear app data", "About the app"};
+        new AlertDialog.Builder(this)
+                .setTitle("Baak SAL app")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) web.reload();
+                        else if (which == 1) web.loadUrl(server + "/");
+                        else if (which == 2) openSetup();
+                        else if (which == 3) clearData();
+                        else about();
+                    }
+                })
+                .show();
+    }
+
+    private void about() {
+        new AlertDialog.Builder(this)
+                .setTitle("বাক SAL · Secure, Access & Log")
+                .setMessage("Android app " + BuildInfo.VERSION + "\nServer: " + server
+                        + "\nPortal version: " + Tls.prefs(this).getString("portal_version", "?")
+                        + "\n\nDeveloped by github.com/engr-shahriar · linkedin.com/in/engrshahriar")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private void clearData() {
+        CookieManager.getInstance().removeAllCookies(null);
+        CookieManager.getInstance().flush();
+        web.clearCache(true);
+        web.clearHistory();
+        web.loadUrl(server + "/logout");
+    }
+
+    private void openSetup() {
+        startActivity(new Intent(this, SetupActivity.class));
+    }
+
+    // ------------------------------------------------------------------ error screen
+    private void showError(String why) {
+        hideError();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(28), dp(28), dp(28), dp(28));
+        box.setBackgroundColor(Color.parseColor("#070b18"));
+        box.setClickable(true);
+        TextView t = new TextView(this);
+        t.setText("Cannot reach the Baak SAL portal\n\n" + server + "\n" + why);
+        t.setTextColor(Color.parseColor("#e7ecf6"));
+        t.setTextSize(15);
+        t.setGravity(Gravity.CENTER);
+        box.addView(t);
+        Button retry = new Button(this);
+        retry.setText("Try again");
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideError();
+                String u = web.getUrl();
+                web.loadUrl(u != null && u.startsWith("http") ? u : server + "/");
+            }
+        });
+        box.addView(retry);
+        Button change = new Button(this);
+        change.setText("Change server");
+        change.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSetup();
+            }
+        });
+        box.addView(change);
+        errorView = box;
+        root.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void hideError() {
+        if (errorView != null) {
+            root.removeView(errorView);
+            errorView = null;
+        }
+    }
+
+    // ------------------------------------------------------------------ uploads, full screen, progress
+    private class Chrome extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int p) {
+            bar.setProgress(p);
+            bar.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = cb;
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(Intent.createChooser(i, "Choose file"), FILE_CHOOSER);
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                cb.onReceiveValue(null);
+                return false;
+            }
+            return true;
+        }
+
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            if (customView != null) {
+                callback.onCustomViewHidden();
+                return;
+            }
+            customView = view;
+            customCallback = callback;
+            root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            if (customView == null) return;
+            root.removeView(customView);
+            customView = null;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (customCallback != null) customCallback.onCustomViewHidden();
+            customCallback = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != FILE_CHOOSER || fileCallback == null) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        Uri[] result = null;
+        if (resultCode == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                ClipData c = data.getClipData();
+                result = new Uri[c.getItemCount()];
+                for (int i = 0; i < c.getItemCount(); i++) result[i] = c.getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                result = new Uri[]{data.getData()};
+            }
+        }
+        fileCallback.onReceiveValue(result);
+        fileCallback = null;
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web == null) return;
+        web.onResume();
+        String now = Tls.server(this);
+        if (!now.equals(server) && now.length() > 0) {  // changed on the setup screen
+            server = now;
+            web.loadUrl(server + "/");
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (web != null) {
+            web.onPause();
+            CookieManager.getInstance().flush();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (web != null) web.saveState(out);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (customView != null) {
+            chrome.onHideCustomView();
+            web.evaluateJavascript("document.fullscreenElement && document.exitFullscreen()", null);
+            return;
+        }
+        if (errorView != null) {
+            hideError();
+            return;
+        }
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        if (System.currentTimeMillis() - backAt < 2000) {
+            super.onBackPressed();
+            return;
+        }
+        backAt = System.currentTimeMillis();
+        Toast.makeText(this, "Press back again to leave Baak SAL", Toast.LENGTH_SHORT).show();
+    }
+}

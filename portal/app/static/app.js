@@ -110,3 +110,68 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   btn.addEventListener('show.bs.dropdown', load);
   load(); setInterval(load, 30000);
 })();
+
+// ---- Android app (3.4.0). The Baak SAL app shows this portal in a WebView and adds window.BaakSALApp.
+// A WebView cannot save files made in the page or answers to POST forms, so those (export / download forms, SFTP
+// files) are fetched here and handed to the app in pieces; the app saves them in the phone's Downloads folder.
+(function () {
+  const APP = window.BaakSALApp;
+  if (!APP || !APP.downloadBegin) return;
+  document.documentElement.classList.add('in-app');
+  const CHUNK = 393216;  // 384 KB per piece (base64 over the bridge)
+  const nameFrom = (resp, url) => {
+    const cd = resp.headers.get('Content-Disposition') || '';
+    const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) || /filename="?([^";]+)"?/i.exec(cd);
+    if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+    return decodeURIComponent((url.split('?')[0].split('/').pop()) || 'download');
+  };
+  const b64 = blob => new Promise((ok, bad) => {
+    const r = new FileReader(); r.onload = () => ok(String(r.result).split(',', 2)[1] || ''); r.onerror = () => bad(r.error); r.readAsDataURL(blob);
+  });
+  async function save(blob, name) {
+    const id = APP.downloadBegin(name, blob.type || 'application/octet-stream', blob.size);
+    if (!id) return;
+    try {
+      for (let i = 0; i < blob.size; i += CHUNK) APP.downloadChunk(id, await b64(blob.slice(i, i + CHUNK)));
+      APP.downloadEnd(id);
+    } catch (e) { APP.downloadFail(id, String(e)); }
+  }
+  window.baakAppSave = save;
+  // returns false when the answer is a web page (e.g. an error message), so the caller can show it normally
+  async function fetchSave(url, init) {
+    if (APP.toast) APP.toast('Downloading…');
+    const resp = await fetch(url, Object.assign({ credentials: 'same-origin' }, init));
+    const ct = resp.headers.get('Content-Type') || '';
+    if (!resp.headers.get('Content-Disposition') && /text\/html/i.test(ct)) return false;
+    if (!resp.ok) { if (APP.toast) APP.toast(`Download failed: HTTP ${resp.status}`); return true; }
+    await save(await resp.blob(), nameFrom(resp, resp.url || url));
+    return true;
+  }
+  window.baakAppDownload = url => fetchSave(url).then(ok => { if (!ok) location.href = url; })
+    .catch(e => APP.toast && APP.toast(`Download failed: ${e.message}`));
+  // files made in the page (SFTP download). Plain download links (GET) are saved by the app itself.
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || !/^(blob|data):/i.test(a.getAttribute('href') || '')) return;
+    e.preventDefault();
+    fetch(a.href).then(r => r.blob()).then(b => save(b, a.getAttribute('download') || 'download'));
+  }, true);
+  // the app's own menu (reload, change server, ...) next to the bell
+  const right = document.querySelector('.nb-right');
+  if (right && APP.menu) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn-sm btn-outline-light'; b.title = 'App menu'; b.innerHTML = '<i class="bi bi-phone"></i>';
+    b.addEventListener('click', () => APP.menu());
+    right.appendChild(b);
+  }
+  document.addEventListener('submit', e => {
+    const f = e.target;
+    if (e.defaultPrevented || f.dataset.appPlain || (f.method || '').toLowerCase() !== 'post') return;
+    let u; try { u = new URL(f.action, location.href); } catch (err) { return; }
+    if (u.origin !== location.origin || !/\/(export|download)$/.test(u.pathname)) return;
+    e.preventDefault();
+    fetchSave(u.href, { method: 'POST', body: new FormData(f) })
+      .then(ok => { if (!ok) { f.dataset.appPlain = '1'; f.submit(); } })
+      .catch(err => APP.toast && APP.toast(`Download failed: ${err.message}`));
+  });
+})();

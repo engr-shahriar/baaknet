@@ -30,15 +30,16 @@
 {% endmacro %}
 {% macro sev_badge(s) %}<span class="badge text-bg-{{ {'critical':'danger','warning':'warning','info':'secondary'}.get(s,'secondary') }}">{{ s }}</span>{% endmacro %}
 {% if user %}
-<nav class="navbar navbar-dark bg-baak px-3 sticky-top">
+<nav class="navbar navbar-dark bg-baak px-2 px-md-3 sticky-top flex-nowrap">
+  <button class="btn btn-sm btn-outline-light d-md-none me-2 nb-menu" type="button" data-bs-toggle="offcanvas" data-bs-target="#sideNav" aria-controls="sideNav" title="Menu"><i class="bi bi-list"></i></button>
   <a class="navbar-brand nb-logo" href="/" aria-label="বাক SAL — Secure, Access &amp; Log">{# mini version of the login logo #}
     <span class="nb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
     <span class="nb-bn">বাক</span>
     <span class="nb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
     <span class="nb-text"><span class="nb-title">SAL</span><span class="nb-sub d-none d-sm-block">SECURE, ACCESS &amp; LOG</span></span></a>
-  <div class="d-flex align-items-center gap-3 text-white small">
-    {% if user.picture %}<img src="{{ user.picture }}" class="rounded-circle" width="28" height="28" alt="" referrerpolicy="no-referrer">{% endif %}
-    <span>{{ user.email }}{% if user.is_superadmin %} <span class="badge text-bg-warning">superadmin</span>{% elif user.role %} <span class="badge text-bg-light">{{ user.role.name }}</span>{% endif %}</span>
+  <div class="d-flex align-items-center gap-2 gap-md-3 text-white small nb-right">
+    {% if user.picture %}<img src="{{ user.picture }}" class="rounded-circle d-none d-sm-inline" width="28" height="28" alt="" referrerpolicy="no-referrer">{% endif %}
+    <span class="d-none d-lg-inline">{{ user.email }}{% if user.is_superadmin %} <span class="badge text-bg-warning">superadmin</span>{% elif user.role %} <span class="badge text-bg-light">{{ user.role.name }}</span>{% endif %}</span>
     <div class="dropdown" id="bellBox">{# notifications: colours by severity, polled by app.js #}
       <button class="btn btn-sm btn-outline-light position-relative" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Notifications" id="bellBtn">
         <i class="bi bi-bell"></i><span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none" id="bellCount">0</span></button>
@@ -49,7 +50,7 @@
         <a class="d-block text-center small py-2 border-top" href="/notifications">All notifications</a>
       </div>
     </div>
-    <button class="btn btn-sm btn-outline-light" type="button" data-bs-toggle="modal" data-bs-target="#aboutModal" title="About this portal (version)"><i class="bi bi-info-circle"></i></button>
+    <button class="btn btn-sm btn-outline-light d-none d-sm-inline-block" type="button" data-bs-toggle="modal" data-bs-target="#aboutModal" title="About this portal (version)"><i class="bi bi-info-circle"></i></button>
     <div class="dropdown">
       <button class="btn btn-sm btn-outline-light dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Theme"><i class="bi bi-palette"></i><span class="d-none d-lg-inline"> Theme</span></button>
       <ul class="dropdown-menu dropdown-menu-end">
@@ -59,13 +60,15 @@
         {% endfor %}
       </ul>
     </div>
-    <a class="btn btn-sm btn-outline-light" href="/account"><i class="bi bi-person-gear"></i> Account</a>
-    <a class="btn btn-sm btn-outline-light" href="/logout"><i class="bi bi-box-arrow-right"></i> Sign out</a>
+    <a class="btn btn-sm btn-outline-light" href="/account" title="Account ({{ user.email }})"><i class="bi bi-person-gear"></i><span class="d-none d-md-inline"> Account</span></a>
+    <a class="btn btn-sm btn-outline-light" href="/logout" title="Sign out"><i class="bi bi-box-arrow-right"></i><span class="d-none d-md-inline"> Sign out</span></a>
   </div>
 </nav>
 <div class="container-fluid">
   <div class="row">
-    <aside class="col-md-3 col-lg-2 sidebar py-3">
+    <aside class="col-md-3 col-lg-2 sidebar py-3 offcanvas-md offcanvas-start" tabindex="-1" id="sideNav" aria-label="Menu">{# phones: slides in from the left (menu button) #}
+      <div class="d-flex d-md-none align-items-center mb-2 px-2"><b class="small text-truncate">{{ user.email }}</b>
+        <button type="button" class="btn-close ms-auto" data-bs-dismiss="offcanvas" data-bs-target="#sideNav" aria-label="Close"></button></div>
       <a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/"><i class="bi bi-speedometer2"></i> Dashboard</a>
       {% set nsec = namespace(n=0) %}{% for sec in ['ruddho', 'sutra', 'boraddo'] %}{% if nav|selectattr('section', 'equalto', sec)|list %}{% set nsec.n = nsec.n + 1 %}{% endif %}{% endfor %}
       {% for sec in ['ruddho', 'sutra', 'boraddo', 'admin'] %}{% set items = nav|selectattr('section', 'equalto', sec)|list %}{% if items %}

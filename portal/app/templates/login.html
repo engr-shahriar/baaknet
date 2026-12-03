@@ -93,5 +93,17 @@
   } catch (e) {}
 </script>
 <script>try { sessionStorage.removeItem("navOpen"); } catch (e) { /* private mode */ }</script>
+<script>/* Android app (3.4.0): Google does not allow sign-in inside an app, so the app opens it in the phone's browser */
+  (function () {
+    var app = window.BaakSALApp; if (!app) return;
+    var g = document.querySelector('a.btn-google');
+    if (g && app.googleSignIn) g.addEventListener('click', function (e) { e.preventDefault(); app.googleSignIn(); });
+    if (app.changeServer) {
+      var f = document.querySelector('footer'), a = document.createElement('a');
+      a.href = '#'; a.textContent = ' Change server'; a.style.marginLeft = '.4rem';
+      a.addEventListener('click', function (e) { e.preventDefault(); app.changeServer(); });
+      if (f) f.appendChild(a);
+    }
+  })();</script>
 </body>
 </html>

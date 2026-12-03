@@ -18,6 +18,26 @@
     769: 'not signed in, or the one-time ticket expired: open the session again', 771: 'you may not open this session', 521: 'session closed',
     514: 'the host did not answer (timeout)', 515: 'the remote desktop closed the connection', 516: 'the remote desktop is busy or refused the login' };
 
+  // ------------------------------------------------------------------ phones / tablets / the Android app (3.4.0)
+  // A key bar under the screen gives the keys a phone keyboard lacks (Esc, Tab, Ctrl, Alt, arrows ...).
+  const APP = window.BaakSALApp || null;
+  const TOUCH = !!APP || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  function keyBar(keys, act) {
+    const bar = document.createElement('div');
+    bar.className = 'sutra-keybar';
+    keys.forEach(([k, label, title]) => bar.insertAdjacentHTML('beforeend',
+      `<button type="button" data-k="${k}" title="${title || label}">${label}</button>`));
+    // pointerdown + preventDefault: the soft keyboard stays open and the focus stays in the session
+    bar.addEventListener('pointerdown', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      e.preventDefault(); act(b.dataset.k, b);
+    });
+    return bar;
+  }
+  const BAR_KEYS = [['kbd', '<i class="bi bi-keyboard"></i>', 'Show the keyboard'], ['esc', 'Esc'], ['tab', 'Tab'],
+    ['ctrl', 'Ctrl', 'Ctrl: tap, then a key'], ['alt', 'Alt', 'Alt: tap, then a key'], ['left', '←'], ['up', '↑'], ['down', '↓'], ['right', '→'],
+    ['home', 'Home'], ['end', 'End'], ['pgup', 'PgUp'], ['pgdn', 'PgDn']];
+
   // ------------------------------------------------------------------ new-session dialog
   const sf = {
     host: $('#sfHost'), filter: $('#sfHostFilter'), protos: $('#sfProtos'), cred: $('#sfCred'), user: $('#sfUser'),
@@ -275,7 +295,32 @@
       if (leaving || s.forget) return;  // page is going away: the session keeps running on the server
       if (!closedMsg) { const msg = `Connection closed (${ev.code})`; term.writeln(`\r\n\x1b[1;33m[${msg}]\x1b[0m`); ended(s, msg, ev.code !== 1000); }
     };
-    term.onData(d => { if (s.state === 'live') send({ t: 'i', d }); });
+    const mods = { ctrl: false, alt: false };
+    const withMods = d => {
+      if (mods.ctrl && d.length === 1) { const c = d.toUpperCase().charCodeAt(0); if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64); else if (d === ' ') d = '\x00'; }
+      if (mods.alt) d = '\x1b' + d;
+      if (mods.ctrl || mods.alt) { mods.ctrl = mods.alt = false; s.pane.querySelectorAll('.sutra-keybar .on').forEach(b => b.classList.remove('on')); }
+      return d;
+    };
+    term.onData(d => { if (s.state === 'live') send({ t: 'i', d: withMods(d) }); });
+    if (TOUCH) {
+      const app = () => term.modes && term.modes.applicationCursorKeysMode;
+      const SEQ = { esc: '\x1b', tab: '\t', up: () => (app() ? '\x1bOA' : '\x1b[A'), down: () => (app() ? '\x1bOB' : '\x1b[B'),
+        right: () => (app() ? '\x1bOC' : '\x1b[C'), left: () => (app() ? '\x1bOD' : '\x1b[D'), home: '\x1b[H', end: '\x1b[F', pgup: '\x1b[5~', pgdn: '\x1b[6~',
+        bar: '|', slash: '/', tilde: '~', dash: '-' };
+      const keys = BAR_KEYS.concat([['bar', '|'], ['slash', '/'], ['tilde', '~'], ['dash', '-'], ['paste', '<i class="bi bi-clipboard"></i>', 'Paste']]);
+      s.pane.querySelector('.sutra-statusbar').before(keyBar(keys, async (k, b) => {
+        if (k === 'kbd') { term.focus(); return; }
+        if (k === 'ctrl' || k === 'alt') { mods[k] = !mods[k]; b.classList.toggle('on', mods[k]); term.focus(); return; }
+        if (k === 'paste') { const t = await readText(); if (t && s.state === 'live') term.paste(t); term.focus(); return; }
+        if (s.state !== 'live') return;
+        const v = typeof SEQ[k] === 'function' ? SEQ[k]() : SEQ[k];
+        // printable keys take Ctrl / Alt like typed ones; for Esc, Tab, arrows ... only Alt (as an Esc prefix) applies
+        send({ t: 'i', d: v.length === 1 && k !== 'esc' && k !== 'tab' ? withMods(v) : (mods.alt ? '\x1b' : '') + v });
+        if (mods.ctrl || mods.alt) withMods('');
+      }));
+      requestAnimationFrame(doFit);
+    }
     // PuTTY style: selecting text copies it, right click pastes (Ctrl+Shift+V / Ctrl+V still work)
     const flash = t => { const old = sb.textContent; sb.textContent = t; setTimeout(() => { if (sb.textContent === t) sb.textContent = old; }, 1500); };
     term.onSelectionChange(() => {
@@ -302,6 +347,7 @@
 
   // ------------------------------------------------------------------ clipboard helpers
   async function copyText(t) {
+    if (APP && APP.setClipboard) { try { APP.setClipboard(t); return true; } catch (e) { /* old app */ } }
     try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* not allowed: fall back */ }
     const ta = document.createElement('textarea'), act = document.activeElement;
     ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.appendChild(ta); ta.select();
@@ -310,6 +356,7 @@
     return ok;
   }
   async function readText() {
+    if (APP && APP.getClipboard) { try { return APP.getClipboard() || ''; } catch (e) { /* old app */ } }
     try { if (navigator.clipboard?.readText) return await navigator.clipboard.readText(); } catch (e) { /* denied */ }
     // the browser does not let the page read the clipboard (plain http, or permission denied): ask once
     return window.prompt('Your browser does not allow reading the clipboard here. Paste the text (Ctrl+V) and press OK:', '') || '';
@@ -532,11 +579,46 @@
 
     const mouse = new G.Mouse(display.getElement());
     mouse.onEach(['mousedown', 'mouseup', 'mousemove'], e => { if (s.state === 'live') client.sendMouseState(e.state, true); });
+    if (TOUCH) {  // finger = mouse pointer: tap = click, long press = right click, tap + touch again and move = drag
+      const touch = new G.Mouse.Touchscreen(display.getElement());
+      touch.onEach(['mousedown', 'mouseup', 'mousemove'], e => { if (s.state === 'live') client.sendMouseState(e.state, true); });
+    }
     display.getElement().addEventListener('mousedown', () => s.pane.focus());
     keyboard = new G.Keyboard(s.pane);
     keyboard.onkeydown = k => { if (s.state === 'live' && !e2c(document.activeElement)) client.sendKeyEvent(1, k); return e2c(document.activeElement); };
     keyboard.onkeyup = k => { if (s.state === 'live') client.sendKeyEvent(0, k); };
     function e2c(el) { return !!el && el.tagName === 'TEXTAREA'; }  // typing into the clipboard box stays local
+    if (TOUCH) {
+      // phone keyboard: an invisible text box catches what is typed (also word suggestions) and sends it as keys
+      const tap = (k, m = mods.list()) => { if (s.state !== 'live') return; m.forEach(x => client.sendKeyEvent(1, x)); client.sendKeyEvent(1, k); client.sendKeyEvent(0, k); m.reverse().forEach(x => client.sendKeyEvent(0, x)); mods.clear(); };
+      const sym = ch => (ch === '\n' ? 0xFF0D : ch === '\t' ? 0xFF09 : ch.codePointAt(0) < 0x100 ? ch.codePointAt(0) : 0x01000000 | ch.codePointAt(0));
+      const mods = { ctrl: false, alt: false, list() { return [this.ctrl && 0xFFE3, this.alt && 0xFFE9].filter(Boolean); },
+        clear() { this.ctrl = this.alt = false; s.pane.querySelectorAll('.sutra-keybar .on').forEach(b => b.classList.remove('on')); } };
+      const ime = document.createElement('textarea');
+      ime.className = 'sutra-ime'; ime.setAttribute('autocapitalize', 'off'); ime.setAttribute('autocomplete', 'off'); ime.spellcheck = false;
+      const BASE = '\u200b'.repeat(8);
+      let last = BASE, composing = false;
+      const resetIme = () => { ime.value = last = BASE; try { ime.setSelectionRange(BASE.length, BASE.length); } catch (e) { /* hidden */ } };
+      ime.addEventListener('compositionstart', () => { composing = true; });
+      ime.addEventListener('compositionend', () => { composing = false; if (ime.value.length < BASE.length || ime.value.length > 200) resetIme(); });
+      ime.addEventListener('input', () => {
+        const v = ime.value; let i = 0;
+        while (i < v.length && i < last.length && v[i] === last[i]) i++;
+        for (let n = last.length - i; n > 0; n--) tap(0xFF08);
+        [...v.slice(i)].forEach(ch => tap(sym(ch)));
+        last = v;
+        if (!composing && (v.length < BASE.length || v.length > 200 || v.endsWith('\n'))) resetIme();
+      });
+      resetIme();
+      area.appendChild(ime);
+      const KS = { esc: 0xFF1B, tab: 0xFF09, left: 0xFF51, up: 0xFF52, right: 0xFF53, down: 0xFF54, home: 0xFF50, end: 0xFF57,
+        pgup: 0xFF55, pgdn: 0xFF56, win: 0xFFEB, del: 0xFFFF, enter: 0xFF0D };
+      $('.sutra-statusbar', s.pane).before(keyBar(BAR_KEYS.concat([['win', 'Win'], ['del', 'Del'], ['enter', '⏎', 'Enter']]), (k, b) => {
+        if (k === 'kbd') { resetIme(); ime.focus(); return; }
+        if (k === 'ctrl' || k === 'alt') { mods[k] = !mods[k]; b.classList.toggle('on', mods[k]); return; }
+        tap(KS[k]);
+      }));
+    }
 
     // clipboard both ways
     const clip = $('.sutra-clip textarea', s.pane);

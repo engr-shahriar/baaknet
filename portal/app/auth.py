@@ -1,11 +1,17 @@
 """Login: Google OAuth (OpenID Connect) + optional break-glass local superadmin."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
+import re
+import time
+from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -28,6 +34,15 @@ if config.google_enabled:
     )
 
 LOCAL_ADMIN_EMAIL_SUFFIX = "@local"
+
+# ---- Android app (3.4.0): Google blocks sign-in inside an app's WebView, so the app opens Google sign-in in the
+# phone's browser (Custom Tab) and gets back a one-time code on its own link baaksal://auth?code=...
+# PKCE style: the app sends sha256(verifier) as "challenge"; only the app knows the verifier, so a code caught by
+# another app is useless. The code is signed with BAAKNET_SECRET_KEY, valid APP_CODE_SECONDS, usable once.
+APP_SCHEME = "baaksal"
+APP_CODE_SECONDS = 180
+_app_signer = URLSafeTimedSerializer(config.secret_key, salt="baaksal-app-login")
+_app_codes_used: dict[str, float] = {}
 
 
 def match_access_rule(db: Session, email: str) -> AccessRule | None:
@@ -112,10 +127,67 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
     if not email or not info.get("email_verified", False):
         flash(request, "Your Google account email is not verified.", "danger")
         return RedirectResponse("/login", 303)
+    app_challenge = request.session.pop("app_challenge", "")
+    app_started = float(request.session.pop("app_started", 0) or 0)
     user = login_user(request, db, email, info.get("name", ""), info.get("picture", ""))
     if user is None:
         flash(request, f"{email} is not allowed to sign in. Ask a superadmin to allow your email or domain.",
               "danger")
+        return RedirectResponse("/login", 303)
+    if app_challenge and time.time() - app_started < 900:
+        # signed in for the Android app: hand the login over to the app, keep no login in this browser
+        request.session.clear()
+        code = _app_signer.dumps({"u": user.id, "c": app_challenge})
+        return RedirectResponse(f"{APP_SCHEME}://auth?code={code}", 303)
+    return after_login(request)
+
+
+@router.get("/auth/app/google")
+async def app_google_start(request: Request, challenge: str = ""):
+    """Android app: Google sign-in in the phone's browser. Ends with a redirect to baaksal://auth?code=..."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge or ""):
+        flash(request, "Bad sign-in request from the app. Update the Baak SAL app.", "danger")
+        return RedirectResponse("/login", 303)
+    public = urlsplit(config.public_url)
+    if request.headers.get("host", "").lower() != public.netloc.lower():
+        # Google returns to the public address; start there so the sign-in cookie is on the same address
+        return RedirectResponse(f"{config.public_url}/auth/app/google?challenge={challenge}", 303)
+    request.session["app_challenge"] = challenge
+    request.session["app_started"] = time.time()
+    return await google_start(request)
+
+
+def _b64url_sha256(text: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).decode().rstrip("=")
+
+
+@router.get("/auth/app/redeem")
+def app_redeem(request: Request, code: str = "", verifier: str = "", db: Session = Depends(get_db)):
+    """Android app: turn the one-time code into a portal login inside the app."""
+    ip = client_ip(request)
+    if ip_limiter.blocked(f"ip:{ip}"):
+        flash(request, "Too many failed attempts. Try again in 10 minutes.", "danger")
+        return RedirectResponse("/login", 303)
+    try:
+        data = _app_signer.loads(code, max_age=APP_CODE_SECONDS)
+    except BadSignature:  # also SignatureExpired
+        data = None
+    now = time.time()
+    for k, t in list(_app_codes_used.items()):
+        if now - t > APP_CODE_SECONDS * 2:
+            _app_codes_used.pop(k, None)
+    user = None
+    if (isinstance(data, dict) and code not in _app_codes_used and verifier
+            and hmac.compare_digest(_b64url_sha256(verifier), str(data.get("c", "")))):
+        _app_codes_used[code] = now
+        cand = db.get(User, int(data.get("u", 0) or 0))
+        if cand is not None and cand.is_active is not False:
+            user = login_user(request, db, cand.email, method="app-google")
+    if user is None:
+        ip_limiter.fail(f"ip:{ip}")
+        audit(db, "?", "login.denied", "app", "bad, used or expired app sign-in code", ip=ip)
+        db.commit()
+        flash(request, "The app sign-in expired or was already used. Sign in again.", "danger")
         return RedirectResponse("/login", 303)
     return after_login(request)
 

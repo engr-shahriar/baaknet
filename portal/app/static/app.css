@@ -14,7 +14,8 @@ body { background: var(--app-bg); }
 .bg-baak { background: linear-gradient(90deg, var(--baak), var(--baak-2)); }
 .btn-baak { background: var(--baak); color: #fff; border-color: var(--baak); }
 .btn-baak:hover, .btn-baak:focus { background: var(--baak-2); color: #fff; }
-.sidebar { background: var(--side-bg); border-right: 1px solid var(--line); min-height: calc(100vh - 56px); position: relative; }
+.sidebar { background: var(--side-bg); border-right: 1px solid var(--line); min-height: calc(100vh - 56px); }
+@media (min-width: 768px) { .sidebar { position: relative; } }
 .sidebar .nav-link { color: var(--side-link); padding: .45rem .75rem; border-radius: .4rem; display: block; font-size: .93rem; }
 .sidebar .nav-link:hover { background: var(--side-hover); }
 .sidebar .nav-link.active { background: var(--baak); color: #fff; }
@@ -34,7 +35,19 @@ body { background: var(--app-bg); }
 .stat { border-left-width: 4px !important; }
 .login-logo { font-size: 3rem; color: var(--baak); }
 pre { white-space: pre-wrap; word-break: break-all; }
-@media (max-width: 767px) { .sidebar { min-height: auto; border-right: 0; border-bottom: 1px solid var(--line); } }
+/* phones (also the Android app): the menu is an off-canvas panel, wide tables scroll sideways, compact navbar */
+@media (max-width: 767.98px) {
+  .sidebar.offcanvas-md { --bs-offcanvas-width: 290px; background: var(--side-bg); overflow-y: auto; padding-left: .5rem; padding-right: .5rem; }
+  main .table:not(.table-responsive table) { display: block; overflow-x: auto; white-space: nowrap; }
+  main.py-4 { padding-top: 1rem !important; }
+  .navbar .nb-logo { margin-right: .25rem; padding: 3px 7px 3px 6px; height: 36px; }
+  .nb-right .btn-sm { padding: .2rem .45rem; }
+  .nb-right { gap: .35rem !important; }
+  .nb-right .dropdown-toggle::after { display: none; }
+  .sutra-statusbar .sb-mem { display: none; }
+  .bell-menu { max-width: calc(100vw - 16px); }
+  .modal-dialog { margin: .5rem; }
+}
 .apply-list { max-height: 260px; overflow-y: auto; background: var(--list-bg); }
 .apply-item { cursor: pointer; margin: 0; }
 .apply-item:hover { background: var(--list-hover); }
@@ -169,3 +182,19 @@ pre { white-space: pre-wrap; word-break: break-all; }
 /* dashboard: Server widget */
 .sys-kv th { width: 8.5em; font-weight: 600; color: var(--bs-secondary-color); white-space: nowrap; }
 .sys-kv td { word-break: break-word; }
+
+/* phones / tablets / Android app: key bar under SSH, RDP and VNC sessions (3.4.0) */
+.sutra-keybar { flex: 0 0 auto; display: flex; gap: 3px; overflow-x: auto; background: #0d1117; padding: 3px 4px; border-top: 1px solid #30363d; scrollbar-width: none; }
+.sutra-keybar::-webkit-scrollbar { display: none; }
+.sutra-keybar button { flex: 0 0 auto; min-width: 2.4rem; height: 2.1rem; border: 1px solid #30363d; border-radius: 5px; background: #21262d;
+  color: #d8dee9; font: 600 .8rem ui-monospace, monospace; padding: 0 .45rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.sutra-keybar button:active { background: #30363d; }
+.sutra-keybar button.on { background: var(--baak-2); border-color: var(--baak-2); color: #fff; }
+.sutra-guac { position: relative; }
+.sutra-ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0; border: 0; padding: 0; resize: none; z-index: -1; }
+@media (max-width: 767.98px) {
+  .sutra-console { height: calc(100dvh - 56px - 1.5rem); min-height: 300px; }
+  .sutra-statusbar { flex-wrap: wrap; row-gap: 0; }
+  .sutra-sftp:not(.collapsed) { position: absolute; right: 0; top: 0; bottom: 0; width: min(92vw, 360px); z-index: 5; }
+  .sutra-ssh-main { position: relative; }
+}
