@@ -42,8 +42,9 @@
 </form></div></div>
 {% endif %}
 <div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
-  <input class="form-control" data-table-filter="#sutraHosts" placeholder="Search any text: name, address, protocol, group, description…" autofocus>
+  <input class="form-control" data-table-filter="#sutraHosts" placeholder="Search: name, address, protocol, group… (several values: separate with a comma, e.g. 10.0.0.5, 10.0.0.6)" autofocus>
   <span class="input-group-text small text-secondary" data-filter-count="#sutraHosts"></span></div>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-facets="#sutraHosts"><span class="text-secondary"><i class="bi bi-funnel"></i> Filter by</span></div>
 {% set can_groups = 'sutra.access.manage' in acc.perms %}{% set bulk_ok = (can_add or can_groups) and hosts %}
 {% if bulk_ok %}
 <form method="post" action="/sutra/hosts/bulk" id="sutraBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
@@ -58,15 +59,15 @@
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
 <div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="sutraHosts" data-sortable{% if bulk_ok %} data-bulk="#sutraBulk"{% endif %}>
-<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Address</th><th>Protocols</th><th>Groups</th><th>Active</th><th class="text-end" data-nosort>Connect</th></tr></thead><tbody>
+<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Address</th><th data-facet>Protocols</th><th data-facet>Groups</th><th data-facet>Active</th><th class="text-end" data-nosort>Connect</th></tr></thead><tbody>
 {% for h in hosts %}{% set prs = acc.protocols(h) %}
 <tr data-search="{{ h.description }} {{ h.protocol }}">
   {% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ h.id }}" aria-label="Select {{ h.name }}"></td>{% endif %}
   <td data-sort="{{ h.name }}"><a class="fw-semibold" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td><code>{{ h.address }}</code></td>
-  <td data-sort="{{ h.protocol }}">{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
-  <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
-  <td data-sort="{{ '%05d' % active.get(h.id, 0) }}">{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
+  <td data-sort="{{ h.protocol }}" data-facet="{{ prs|map('upper')|join('|') }}">{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
+  <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}" data-facet="{{ h.groups|map(attribute='name')|join('|') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
+  <td data-sort="{{ '%05d' % active.get(h.id, 0) }}" data-facet="{{ 'live session' if active.get(h.id) else 'no session' }}">{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
   <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ {'ssh':'terminal','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> {{ p|upper }}</a> {% endfor %}</td>
 </tr>
 {% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No hosts you can see yet.</td></tr>{% endfor %}

@@ -68,18 +68,70 @@ document.querySelectorAll('[data-sp-append]').forEach(btn => btn.addEventListene
   function save() { try { sessionStorage.setItem('navOpen', JSON.stringify(opened)); } catch (e) { /* private mode */ } }
 })();
 
-// Any-text search over a table: <input data-table-filter="#tableId">. Words must all match (row text + data-search).
+// Table search (3.16.0): <input data-table-filter="#tableId">.
+//  - several values: separate them with a comma, e.g. "web-01, web-02, 10.5.0." shows rows matching ANY of them;
+//    words inside one value must all match ("dhaka online"). Row text + its data-search attribute are searched.
+//  - per-column filters: a header cell <th data-facet> gets a drop-down with the column's values (from each
+//    cell's data-facet, "|" between several values, else the cell text) to tick one or more; a row must match one
+//    ticked value in every column that has ticks. The drop-downs go into [data-facets="#tableId"].
+// Search text and ticks are kept per page for the browser tab (sessionStorage).
 document.querySelectorAll('[data-table-filter]').forEach(inp => {
-  const table = document.querySelector(inp.dataset.tableFilter), count = document.querySelector('[data-filter-count="' + inp.dataset.tableFilter + '"]');
+  const sel = inp.dataset.tableFilter, table = document.querySelector(sel);
+  const count = document.querySelector('[data-filter-count="' + sel + '"]');
   if (!table) return;
   const rows = [...table.tBodies[0].rows].filter(r => !r.querySelector('td[colspan]'));
-  const run = () => {
-    const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean); let shown = 0;
-    rows.forEach(r => { const t = (r.textContent + ' ' + (r.dataset.search || '')).toLowerCase(); const ok = words.every(w => t.includes(w)); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
-    if (count) count.textContent = words.length ? shown + ' / ' + rows.length : rows.length + ' ' + (inp.dataset.unit || 'host(s)');
-    try { sessionStorage.setItem('filter:' + location.pathname, inp.value); } catch (e) { /* ignore */ }
+  const key = 'filter:' + location.pathname, fkey = 'facets:' + location.pathname;
+  const ths = [...table.tHead.rows[0].cells];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const cellVals = (r, i) => {
+    const td = r.cells[i]; if (!td) return [];
+    const raw = td.dataset.facet != null ? td.dataset.facet.split('|') : [td.innerText];
+    return raw.map(v => v.trim()).filter(Boolean);
   };
-  try { inp.value = sessionStorage.getItem('filter:' + location.pathname) || ''; } catch (e) { /* ignore */ }
+  let picked = {};
+  try { picked = JSON.parse(sessionStorage.getItem(fkey) || '{}') || {}; } catch (e) { picked = {}; }
+  const box = document.querySelector('[data-facets="' + sel + '"]');
+  const facets = ths.map((th, i) => th.hasAttribute('data-facet') ? i : -1).filter(i => i >= 0);
+  if (box) facets.forEach(i => {
+    const name = ths[i].innerText.trim(), counts = {};
+    rows.forEach(r => { const vs = cellVals(r, i); (vs.length ? vs : ['(none)']).forEach(v => { counts[v] = (counts[v] || 0) + 1; }); });
+    const vals = Object.keys(counts).sort((x, y) => x.localeCompare(y, undefined, {numeric: true}));
+    if (!vals.length) return;
+    picked[i] = (picked[i] || []).filter(v => counts[v]);
+    const dd = document.createElement('div'); dd.className = 'dropdown';
+    dd.innerHTML = '<button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">' +
+      esc(name) + ' <span class="badge text-bg-primary d-none"></span></button>' +
+      '<div class="dropdown-menu p-2 small" style="max-height:50vh;overflow:auto;min-width:14em">' +
+      (vals.length > 8 ? '<input class="form-control form-control-sm mb-2 facet-find" placeholder="find…">' : '') +
+      vals.map(v => '<label class="d-flex gap-2 align-items-center py-1 facet-opt" data-v="' + esc(v.toLowerCase()) + '"><input type="checkbox" class="form-check-input mt-0" value="' + esc(v) + '"' +
+        (picked[i].includes(v) ? ' checked' : '') + '><span class="flex-grow-1">' + esc(v) + '</span><span class="text-secondary">' + counts[v] + '</span></label>').join('') +
+      '<button type="button" class="btn btn-link btn-sm p-0 mt-1 facet-clear">clear</button></div>';
+    const badge = dd.querySelector('.badge');
+    const sync = () => { badge.textContent = picked[i].length; badge.classList.toggle('d-none', !picked[i].length);
+      dd.querySelector('button').classList.toggle('btn-outline-primary', !!picked[i].length); };
+    dd.addEventListener('change', e => { if (!e.target.matches('input[type=checkbox]')) return;
+      picked[i] = [...dd.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value); sync(); run(); });
+    dd.querySelector('.facet-clear').addEventListener('click', () => { dd.querySelectorAll('input[type=checkbox]').forEach(c => { c.checked = false; }); picked[i] = []; sync(); run(); });
+    const find = dd.querySelector('.facet-find');
+    if (find) find.addEventListener('input', () => { const q = find.value.toLowerCase(); dd.querySelectorAll('.facet-opt').forEach(o => { o.classList.toggle('d-none', !o.dataset.v.includes(q)); }); });
+    sync(); box.appendChild(dd);
+  });
+  function run() {
+    const alts = inp.value.toLowerCase().split(',').map(a => a.split(/\s+/).filter(Boolean)).filter(a => a.length);
+    let shown = 0;
+    rows.forEach(r => {
+      const t = (r.textContent + ' ' + (r.dataset.search || '')).toLowerCase();
+      let ok = !alts.length || alts.some(words => words.every(w => t.includes(w)));
+      if (ok) ok = facets.every(i => { const p = picked[i] || []; if (!p.length) return true;
+        const vs = cellVals(r, i); return (vs.length ? vs : ['(none)']).some(v => p.includes(v)); });
+      r.style.display = ok ? '' : 'none'; if (ok) shown++;
+    });
+    const active = alts.length || facets.some(i => (picked[i] || []).length);
+    if (count) count.textContent = active ? shown + ' / ' + rows.length : rows.length + ' ' + (inp.dataset.unit || 'host(s)');
+    try { sessionStorage.setItem(key, inp.value); sessionStorage.setItem(fkey, JSON.stringify(picked)); } catch (e) { /* ignore */ }
+    table.dispatchEvent(new Event('change', {bubbles: true}));   // bulk-select header box follows the shown rows
+  }
+  try { inp.value = sessionStorage.getItem(key) || ''; } catch (e) { /* ignore */ }
   inp.addEventListener('input', run); run();
 });
 
@@ -242,18 +294,18 @@ document.querySelectorAll('table[data-bulk]').forEach(table => {
   const visible = b => b.closest('tr').style.display !== 'none';
   const all = table.querySelector('input.bulk-all');
   function refresh() {
-    const n = boxes().filter(b => b.checked).length;
+    const n = boxes().filter(b => b.checked && visible(b)).length;   // rows hidden by the search do not count
     form.querySelectorAll('[data-bulk-count]').forEach(el => { el.textContent = n ? n + ' selected' : 'Tick rows to act on several at once'; });
     form.querySelectorAll('button[type=submit], button:not([type])').forEach(b => { b.disabled = !n; });
     if (all) { const v = boxes().filter(visible); all.checked = v.length > 0 && v.every(b => b.checked); all.indeterminate = !all.checked && v.some(b => b.checked); }
     const act = form.querySelector('select[name=action]');
     if (act) form.querySelectorAll('[data-bulk-for]').forEach(el => { el.classList.toggle('d-none', !el.dataset.bulkFor.split(' ').includes(act.value)); });
   }
-  table.addEventListener('change', e => { if (e.target.classList.contains('bulk-sel')) refresh(); });
+  table.addEventListener('change', e => { if (e.target === table || e.target.classList.contains('bulk-sel')) refresh(); });
   if (all) all.addEventListener('change', () => { boxes().filter(visible).forEach(b => { b.checked = all.checked; }); refresh(); });
   form.addEventListener('change', refresh);
   form.addEventListener('submit', e => {
-    const sel = boxes().filter(b => b.checked);
+    const sel = boxes().filter(b => b.checked && visible(b));
     const opt = form.querySelector('select[name=action]'), o = opt && opt.selectedOptions[0];
     if (!sel.length || (o && o.dataset.confirm && !confirm(o.dataset.confirm.replace('{n}', sel.length)))) { e.preventDefault(); return; }
     form.querySelectorAll('input[name=ids]').forEach(x => x.remove());

@@ -18,8 +18,9 @@
 </form></div></div>
 {% endif %}
 <div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
-  <input class="form-control" data-table-filter="#hostTable" placeholder="Search any text: name, IP, group, policy, agent version, status, hostname, OS…" autofocus>
+  <input class="form-control" data-table-filter="#hostTable" placeholder="Search: name, IP, group, policy, status, OS… (several values: separate with a comma, e.g. web-01, web-02)" autofocus>
   <span class="input-group-text small text-secondary" data-filter-count="#hostTable"></span></div>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-facets="#hostTable"><span class="text-secondary"><i class="bi bi-funnel"></i> Filter by</span></div>
 {% set bulk_ok = 'ruddho.hosts.manage' in perms or 'ruddho.access.manage' in perms %}
 {% if bulk_ok and hosts %}
 <form method="post" action="/ruddho/hosts/bulk" id="hostBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
@@ -32,23 +33,23 @@
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
 <div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="hostTable" data-sortable{% if bulk_ok %} data-bulk="#hostBulk"{% endif %}>
-<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Groups</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th>Policies</th><th>Last seen</th></tr></thead><tbody>
+<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th data-facet>Groups</th><th>IP</th><th data-facet>Agent</th><th data-facet>Rules</th><th data-facet>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th data-facet>Policies</th><th>Last seen</th></tr></thead><tbody>
 {% for h in hosts %}{% set st = h.last_status %}
 <tr data-search="{{ h.description }} {{ h.hostname }} {{ h.os_info }} {{ h.status }}">
   {% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ h.id }}" aria-label="Select {{ h.name }}"></td>{% endif %}
   <td data-sort="{{ h.name }}"><a class="fw-semibold" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
-  <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
+  <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}" data-facet="{{ h.groups|map(attribute='name')|join('|') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
   <td><code>{{ h.ip }}</code></td>
-  <td>{{ host_badge(h) }}</td>
-  <td>{{ sync_badge(h) }}</td>
-  <td>{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
+  <td data-facet="{{ 'awaiting agent' if h.status == 'pending' else h.status }}">{{ host_badge(h) }}</td>
+  <td data-facet="{{ '' if h.status == 'pending' else ('in sync' if h.applied_revision == h.desired_revision else 'pending change') }}">{{ sync_badge(h) }}</td>
+  <td data-facet="{{ ('yes' if st.has_input_drop else 'no') if st else '' }}">{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
   {% set ifs = st.interfaces if st and st.interfaces is defined else none %}
   <td data-sort="{{ '%05d' % (ifs|length) if ifs is not none else '' }}">{% if ifs is not none %}
     <span class="fw-semibold" title="{% for i in ifs %}{{ i.name }} ({{ i.state }}{{ ', virtual' if i.virtual }}){{ ': ' ~ i.ips|join(' ') if i.ips }}&#10;{% endfor %}">{{ ifs|length }}</span>
     {% set phys = ifs|rejectattr('virtual')|list %}{% if phys %}<div class="small text-secondary text-nowrap">{% for i in phys[:3] %}{{ i.name }}{{ '' if i.state == 'up' else ' (' ~ i.state ~ ')' }}{{ ', ' if not loop.last }}{% endfor %}{{ ' …' if phys|length > 3 }}</div>{% endif %}
     {% if ifs|length > phys|length %}<div class="small text-secondary">{{ ifs|length - phys|length }} virtual</div>{% endif %}
   {% elif h.agent_id %}<span class="text-secondary small" title="Needs agent 1.13.0 or newer (agents upgrade themselves)">-</span>{% endif %}</td>
-  <td data-sort="{{ h.assignments|map(attribute='profile.name')|join(', ') }}">{% for a in h.assignments %}<span class="badge bg-body-secondary text-body border{{ '' if a.active else ' text-decoration-line-through opacity-50' }}" {% if not a.active %}title="disabled"{% endif %}>{{ a.profile.name }}</span> {% endfor %}</td>
+  <td data-sort="{{ h.assignments|map(attribute='profile.name')|join(', ') }}" data-facet="{{ h.assignments|map(attribute='profile.name')|join('|') }}">{% for a in h.assignments %}<span class="badge bg-body-secondary text-body border{{ '' if a.active else ' text-decoration-line-through opacity-50' }}" {% if not a.active %}title="disabled"{% endif %}>{{ a.profile.name }}</span> {% endfor %}</td>
   <td class="small" data-sort="{{ h.last_seen.isoformat() if h.last_seen else '' }}">{{ h.last_seen|ts }}</td>
 </tr>
 {% else %}<tr><td colspan="10" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
