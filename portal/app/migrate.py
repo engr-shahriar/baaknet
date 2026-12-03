@@ -9,6 +9,9 @@ from .db import Base, engine
 
 ADDED_COLUMNS = {
     # table: {column: DDL type + default}
+    "br_host_commands": {
+        "script_name": "VARCHAR(64) NOT NULL DEFAULT ''",
+    },
     "users": {
         "superadmin_granted": "BOOLEAN NOT NULL DEFAULT 0",
         "password_hash": "VARCHAR(255) NULL",

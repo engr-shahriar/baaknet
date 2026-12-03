@@ -1,16 +1,39 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
-  <div><a href="/ruddho/hosts/{{ host.id }}" class="small">&larr; {{ host.name }}</a>
-  <h1 class="h4 mb-0"><i class="bi bi-terminal"></i> Run command <span class="text-secondary h6">{{ host.name }} ({{ host.ip }})</span></h1></div>
-  <div class="d-flex flex-wrap gap-2">
+  <div><a href="/ruddho/hosts/{{ host.id }}" class="small frame-hide">&larr; {{ host.name }}</a>
+  <h1 class="h4 mb-0 frame-hide">{% if mode == 'script' %}<i class="bi bi-file-earmark-play"></i> Run preset script{% else %}<i class="bi bi-terminal"></i> Run command{% endif %} <span class="text-secondary h6">{{ host.name }} ({{ host.ip }})</span></h1></div>
+  <div class="d-flex flex-wrap gap-2 frame-hide">
     {% for k, v in views.items() %}<a class="btn btn-sm btn-outline-secondary" href="/ruddho/hosts/{{ host.id }}/net/{{ k }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
   </div>
 </div>
 {% if not live %}<div class="alert alert-warning py-2 small">This host's agent runs {{ host.agent_version or 'no agent yet' }}; running commands needs agent 1.12.0 or newer (agents upgrade themselves within a poll interval).</div>{% endif %}
+{% if mode == 'script' %}
+<form method="post" action="/ruddho/hosts/{{ host.id }}/script" class="card card-body mb-3" id="cmdForm">{{ csrf_field() }}
+  {% if scripts %}
+  <label class="form-label small mb-1">Preset script (runs as <b>root</b> on {{ host.name }})</label>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <select name="script_id" class="form-select" style="max-width:32em" id="scriptSel" {% if not live %}disabled{% endif %}>
+      {% for sc in scripts %}<option value="{{ sc.id }}" data-desc="{{ sc.description }}" data-timeout="{{ sc.timeout }}" {% if last and last.script_name == sc.name %}selected{% endif %}>{{ sc.name }}</option>{% endfor %}</select>
+    <button class="btn btn-baak btn-sm ms-auto" {% if not live %}disabled{% endif %}><i class="bi bi-play-fill"></i> Run on {{ host.name }}</button>
+  </div>
+  <div class="form-text" id="scriptDesc"></div>
+  {% for sc in scripts %}<details class="small mt-1 script-body d-none" data-id="{{ sc.id }}"><summary class="text-secondary">Show the script</summary><pre class="mb-0 p-2 bg-body-tertiary border rounded small" style="max-height:30vh;overflow:auto">{{ sc.body }}</pre></details>{% endfor %}
+  {% else %}<p class="mb-0 small text-secondary">No preset script yet. {% if 'ruddho.scripts.manage' in perms %}<a href="/ruddho/scripts?new=1" target="_top">Add one</a>{% else %}Ask an administrator to add scripts under Baak Ruddho → Preset scripts.{% endif %}</p>{% endif %}
+</form>
+<script>
+(function () {
+  const sel = document.getElementById('scriptSel'); if (!sel) return;
+  const show = () => { const o = sel.selectedOptions[0];
+    document.getElementById('scriptDesc').textContent = (o.dataset.desc ? o.dataset.desc + ' · ' : '') + 'stops after ' + o.dataset.timeout + ' s';
+    document.querySelectorAll('.script-body').forEach(d => d.classList.toggle('d-none', d.dataset.id !== sel.value)); };
+  sel.addEventListener('change', show); show();
+})();
+</script>
+{% else %}
 <form method="post" action="/ruddho/hosts/{{ host.id }}/command" class="card card-body mb-3" id="cmdForm">{{ csrf_field() }}
   <label class="form-label small mb-1">Command (runs with <code>/bin/sh -c</code> as <b>root</b> on the host; pipes, <code>;</code> and several lines work)</label>
-  <textarea name="command" rows="3" class="form-control font-monospace" maxlength="8000" required autofocus placeholder="e.g. ss -tulpn | head -30" {% if not live %}disabled{% endif %}>{{ last.command if last and not focus else '' }}</textarea>
+  <textarea name="command" rows="3" class="form-control font-monospace" maxlength="8000" required autofocus placeholder="e.g. ss -tulpn | head -30" {% if not live %}disabled{% endif %}>{{ last.command if last and not focus and not last.script_name else '' }}</textarea>
   <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
     <label class="small text-secondary">Stop after</label>
     <select name="timeout" class="form-select form-select-sm w-auto">{% for t in [10, 30, 60, 120, 300, 600] %}<option value="{{ t }}" {% if t == 30 %}selected{% endif %}>{{ t }} s</option>{% endfor %}</select>
@@ -18,11 +41,12 @@
   </div>
   <div class="form-text">The agent picks the command up with its next sync (up to {{ poll }} s) and sends the output (stdout and stderr, at most 512 KB) when it finishes. Not interactive: commands that wait for input get no input. A command not picked up within 10 minutes (host offline) is dropped and never runs later. Every command is in the audit log and the host's events.</div>
 </form>
+{% endif %}
 {% for c in recent %}{% set st = state(c) %}
 <div class="card mb-2 cmd-card" data-id="{{ c.id }}" data-state="{{ st }}">
   <div class="card-header d-flex flex-wrap gap-2 align-items-center small py-1">
     <span class="fw-semibold">#{{ c.id }}</span>
-    <code class="text-break flex-grow-1" style="white-space:pre-wrap">{{ c.command }}</code>
+    {% if c.script_name %}<span class="flex-grow-1"><i class="bi bi-file-earmark-play"></i> script <b>{{ c.script_name }}</b></span>{% else %}<code class="text-break flex-grow-1" style="white-space:pre-wrap">{{ c.command }}</code>{% endif %}
     <span class="text-secondary">{{ c.requested_by }} · {{ c.requested_at|string|truncate(19, True, '') }} UTC</span>
     <span class="cmd-badge badge {{ {'done': 'text-bg-success' if c.exit_code == 0 else 'text-bg-danger', 'running': 'text-bg-info', 'waiting': 'text-bg-secondary', 'expired': 'text-bg-warning', 'lost': 'text-bg-warning'}[st] }}">
       {%- if st == 'done' %}exit {{ c.exit_code }}{% elif st == 'waiting' %}waiting for the agent{% elif st == 'running' %}running{% elif st == 'expired' %}not picked up (host offline?){% else %}no answer from the agent{% endif %}</span>
@@ -31,7 +55,7 @@
   <pre class="mb-0 p-3 small cmd-out" style="white-space:pre;overflow:auto;max-height:60vh">{% if st == 'done' %}{{ c.output or '(no output)' }}{% elif st in ('waiting', 'running') %}<span class="spinner-border spinner-border-sm"></span> {{ 'Waiting for the agent to pick it up…' if st == 'waiting' else 'Running on the host…' }}{% endif %}</pre>
   {% endif %}
 </div>
-{% else %}<p class="text-secondary small">No command has run on this host yet.</p>{% endfor %}
+{% else %}<p class="text-secondary small">{{ 'No preset script has run' if mode == 'script' else 'No command has run' }} on this host yet.</p>{% endfor %}
 {% endblock %}
 {% block scripts %}
 <script>

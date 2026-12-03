@@ -221,3 +221,9 @@ pre { white-space: pre-wrap; word-break: break-all; }
 /* dashboard: module colour on each module's cards (3.7.0) */
 .mod-card { border-left: 4px solid var(--mod); }
 .mod-card > .card-header .mod-name { color: var(--mod); font-weight: 700; text-transform: uppercase; font-size: .8rem; letter-spacing: .04em; }
+
+/* 3.13.0: pages shown in the host page popup (iframe) - content only */
+.in-frame nav.navbar, .in-frame aside.sidebar, .in-frame .frame-hide { display: none !important; }
+.in-frame main { flex: 0 0 100% !important; max-width: 100% !important; width: 100% !important; padding: .75rem 1rem !important; }
+.host-popup .modal-body { padding: 0; }
+.host-popup iframe { width: 100%; height: 78vh; border: 0; display: block; background: var(--bs-body-bg); }

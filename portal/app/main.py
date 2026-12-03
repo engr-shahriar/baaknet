@@ -54,6 +54,7 @@ if "ruddho" in config.modules:
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
         {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
         {"section": "ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
+        {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
         {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
     ])
 
@@ -119,7 +120,7 @@ def startup() -> None:
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
-    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")   # 3.13.0: the host page popup frames our own pages; other sites still cannot
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     return resp

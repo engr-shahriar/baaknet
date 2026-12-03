@@ -255,3 +255,10 @@ document.querySelectorAll('table[data-bulk]').forEach(table => {
   });
   refresh();
 });
+
+// 3.13.0: a page shown in the host page popup (iframe) - Esc closes the popup like it does outside the frame
+if (document.documentElement.classList.contains('in-frame')) {
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { try { window.parent.postMessage({baak: 'close-popup'}, location.origin); } catch (x) { /* ignore */ } }
+  });
+}

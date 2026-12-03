@@ -250,6 +250,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "iface_skipped": iface_rules_skipped(host),
         "agent_new": agent_outdated(host),
         "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
+        "can_script": "ruddho.scripts.run" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "remote": _remote_access(user, db, host),
     })
 
@@ -335,16 +336,46 @@ def host_net(hid: int, what: str, request: Request, user: User = Depends(current
 
 
 # ------------------------------------------------------------------ run a command on the host (3.10.0)
-def _command_host(db: Session, user: User, hid: int) -> Host:
-    """Run command needs the permission ruddho.hosts.command AND manage access to this host."""
-    if "ruddho.hosts.command" not in user_permissions(user):
-        raise PermissionDenied("Running commands on hosts needs the permission ruddho.hosts.command.")
+def _command_host(db: Session, user: User, hid: int, perm: str = "ruddho.hosts.command") -> Host:
+    """Run command needs ruddho.hosts.command (preset scripts: ruddho.scripts.run) AND manage access to this host.
+    perm "any" = either one (to read a result)."""
+    have = user_permissions(user)
+    ok = ({"ruddho.hosts.command", "ruddho.scripts.run"} & have) if perm == "any" else perm in have
+    if not ok:
+        raise PermissionDenied("This needs the permission " + ("ruddho.hosts.command or ruddho.scripts.run"
+                                                                if perm == "any" else perm) + " on your role.")
     return _host(db, hid, Access(user, db), need="manage")
+
+
+def _queue_command(db: Session, request: Request, user: User, host: Host, cmd: str, timeout: int, script: str = ""):
+    from ...models import HostCommand
+    c = HostCommand(host_id=host.id, command=cmd, timeout=timeout, requested_by=user.email, script_name=script)
+    db.add(c)
+    db.flush()
+    what = f"script '{script}'" if script else "command"
+    audit(db, user.email, "ruddho.host.script" if script else "ruddho.host.command", host.name,
+          f"#{c.id} {what} (timeout {timeout} s): {cmd[:2000]}", module="ruddho", ip=client_ip(request))
+    db.add(HostEvent(host=host, type="script" if script else "command", severity="info", actor=user.email,
+                     message=f"{'Script ' + repr(script) if script else 'Command'} #{c.id} pushed by {user.email}"
+                             + ("" if script else f": {cmd[:300]}"), details=cmd))
+    db.commit()
+    return c
+
+
+def script_command(body: str) -> str:
+    """What the agent runs for a preset script: the text itself with /bin/sh, or - when it starts with #! (bash,
+    python …) - written to a private temp file and executed with that interpreter."""
+    body = body.replace("\r\n", "\n")
+    if not body.startswith("#!"):
+        return body
+    tag = "BAAK_SCRIPT_" + secrets.token_hex(6)
+    return (f"f=$(mktemp /tmp/baak-script.XXXXXX) || exit 1\ncat > \"$f\" <<'{tag}'\n{body.rstrip(chr(10))}\n{tag}\n"
+            "chmod 700 \"$f\"; \"$f\"; rc=$?; rm -f \"$f\"; exit $rc")
 
 
 def _command_json(c) -> dict:
     from .agent_api import command_state
-    return {"id": c.id, "state": command_state(c), "command": c.command, "by": c.requested_by,
+    return {"id": c.id, "state": command_state(c), "command": c.command, "script": c.script_name, "by": c.requested_by,
             "at": c.requested_at.isoformat(timespec="seconds"), "rc": c.exit_code, "output": c.output,
             "done_at": c.done_at.isoformat(timespec="seconds") if c.done_at else None}
 
@@ -382,21 +413,117 @@ async def host_command_run(hid: int, request: Request, user: User = Depends(curr
         timeout = max(1, min(COMMAND_MAX_TIMEOUT, int(data.get("timeout") or 30)))
     except ValueError:
         timeout = 30
-    c = HostCommand(host_id=host.id, command=cmd, timeout=timeout, requested_by=user.email)
-    db.add(c)
-    db.flush()
-    audit(db, user.email, "ruddho.host.command", host.name, f"#{c.id} (timeout {timeout} s): {cmd[:2000]}",
-          module="ruddho", ip=client_ip(request))
-    db.add(HostEvent(host=host, type="command", severity="info", actor=user.email,
-                     message=f"Command #{c.id} pushed by {user.email}: {cmd[:300]}", details=cmd))
-    db.commit()
+    c = _queue_command(db, request, user, host, cmd, timeout)
     return RedirectResponse(f"/ruddho/hosts/{host.id}/command?c={c.id}", 303)
+
+
+@router.get("/hosts/{hid}/script")
+def host_script_page(hid: int, request: Request, c: int = 0, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    from ...models import HostCommand, RuddhoScript
+    from .agent_api import agent_supports_commands, command_state
+    host = _command_host(db, user, hid, "ruddho.scripts.run")
+    recent = db.scalars(select(HostCommand).where(HostCommand.host_id == host.id, HostCommand.script_name != "")
+                        .order_by(HostCommand.id.desc()).limit(25)).all()
+    return render(request, "ruddho/command.html", {
+        "mode": "script", "host": host, "recent": recent, "state": command_state, "views": NET_VIEWS, "focus": c,
+        "live": agent_supports_commands(host), "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
+        "last": recent[0] if recent else None,
+        "scripts": db.scalars(select(RuddhoScript).order_by(RuddhoScript.name)).all(),
+    })
+
+
+@router.post("/hosts/{hid}/script")
+async def host_script_run(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ...models import RuddhoScript
+    from .agent_api import agent_supports_commands
+    host = _command_host(db, user, hid, "ruddho.scripts.run")
+    data = await form_data(request)
+    sid = str(data.get("script_id", ""))
+    sc = db.get(RuddhoScript, int(sid)) if sid.isdigit() else None
+    if sc is None:
+        flash(request, "Choose a script.", "warning")
+        return RedirectResponse(f"/ruddho/hosts/{host.id}/script", 303)
+    if not agent_supports_commands(host):
+        flash(request, "This host's agent is older than 1.12.0 and cannot run scripts yet (it upgrades itself).", "warning")
+        return RedirectResponse(f"/ruddho/hosts/{host.id}/script", 303)
+    c = _queue_command(db, request, user, host, script_command(sc.body), sc.timeout, sc.name)
+    return RedirectResponse(f"/ruddho/hosts/{host.id}/script?c={c.id}", 303)
+
+
+# ------------------------------------------------------------------ preset scripts (3.13.0)
+SCRIPT_TIMEOUTS = (10, 30, 60, 120, 300, 600)
+
+
+@router.get("/scripts")
+def scripts_page(request: Request, edit: int = 0, new: int = 0, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    from ...models import RuddhoScript
+    perms = user_permissions(user)
+    if not {"ruddho.scripts.manage", "ruddho.scripts.run"} & perms:
+        raise PermissionDenied("Missing permission: ruddho.scripts.manage or ruddho.scripts.run")
+    can = "ruddho.scripts.manage" in perms
+    cur = db.get(RuddhoScript, edit) if edit and can else None
+    return render(request, "ruddho/scripts.html", {
+        "scripts": db.scalars(select(RuddhoScript).order_by(RuddhoScript.name)).all(), "can_manage": can,
+        "edit": cur if cur else ({"id": 0, "name": "", "description": "", "body": "", "timeout": 60} if new and can else None),
+        "timeouts": SCRIPT_TIMEOUTS,
+    })
+
+
+@router.post("/scripts")
+async def script_save(request: Request, user: User = Depends(require("ruddho.scripts.manage")),
+                      db: Session = Depends(get_db)):
+    from ...models import RuddhoScript
+    data = await form_data(request)
+    sid = str(data.get("id", "0"))
+    sc = db.get(RuddhoScript, int(sid)) if sid.isdigit() and int(sid) else None
+    if data.get("action") == "delete" and sc is not None:
+        log(db, request, user, "script.delete", sc.name)
+        db.delete(sc)
+        db.commit()
+        flash(request, f"Script '{sc.name}' deleted (earlier results on the hosts are kept).")
+        return back("/ruddho/scripts")
+    name = str(data.get("name", "")).strip()
+    body = str(data.get("body", "")).replace("\r\n", "\n").strip("\n")
+    back_to = f"/ruddho/scripts?edit={sc.id}" if sc else "/ruddho/scripts?new=1"
+    if not NAME_RE.match(name):
+        flash(request, "Script name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back(back_to)
+    if not body.strip() or len(body) > 60000:
+        flash(request, "The script is empty or longer than 60,000 characters.", "danger")
+        return back(back_to)
+    other = db.scalar(select(RuddhoScript).where(func.lower(RuddhoScript.name) == name.lower()))
+    if data.get("action") == "duplicate" and sc is not None:
+        sc = None   # save as a new script
+        other = db.scalar(select(RuddhoScript).where(func.lower(RuddhoScript.name) == name.lower()))
+    if other is not None and (sc is None or other.id != sc.id):
+        flash(request, f"Another script is already called '{name}'.", "danger")
+        return back(back_to)
+    try:
+        timeout = int(data.get("timeout") or 60)
+    except ValueError:
+        timeout = 60
+    timeout = timeout if timeout in SCRIPT_TIMEOUTS else 60
+    if sc is None:
+        sc = RuddhoScript(name=name, body=body, created_by=user.email)
+        db.add(sc)
+        act = "script.create"
+    else:
+        act = "script.edit"
+    sc.name, sc.description, sc.body, sc.timeout = name, str(data.get("description", "")).strip()[:255], body, timeout
+    sc.updated_by, sc.updated_at = user.email, utcnow()
+    db.flush()
+    log(db, request, user, act, name, body[:2000])
+    db.commit()
+    flash(request, f"Script '{name}' saved.")
+    return back("/ruddho/scripts")
 
 
 @router.get("/hosts/{hid}/command-state/{cid}")
 def host_command_state(hid: int, cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from ...models import HostCommand
-    host = _command_host(db, user, hid)
+    host = _command_host(db, user, hid, "any")
     c = db.get(HostCommand, cid)
     if c is None or c.host_id != host.id:
         raise PermissionDenied("Command not found.")

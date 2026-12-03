@@ -8,6 +8,8 @@
   {% if user %}<meta name="baak-user" content="{{ user.email }}">{% endif %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   {% block head %}{% endblock %}
+  <script>/* shown inside the host page's popup (an iframe): no navbar / sidebar, see .in-frame in app.css */
+    if (window.self !== window.top) document.documentElement.classList.add('in-frame');</script>
   <script>/* follow the OS light/dark setting when the user picked "system" */
     (function () { var r = document.documentElement; if (r.dataset.theme !== 'system') return;
       var m = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');

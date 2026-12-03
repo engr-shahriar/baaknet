@@ -364,6 +364,21 @@ class HostCommand(Base):
     done_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output: Mapped[str] = mapped_column(LongText, default="")
+    script_name: Mapped[str] = mapped_column(String(64), default="")   # 3.13.0: run from a preset script
+
+
+class RuddhoScript(Base):
+    """A preset script (3.13.0): written once by ruddho.scripts.manage, run on hosts by ruddho.scripts.run."""
+    __tablename__ = "br_scripts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    body: Mapped[str] = mapped_column(Text)
+    timeout: Mapped[int] = mapped_column(Integer, default=60)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(255), default="")
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ChangeRequest(Base):

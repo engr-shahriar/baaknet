@@ -9,11 +9,12 @@
     <input name="ip" class="form-control form-control-sm font-monospace" style="max-width:12em" required placeholder="IP address" aria-label="IP address">
     <button class="btn btn-sm btn-baak"><i class="bi bi-copy"></i> Create copy</button>
     <span class="small text-secondary">copies description, host groups, baseline and the {{ host.assignments|length }} policy(ies) in the same order; the new host gets its own agent</span></form></div>{% endif %}</div>
-  <div class="d-flex gap-2">
-    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
-    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/listing" target="_blank" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>
-    {% for k, v in net_views.items() %}<a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/net/{{ k }}" target="_blank" title="{{ v[2] }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
-    {% if can_command %}<a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/command" target="_blank" title="Run a shell command on the host as root and see its output"><i class="bi bi-terminal"></i> Run command</a>{% endif %}
+  <div class="d-flex flex-wrap gap-2 justify-content-end">{# 3.13.0: each tool opens in the popup below (Ctrl / middle click: new tab) #}
+    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/ruleset"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
+    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/listing" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>
+    {% for k, v in net_views.items() %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/net/{{ k }}" title="{{ v[2] }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
+    {% if can_script %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/script" title="Run one of the preset scripts (Baak Ruddho → Preset scripts) on this host"><i class="bi bi-file-earmark-play"></i> Run preset script</a>{% endif %}
+    {% if can_command %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/command" title="Run a shell command on the host as root and see its output"><i class="bi bi-terminal"></i> Run command</a>{% endif %}
     {% if can_apply_any and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all Baak Ruddho chains on this host?', 'arrow-repeat') }}{% endif %}
   </div>
 </div>
@@ -149,4 +150,30 @@ The agent keeps the last approved rules until it is approved. The policy list be
 </div></div></div>
 {% endif %}
 {% if gc %}{% include "ruddho/_grants.html" %}{% endif %}
+<div class="modal fade host-popup" id="hostPopup" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-centered"><div class="modal-content">
+  <div class="modal-header py-2"><h5 class="modal-title h6" id="hostPopupTitle"></h5>
+    <a class="btn btn-sm btn-link ms-auto" id="hostPopupTab" target="_blank" title="Open in a new tab"><i class="bi bi-box-arrow-up-right"></i></a>
+    <button type="button" class="btn-close ms-2" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body"><iframe id="hostPopupFrame" title="Output"></iframe></div>
+</div></div></div>
+<script>
+(function () {
+  const el = document.getElementById('hostPopup'), frame = document.getElementById('hostPopupFrame');
+  document.querySelectorAll('a[data-popup]').forEach(a => a.addEventListener('click', e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;   // new tab as before
+    e.preventDefault();
+    document.getElementById('hostPopupTitle').innerHTML = a.innerHTML + ' <span class="text-secondary small">{{ host.name }} ({{ host.ip }})</span>';
+    document.getElementById('hostPopupTab').href = a.href;
+    opening = true;
+    frame.src = a.href;
+    bootstrap.Modal.getOrCreateInstance(el).show();
+  }));
+  let opening = false;
+  el.addEventListener('shown.bs.modal', () => { opening = false; });
+  window.addEventListener('message', e => {   // Esc pressed inside the popup's page
+    if (e.origin === location.origin && e.data && e.data.baak === 'close-popup') bootstrap.Modal.getOrCreateInstance(el).hide();
+  });
+  el.addEventListener('hidden.bs.modal', () => { if (!opening) frame.src = 'about:blank'; });   // stops the page's polling
+})();
+</script>
 {% endblock %}
