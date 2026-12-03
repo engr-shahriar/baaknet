@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-cloud-download"></i> Baak Boraddo: API sources</h1>
+  {% if not edit %}<a class="btn btn-baak btn-sm" href="/boraddo/api?new=1"><i class="bi bi-plus-lg"></i> Add API source</a>{% endif %}
+</div>
+<p class="small text-secondary">The server pulls number data from another system (billing, CRM, switch …) on a schedule and updates the numbers.
+  Each source says where the records are in the answer and which field of a record fills which number field. Numbers are matched by their number
+  (a missing leading 0 is added); numbers outside the allowed prefixes, numbers waiting in a change request and values that do not validate are skipped.
+  Every change appears in the number's change history.</p>
+
+{% if not edit %}
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<thead><tr><th>Source</th><th>Every</th><th>Mode</th><th>Last run</th><th></th></tr></thead><tbody>
+{% for s in sources %}
+<tr><td><div class="fw-semibold">{{ s.name }} {% if not s.enabled %}<span class="badge text-bg-secondary">off</span>{% endif %}</div>
+    <div class="small text-secondary font-monospace text-break">{{ s.method }} {{ s.url }}</div></td>
+  <td class="small">{{ s.interval }} min</td>
+  <td class="small">{{ 'change request for approval' if s.mode == 'approval' else 'direct update' }}</td>
+  <td class="small">{% if s.last_run %}<span class="{{ 'text-success' if s.last_ok else 'text-danger' }}"><i class="bi bi-{{ 'check-circle' if s.last_ok else 'x-circle' }}"></i> {{ s.last_run|replace('T', ' ') }} UTC</span>
+    <div class="text-secondary">{{ s.last_msg }}</div>{% else %}<span class="text-secondary">not run yet</span>{% endif %}</td>
+  <td class="text-end text-nowrap">
+    <form method="post" action="/boraddo/api" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="run" class="btn btn-sm btn-outline-primary"><i class="bi bi-play"></i> Run now</button></form>
+    <a class="btn btn-sm btn-outline-secondary" href="/boraddo/api?edit={{ s.id }}"><i class="bi bi-pencil"></i> Edit</a>
+    <form method="post" action="/boraddo/api" class="d-inline" onsubmit="return confirm('Remove this API source? Numbers keep their values.')">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="delete" class="btn btn-sm btn-outline-danger" title="Remove"><i class="bi bi-trash"></i></button></form>
+  </td></tr>
+{% else %}<tr><td colspan="5" class="text-center text-secondary py-4">No API source yet. <a href="/boraddo/api?new=1">Add one</a>.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}
+{% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+<form method="post" action="/boraddo/api" class="card mb-3">{{ csrf_field() }}<input type="hidden" name="id" value="{{ edit.id }}">
+<div class="card-header">{{ 'Edit ' ~ edit.name if edit.id else 'New API source' }}</div>
+<div class="card-body row g-3">
+  <div class="col-md-4"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" value="{{ edit.name or '' }}" placeholder="e.g. Billing" maxlength="64" required></div>
+  <div class="col-md-2"><label class="form-label small">Method</label><select name="method" class="form-select form-select-sm">{% for m in ['GET', 'POST'] %}<option {% if edit.method == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label class="form-label small">Answer format</label><select name="format" class="form-select form-select-sm"><option value="json" {% if edit.format != 'csv' %}selected{% endif %}>JSON</option><option value="csv" {% if edit.format == 'csv' %}selected{% endif %}>CSV</option></select></div>
+  <div class="col-md-2"><label class="form-label small">Every (minutes)</label><input name="interval" type="number" min="1" max="10080" class="form-control form-control-sm" value="{{ edit.interval or 60 }}"></div>
+  <div class="col-md-2 d-flex align-items-end"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="enabled" id="apEn" {% if edit.enabled %}checked{% endif %}><label class="form-check-label small" for="apEn">Enabled</label></div></div>
+  <div class="col-12"><label class="form-label small">URL</label><input name="url" class="form-control form-control-sm font-monospace" value="{{ edit.url or '' }}" placeholder="https://billing.example.com/api/numbers?updated_since=…" required></div>
+  <div class="col-md-6"><label class="form-label small">Request headers (one per line)</label>
+    <textarea name="headers" rows="3" class="form-control form-control-sm font-monospace" placeholder="{{ '(saved: leave empty to keep them)' if edit.id and edit.headers else 'Authorization: Bearer <token>&#10;X-Api-Key: <key>' }}"></textarea>
+    {% if edit.id and edit.headers %}<div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="clear_headers" id="apClr"><label class="form-check-label small" for="apClr">Remove the saved headers</label></div>{% endif %}
+    <div class="form-text">Kept on the server and never shown again here (they usually hold a token).</div></div>
+  <div class="col-md-6"><label class="form-label small">Request body (POST only, e.g. JSON)</label><textarea name="body" rows="3" class="form-control form-control-sm font-monospace">{{ edit.body or '' }}</textarea></div>
+  <div class="col-md-4"><label class="form-label small">Records are at (JSON path)</label><input name="records" class="form-control form-control-sm font-monospace" value="{{ edit.records or '' }}" placeholder="e.g. data.items (empty = the top level)">
+    <div class="form-text">Dot path to the list of records. An object keyed by number also works (its key is <code>__key__</code>).</div></div>
+  <div class="col-md-4"><label class="form-label small">Number is in field</label><input name="number" class="form-control form-control-sm font-monospace" value="{{ edit.number or 'number' }}" placeholder="e.g. msisdn"></div>
+  <div class="col-md-4"><label class="form-label small">Mode</label><select name="mode" class="form-select form-select-sm">
+    <option value="direct" {% if edit.mode != 'approval' %}selected{% endif %}>Direct update (recorded as an approved request "api:…")</option>
+    <option value="approval" {% if edit.mode == 'approval' %}selected{% endif %}>Change request for the approvers</option></select></div>
+  <div class="col-12"><label class="form-label small mb-1">Field mapping: which field of a record fills each number field (dot paths allowed, e.g. <code>customer.name</code>; empty = not taken from this source)</label>
+    <div class="row g-2">{% for f in fields %}<div class="col-md-3 col-6"><div class="input-group input-group-sm"><span class="input-group-text" style="min-width:7.5em">{{ field_labels[f] }}</span>
+      <input name="map_{{ f }}" class="form-control font-monospace" value="{{ (edit.map or {}).get(f, '') }}"></div></div>{% endfor %}</div>
+    <div class="form-text">Status accepts Free / Prebooked / Allotted / Discontinued; dates YYYY-MM-DD or DD/MM/YYYY; Channel and Shortcode digits; Rate and Credit limit numbers.</div></div>
+  <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="skip_empty" id="apSkip" {% if edit.skip_empty %}checked{% endif %}><label class="form-check-label small" for="apSkip">An empty value in the source keeps the number's current value (off: it clears it)</label></div></div>
+  <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="verify_tls" id="apTls" {% if edit.verify_tls %}checked{% endif %}><label class="form-check-label small" for="apTls">Check the HTTPS certificate (switch off only for a self-signed source)</label></div></div>
+</div>
+<div class="card-footer d-flex gap-2 justify-content-end">
+  <a class="btn btn-outline-secondary btn-sm me-auto" href="/boraddo/api">Back</a>
+  <button name="action" value="test" class="btn btn-outline-primary btn-sm"><i class="bi bi-eye"></i> Test: fetch and show changes</button>
+  <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
+</div>
+</form>
+{% if preview %}
+<div class="card"><div class="card-header">Test result (nothing was saved)</div><div class="card-body small">
+  <p class="mb-2">{{ '{:,}'.format(preview.records) }} record(s) · {{ '{:,}'.format(preview.numbers) }} number(s) matched · <b>{{ '{:,}'.format(preview.changed) }} would change</b> ·
+    {{ '{:,}'.format(preview.unchanged) }} unchanged · {{ '{:,}'.format(preview.locked) }} in a pending request · {{ preview.problems|length }} problem(s)</p>
+  {% if preview.problems %}<ul class="mb-2">{% for p in preview.problems[:20] %}<li>{{ p }}</li>{% endfor %}{% if preview.problems|length > 20 %}<li>…</li>{% endif %}</ul>{% endif %}
+  {% if preview.sample %}<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Number</th><th>Change (first 20)</th></tr></thead><tbody>
+  {% for n, b, a, ch in preview.sample %}<tr><td class="font-monospace">{{ n }}</td><td>{% for k in ch %}<div><span class="text-secondary">{{ field_labels[k] }}:</span> {% if k == 'status' %}{{ status_labels.get(b[k]) }} → <b>{{ status_labels.get(a[k]) }}</b>{% else %}<span class="text-decoration-line-through text-secondary">{{ b[k] }}</span> <b>{{ a[k] or '(empty)' }}</b>{% endif %}</div>{% endfor %}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+</div></div>
+{% endif %}
+{% endif %}
+{% endblock %}

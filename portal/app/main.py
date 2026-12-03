@@ -73,11 +73,14 @@ if "sutra" in config.modules:
 if "boraddo" in config.modules:
     from .modules.boraddo import routes as boraddo_routes
     app.include_router(boraddo_routes.router)
+    from .modules.boraddo import api_routes as boraddo_api_routes
+    app.include_router(boraddo_api_routes.router)
     NAV.extend([
         {"section": "boraddo", "label": "Search & book", "url": "/boraddo", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "search"},
         {"section": "boraddo", "label": "Change requests", "url": "/boraddo/requests", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "check2-square"},
         {"section": "boraddo", "label": "Import / export CSV", "url": "/boraddo/transfer", "perm_any": ["boraddo.view", "boraddo.import"], "icon": "filetype-csv"},
         {"section": "boraddo", "label": "Prefixes & approvers", "url": "/boraddo/settings", "perm": "boraddo.settings", "icon": "sliders"},
+        {"section": "boraddo", "label": "API sources", "url": "/boraddo/api", "perm": "boraddo.settings", "icon": "cloud-download"},
     ])
 
 # ---- Administration (common to every module)

@@ -11,8 +11,8 @@
 </div>
 {% if 'system.view' in perms %}
 <div class="row g-3 mb-3" id="sysWidgets">
-<div class="col-12"><div class="card"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-server"></i> Server <span class="small text-secondary" id="sysHostname"></span></span>
+<div class="col-12"><div class="card mod-card mod-admin"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-server"></i> <span class="mod-name">Administration -</span> Server <span class="small text-secondary" id="sysHostname"></span></span>
   <span class="small text-secondary" id="sysAt" title="Updates every 15 seconds"><span class="spinner-border spinner-border-sm"></span></span></div>
 <div class="card-body small">
   <div id="sysErr" class="alert alert-warning py-2 d-none mb-2"></div>
@@ -37,8 +37,8 @@
     <tbody id="sysIfaces"><tr><td colspan="4" class="text-secondary">Loading…</td></tr></tbody></table></div></div>
   </div>
 </div></div></div>
-<div class="col-12"><div class="card"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-box-seam"></i> Docker <span class="small text-secondary" id="dkVer"></span></span>
+<div class="col-12"><div class="card mod-card mod-admin"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-box-seam"></i> <span class="mod-name">Administration -</span> Docker <span class="small text-secondary" id="dkVer"></span></span>
   <span class="d-flex gap-2 small"><span class="badge text-bg-success" id="dkRun" title="Running containers">… running</span><span class="badge text-bg-secondary" id="dkStop" title="Stopped containers">… stopped</span></span></div>
 <div class="card-body p-0">
   <div id="dkErr" class="alert alert-warning py-2 m-2 d-none small"></div>
@@ -53,8 +53,8 @@
 </div>
 {% endif %}
 {% if sutra %}
-<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-terminal"></i> Baakkalap <span class="small text-secondary">· remote access ({{ sutra.scope }})</span></span>
+<div class="card mb-3 mod-card mod-sutra"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-terminal"></i> <span class="mod-name">Baakkalap -</span> Remote access <span class="small text-secondary">({{ sutra.scope }})</span></span>
   <a class="btn btn-baak btn-sm" href="/sutra/console"><i class="bi bi-plus-lg"></i> New session</a></div>
 <div class="card-body"><div class="row g-2">{% for label, value, cls, icon, url in sutra.boxes %}
   <div class="col-6 col-md-4 col-xl"><a href="{{ url }}" class="text-decoration-none"><div class="border rounded p-2 h-100 border-{{ cls }}-subtle">
@@ -64,8 +64,8 @@
 </div></div>
 {% endif %}
 {% if boraddo %}
-<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-telephone-plus"></i> Baak Boraddo <span class="small text-secondary">· number pool</span></span>
+<div class="card mb-3 mod-card mod-boraddo"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-telephone-plus"></i> <span class="mod-name">Baak Boraddo -</span> Number pool</span>
   <span class="d-flex gap-2">{% if boraddo.pending %}<a class="btn btn-sm {{ 'btn-danger' if boraddo.approver else 'btn-outline-secondary' }}" href="/boraddo/requests"><i class="bi bi-hourglass-split"></i> {{ boraddo.pending }} pending{% if boraddo.mine %} ({{ boraddo.mine }} yours){% endif %}</a>{% endif %}
   <a class="btn btn-baak btn-sm" href="/boraddo"><i class="bi bi-search"></i> Search &amp; book</a></span></div>
 <div class="card-body">{% if not boraddo.pools %}<span class="text-secondary small">No prefix set yet{% if 'boraddo.settings' in perms %}: <a href="/boraddo/settings">add one</a>{% endif %}.</span>{% endif %}
@@ -100,8 +100,8 @@
 <div class="row g-3">
 {% for item in widgets %}{% set w = item.w %}{% set d = item.data %}
 <div class="{{ 'col-12' if w.width == 'full' else 'col-xl-6' }}">
-<div class="card h-100"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-{{ types[w.type][1] }}"></i> {{ w.title }} {% if w.scope and w.scope != 'all' %}<span class="small text-secondary">· {{ item.scope_label }}</span>{% endif %}</span>
+<div class="card h-100 mod-card mod-ruddho"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-{{ types[w.type][1] }}"></i> <span class="mod-name">Baak Ruddho -</span> {{ w.title[12:]|trim(' -·:') if w.title.lower().startswith('baak ruddho') else w.title }} {% if w.scope and w.scope != 'all' %}<span class="small text-secondary">· {{ item.scope_label }}</span>{% endif %}</span>
   {% if editing %}<span class="text-nowrap">
     {{ post_button('/dashboard/widgets/%d/up' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
     {{ post_button('/dashboard/widgets/%d/down' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}

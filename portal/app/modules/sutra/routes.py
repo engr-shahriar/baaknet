@@ -458,7 +458,8 @@ def console(request: Request, host: int = 0, protocol: str = "", user: User = De
                        .order_by(SutraCredential.name)).all()
     return render(request, "sutra/console.html", {
         "hosts": [{"id": h.id, "name": h.name, "address": h.address, "protocol": h.protocol,
-                   "protocols": acc.protocols(h), "description": h.description} for h in hosts],
+                   "protocols": acc.protocols(h), "description": h.description,
+                   "ports": {p: h.port_for(p) for p in acc.protocols(h)}} for h in hosts],
         "creds": [{"id": c.id, "name": c.name, "username": c.username, "kind": c.kind} for c in creds],
         "open_host": host, "open_protocol": protocol,
         "log_default": get_bool(db, "sutra_log_default") or get_bool(db, "sutra_log_force"),
@@ -489,9 +490,12 @@ async def guac_ticket(request: Request, user: User = Depends(current_user), db: 
         domain = domain or c.domain
         if c.kind == "password":
             password = vault.open_(user.id, user.email, c.secret_enc)
+    port = str(data.get("port", "")).strip()
+    if port and (not port.isdigit() or not 1 <= int(port) <= 65535):
+        return JSONResponse({"error": "port must be 1-65535"}, 400)
     sid = str(uuid.uuid4())  # the console knows its session id up front (idle timeout, showing it again)
     t = new_ticket({"user_id": user.id, "host_id": h.id, "protocol": protocol, "username": username,
-                    "password": password, "domain": domain, "sid": sid})
+                    "password": password, "domain": domain, "sid": sid, "port": int(port) if port else 0})
     return {"ticket": t, "session": sid}
 
 

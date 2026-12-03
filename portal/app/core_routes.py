@@ -575,6 +575,10 @@ SETTINGS_FORM = [
         ("sutra_sftp_max_mb", "Largest file moved through the SFTP browser (MB)", "number"),
         ("sutra_session_alert", "Email the session administrators (permission sutra.sessions.manage) when one user has this many sessions open at once (0 = off)", "number"),
     ]),
+    ("Hosts: Baak Ruddho and Baakkalap", [
+        ("host_sync", "One host list for both modules, matched by IP address (groups, policies and access stay separate per module)",
+         "choice:off=Off: each module has its own host list|names=Same IP = same name: a rename in one module follows in the other|full=Same names, and a host added in one module is added to the other"),
+    ]),
     ("Server monitor", [
         ("sys_alert_cpu", "Alert when CPU use (1-minute average) reaches (%, 0 = off)", "number"),
         ("sys_alert_mem", "Alert when memory use reaches (%, 0 = off)", "number"),
@@ -598,12 +602,14 @@ SETTINGS_FORM = [
 ]
 
 
-SECTION_MODULE = {"Agent monitoring": "ruddho", "Baakkalap: remote sessions": "sutra"}
+SECTION_MODULE = {"Agent monitoring": "ruddho", "Baakkalap: remote sessions": "sutra",
+                  "Hosts: Baak Ruddho and Baakkalap": "ruddho+sutra"}
 
 
 def settings_form() -> list:
     """Settings sections of the installed modules only (hidden sections keep their stored values)."""
-    return [(sec, fields) for sec, fields in SETTINGS_FORM if module_enabled(SECTION_MODULE.get(sec, "admin"))]
+    return [(sec, fields) for sec, fields in SETTINGS_FORM
+            if all(module_enabled(m) for m in SECTION_MODULE.get(sec, "admin").split("+"))]
 
 
 @router.get("/admin/settings")
@@ -613,8 +619,12 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
     for k in ("email_subject_template", "email_body_template"):
         values[k] = values[k] or SETTING_DEFAULTS[k]
     outbox = db.scalars(select(EmailOutbox).order_by(EmailOutbox.id.desc()).limit(10)).all()
+    try:
+        sync_skipped = json.loads(values.get("host_sync_skipped") or "[]")
+    except ValueError:
+        sync_skipped = []
     return render(request, "settings.html", {
-        "form": settings_form(), "values": values, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox,
     })
 

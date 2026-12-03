@@ -8,13 +8,15 @@ import re
 from sqlalchemy.orm import Session
 
 from ...core import get_int
-from .pool import (FIELDS, STATUS_LABELS, PoolError, clean_number, clean_value, fix_number, locked, prefix_of, prefixes,
+from .pool import (EXTRA, EXTRA_KEYS, FIELDS, STATUS_LABELS, PoolError, clean_number, clean_value, fix_number, locked, prefix_of, prefixes,
                    rows_for, values_of)
 
-HEADER = ["number", "status", "channel", "client", "by", "on", "shortcode", "remarks"]
+HEADER = ["number", "status", "channel", "client", "by", "on", "shortcode", "cdr_name", "rate", "date", "address", "credit_limit",
+          "history", "remarks"]
 _COLUMN = {"shortcode": "shortcode", "short code": "shortcode", "sc": "shortcode", "channel": "channel", "ch": "channel", "channel no": "channel", "channel number": "channel", "number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
            "client": "client", "client name": "client", "by": "status_by", "status by": "status_by", "user": "status_by",
-           "on": "status_on", "date": "status_on", "status date": "status_on", "date of status": "status_on",
+           "on": "status_on", "status date": "status_on", "status_on": "status_on", "date of status": "status_on",
+           **{name: e[0] for e in EXTRA for name in e[5]},   # 3.7.0: "date" is now the Date field (status date = "on")
            "remarks": "remarks", "remark": "remarks", "note": "remarks"}
 CLEAR = "-"   # a cell with only "-" empties that field; an empty cell keeps it
 
@@ -27,13 +29,14 @@ def export_rows(rows) -> str:
     for num, r in rows:
         v = values_of(r)
         w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["channel"], v["client"], v["status_by"], v["status_on"], v["shortcode"],
-                    v["remarks"], r.updated_by if r is not None else ""])
+                    *[v[k] for k in EXTRA_KEYS], v["remarks"], r.updated_by if r is not None else ""])
     return "﻿" + buf.getvalue()   # BOM: Excel opens UTF-8 (Bangla client names) correctly
 
 
 def template() -> str:
-    return "﻿" + ",".join(HEADER) + "\n09609000100,Allotted,1,Example Ltd,,2026-12-03,16234,contract 42\n" \
-                                         "9609000200-9609000209,Prebooked,,Example Ltd,,,,reserved for project X\n"
+    return "\ufeff" + ",".join(HEADER) + (
+        "\n09609000100,Allotted,1,Example Ltd,,2026-12-03,16234,EXAMPLE_LTD,0.45,2026-12-01,\"House 1, Road 2, Dhaka\",5000,,contract 42\n"
+        "9609000200-9609000209,Prebooked,,Example Ltd,,,,,,,,,,reserved for project X\n")
 
 
 def parse_import(db: Session, raw: bytes) -> dict:

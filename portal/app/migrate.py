@@ -49,6 +49,12 @@ ADDED_COLUMNS = {
     "boraddo_numbers": {
         "channel": "VARCHAR(32) NOT NULL DEFAULT ''",
         "shortcode": "VARCHAR(32) NOT NULL DEFAULT ''",
+        "cdr_name": "VARCHAR(128) NOT NULL DEFAULT ''",
+        "rate": "VARCHAR(32) NOT NULL DEFAULT ''",
+        "rec_date": "DATE NULL",
+        "address": "VARCHAR(255) NOT NULL DEFAULT ''",
+        "credit_limit": "VARCHAR(32) NOT NULL DEFAULT ''",
+        "history": "TEXT NULL",
     },
 }
 

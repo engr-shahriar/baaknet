@@ -7,11 +7,11 @@
   {% if prefix %}<a class="btn btn-outline-secondary btn-sm" href="/boraddo?p={{ prefix.prefix }}/{{ prefix.length }}&f1={{ number }}"><i class="bi bi-search"></i> Show in search{% if can_request and not lock %} to change it{% endif %}</a>{% endif %}
 </div>
 <div class="card mb-3"><div class="card-body"><dl class="row mb-0">
-  {% for k in fields if k != 'status' %}<dt class="col-sm-3">{{ field_labels[k] }}</dt><dd class="col-sm-9">{{ v[k] or '—' }}</dd>{% endfor %}
+  {% for k in fields if k != 'status' %}<dt class="col-sm-3">{{ field_labels[k] }}</dt><dd class="col-sm-9"{% if k in ("history", "address", "remarks") %} style="white-space:pre-line"{% endif %}>{{ v[k] or "—" }}</dd>{% endfor %}
   <dt class="col-sm-3">Prefix</dt><dd class="col-sm-9">{{ prefix.label() if prefix else 'not an allowed prefix any more' }}</dd>
   {% if row %}<dt class="col-sm-3">Last change</dt><dd class="col-sm-9 small">{{ row.updated_by }} · {{ row.updated_at|ts }}</dd>{% endif %}
 </dl></div></div>
-<h2 class="h6">History</h2>
+<h2 class="h6">Change history</h2>
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle">
 <thead><tr><th>Request</th><th>When</th><th>Requested by</th><th>Decision</th><th>Change</th></tr></thead><tbody>
 {% for req, b, a in history %}

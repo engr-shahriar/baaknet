@@ -162,13 +162,16 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         out["boraddo"] = {
             "numbers": [{"number": r.number, "prefix": r.prefix, "status": r.status, "client": r.client,
                          "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks, "channel": r.channel,
-                         "shortcode": r.shortcode,
+                         "shortcode": r.shortcode, "cdr_name": r.cdr_name, "rate": r.rate, "rec_date": _ts(r.rec_date),
+                         "address": r.address, "credit_limit": r.credit_limit, "history": r.history or "",
                          "updated_at": _ts(r.updated_at), "updated_by": r.updated_by}
                         # plain Free numbers are left out: the worker generates them again after a restore
                         for r in db.scalars(select(BoraddoNumber).where(
                             (BoraddoNumber.status != "free") | (BoraddoNumber.client != "") | (BoraddoNumber.remarks != "")
                             | (BoraddoNumber.channel != "") | (BoraddoNumber.shortcode != "") | (BoraddoNumber.status_by != "")
-                            | BoraddoNumber.status_on.isnot(None)).order_by(BoraddoNumber.number))],
+                            | BoraddoNumber.status_on.isnot(None) | (BoraddoNumber.cdr_name != "") | (BoraddoNumber.rate != "")
+                            | BoraddoNumber.rec_date.isnot(None) | (BoraddoNumber.address != "") | (BoraddoNumber.credit_limit != "")
+                            | ((BoraddoNumber.history != "") & BoraddoNumber.history.isnot(None))).order_by(BoraddoNumber.number))],
             "requests": [{**{k: _ts(getattr(q, k)) for k in ("created_at", "requested_by", "source", "status", "fields_json",
                                                              "requested_fields_json", "note", "count", "first_number",
                                                              "last_number", "decided_by", "decided_at", "decision_note")},
@@ -688,6 +691,10 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
         row.status, row.client, row.status_by = r.get("status", "free"), r.get("client", ""), r.get("status_by", "")
         row.remarks, row.updated_by = r.get("remarks", ""), r.get("updated_by", "")
         row.channel, row.shortcode = str(r.get("channel") or ""), str(r.get("shortcode") or "")
+        for k in ("cdr_name", "rate", "address", "credit_limit", "history"):
+            setattr(row, k, str(r.get(k) or ""))
+        rd = r.get("rec_date")
+        row.rec_date = dt.date.fromisoformat(rd[:10]) if rd else None
         on = r.get("status_on")
         row.status_on = dt.date.fromisoformat(on[:10]) if on else None
         row.updated_at = _dt(r.get("updated_at")) or utcnow()

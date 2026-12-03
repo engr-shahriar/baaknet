@@ -31,7 +31,7 @@
 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
   <span class="text-secondary">{{ s.describe() }}: {{ '{:,}'.format(res.pool) }} numbers —</span>
   {% for st in statuses %}<a class="badge {{ status_badges[st] }} text-decoration-none {% if s.filters.fs and s.filters.fs != st %}opacity-50{% endif %}" href="/boraddo?{{ qs(fs=st, page='') }}">{{ status_labels[st] }} {{ '{:,}'.format(res.counts[st]) }}</a>{% endfor %}
-  {% if s.filters.values()|select|list %}<span class="ms-2">Filtered: <b>{{ '{:,}'.format(res.total) }}</b> <a href="/boraddo?{{ qs(fn='', fs='', fch='', fc='', fb='', fo='', fsc='', fr='', page='') }}">clear filters</a></span>{% endif %}
+  {% if s.filters.values()|select|list %}<span class="ms-2">Filtered: <b>{{ '{:,}'.format(res.total) }}</b> <a href="/boraddo?{{ qs(page='', **clear_filters) }}">clear filters</a></span>{% endif %}
 </div>
 <form method="post" action="/boraddo/requests" id="bulk">{{ csrf_field() }}
 <input type="hidden" name="return_qs" value="{{ qs(page=res.page) }}">
@@ -41,7 +41,7 @@
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-table" id="numTable">
 <thead>
 <tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
-  <th>Number</th><th>Status</th><th>Channel</th><th>Client name</th><th>By</th><th>On</th><th>Shortcode</th><th>Remarks</th></tr>
+  <th>Number</th><th>Status</th><th>Channel</th><th>Client name</th><th>By</th><th>On</th><th>Shortcode</th>{% for k, label, kind, mx, fk, names in extra %}<th>{{ label }}</th>{% endfor %}<th>Remarks</th></tr>
 <tr class="bor-filters"><th></th>
   <th><input form="sform" name="fn" class="form-control form-control-sm font-monospace" value="{{ s.filters.fn }}" placeholder="filter"></th>
   <th><select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">
@@ -52,6 +52,7 @@
   <th><input form="sform" name="fb" class="form-control form-control-sm" value="{{ s.filters.fb }}" placeholder="filter"></th>
   <th><input form="sform" name="fo" class="form-control form-control-sm" value="{{ s.filters.fo }}" placeholder="YYYY-MM"></th>
   <th><input form="sform" name="fsc" class="form-control form-control-sm" value="{{ s.filters.fsc }}" placeholder="filter" inputmode="numeric" style="min-width:5em"></th>
+  {% for k, label, kind, mx, fk, names in extra %}<th><input form="sform" name="{{ fk }}" class="form-control form-control-sm" value="{{ s.filters[fk] }}" placeholder="{{ 'YYYY-MM' if kind == 'date' else 'filter' }}" style="min-width:{{ '5em' if kind in ('decimal', 'date') else '7em' }}"{% if kind == 'decimal' %} inputmode="decimal"{% endif %}></th>{% endfor %}
   <th><input form="sform" name="fr" class="form-control form-control-sm" value="{{ s.filters.fr }}" placeholder="filter"></th></tr>
 </thead><tbody>
 {% for num, r in res['items'] %}{% set lk = res.locked.get(num) %}
@@ -65,9 +66,10 @@
   <td class="small">{{ r.status_by if r else '' }}</td>
   <td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
   <td class="font-monospace">{{ r.shortcode if r else '' }}</td>
+  {% for k, label, kind, mx, fk, names in extra %}{% set v = (r[k] if r else '') or '' %}<td class="small{{ ' font-monospace text-end' if kind == 'decimal' }}{{ ' text-nowrap' if kind == 'date' }}"{% if k == 'history' and v|length > 60 %} title="{{ v }}"{% endif %}>{{ v|truncate(60, True, '…') if k == 'history' else v }}</td>{% endfor %}
   <td class="small">{{ r.remarks if r else '' }}</td>
 </tr>
-{% else %}<tr><td colspan="9" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="{{ 9 + extra|length }}" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
 </tbody></table></div></div>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
   <div class="d-flex align-items-center gap-2 small">
@@ -102,6 +104,11 @@
       <div class="col-md-9"><input name="status_on" type="date" class="form-control form-control-sm" data-set="set_status_on" value="{{ today }}"><div class="form-text">Not ticked: the approval date when the status changes.</div></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_shortcode" id="set_shortcode"><label class="form-check-label" for="set_shortcode">Shortcode</label></div></div>
       <div class="col-md-9"><input name="shortcode" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" maxlength="32" data-set="set_shortcode" placeholder="number, e.g. 16234 (empty + ticked = clear)"></div>
+      {% for k, label, kind, mx, fk, names in extra %}
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_{{ k }}" id="set_{{ k }}"><label class="form-check-label" for="set_{{ k }}">{{ label }}</label></div></div>
+      <div class="col-md-9">{% if k == 'history' %}<textarea name="{{ k }}" rows="2" class="form-control form-control-sm" maxlength="{{ mx }}" data-set="set_{{ k }}"></textarea>
+        {% else %}<input name="{{ k }}" {% if kind == 'date' %}type="date"{% endif %} class="form-control form-control-sm{{ ' font-monospace' if kind == 'decimal' }}" {% if kind == 'decimal' %}inputmode="decimal" placeholder="number, e.g. {{ '0.45' if k == 'rate' else '5000' }} (empty + ticked = clear)"{% else %}placeholder="empty + ticked = clear"{% endif %} maxlength="{{ mx }}" data-set="set_{{ k }}">{% endif %}</div>
+      {% endfor %}
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_remarks" id="set_remarks"><label class="form-check-label" for="set_remarks">Remarks</label></div></div>
       <div class="col-md-9"><textarea name="remarks" rows="2" class="form-control form-control-sm" data-set="set_remarks"></textarea></div>
       <div class="col-md-3 small text-secondary">Note to the approver</div>

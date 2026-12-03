@@ -42,7 +42,7 @@
   const sf = {
     host: $('#sfHost'), filter: $('#sfHostFilter'), protos: $('#sfProtos'), cred: $('#sfCred'), user: $('#sfUser'),
     pass: $('#sfPass'), domain: $('#sfDomain'), key: $('#sfKey'), passphrase: $('#sfPassphrase'),
-    sftp: $('#sfSftp'), log: $('#sfLog'), err: $('#sfErr'),
+    sftp: $('#sfSftp'), log: $('#sfLog'), err: $('#sfErr'), port: $('#sfPort'), portHelp: $('#sfPortHelp'),
   };
   D.creds.forEach(c => sf.cred.insertAdjacentHTML('beforeend',
     `<option value="${c.id}">${esc(c.name)} (${esc(c.username)}, ${c.kind === 'key' ? 'key' : 'password'})</option>`));
@@ -73,6 +73,7 @@
     const r = sf.protos.querySelector(`input[value="${pick}"]`);
     if (r) r.checked = true;
     syncFields();
+    setPort();
   }
   function syncFields() {
     const p = protocol(), c = credById(sf.cred.value);
@@ -85,7 +86,13 @@
   sf.filter.addEventListener('input', () => fillHosts());
   sf.host.addEventListener('change', () => renderProtos());
   sf.host.addEventListener('dblclick', () => $('#sfGo').click());
-  sf.protos.addEventListener('change', syncFields);
+  function setPort() {  // the host's port for the chosen protocol; may be changed for this session only
+    const h = hostById(sf.host.value), p = protocol(), d = h && h.ports ? h.ports[p] : '';
+    sf.port.value = d || '';
+    sf.port.placeholder = d || '';
+    sf.portHelp.textContent = d ? `host default ${d}` : '';
+  }
+  sf.protos.addEventListener('change', () => { syncFields(); setPort(); });
   sf.cred.addEventListener('change', syncFields);
 
   // hostId given (Hosts page button, Reconnect): that host is shown as chosen; "Change host" opens the list
@@ -117,9 +124,11 @@
     const fail = m => { sf.err.textContent = m; sf.err.classList.remove('d-none'); };
     if (!h) return fail('Choose a host.');
     if (!p) return fail('You may not open sessions to this host.');
-    if (p === 'ssh' && !cred && !sf.user.value.trim()) return fail('Enter a user name (or choose a saved credential).');
+    const port = sf.port.value.trim();
+    if (port && !(/^\d+$/.test(port) && +port >= 1 && +port <= 65535)) return fail('Port must be 1-65535.');
     const opts = { host: h, protocol: p, cred, username: sf.user.value.trim(), password: sf.pass.value, domain: sf.domain.value.trim(),
-      key: sf.key.value.trim(), passphrase: sf.passphrase.value, sftp: sf.sftp.checked, log: D.log_force || sf.log.checked };
+      key: sf.key.value.trim(), passphrase: sf.passphrase.value, sftp: sf.sftp.checked, log: D.log_force || sf.log.checked,
+      port: port && h.ports && +port !== h.ports[p] ? +port : 0 };
     sf.pass.value = sf.key.value = sf.passphrase.value = '';
     modal.hide();
     (p === 'ssh' ? openSsh : openGuac)(opts);
@@ -255,7 +264,7 @@
     ws.onopen = () => {
       if (!o.attach) {
         send({ t: 'auth', cred: o.cred, username: o.username, password: o.password, key: o.key, passphrase: o.passphrase,
-          log: o.log, sftp: o.sftp, cols: term.cols, rows: term.rows });
+          port: o.port || 0, log: o.log, sftp: o.sftp, cols: term.cols, rows: term.rows });
         o.password = o.key = o.passphrase = '';  // forget typed secrets in this page
       }
       ping = setInterval(() => send({ t: 'p' }), 25000);
@@ -265,7 +274,7 @@
       const m = JSON.parse(ev.data);
       if (m.t === 'status') {
         if (m.msg === 'connected') {
-          setState(s, 'live', 'connected');
+          setState(s, 'live', 'connected'); s.prompting = false;
           o.sid = m.session;
           if (m.address) o.host = { ...o.host, address: m.address, name: m.host || o.host.name };
           sb.textContent = `${m.login || o.username || (credById(o.cred) || {}).username || ''}@${o.host.address} · SSH · xterm-256color`;
@@ -288,6 +297,8 @@
         closedMsg = `Session ${m.status === 'idle' || m.status === 'killed' ? m.status + ': ' : 'ended: '}${m.msg}`;
         term.writeln(`\r\n\x1b[1;33m[${closedMsg}]\x1b[0m`); sb.textContent = closedMsg;
         ended(s, closedMsg, m.status === 'killed' || m.status === 'failed');
+      } else if (m.t === 'prompt') {  // the terminal asks for the login: send keys before the session is live
+        s.prompting = !!m.on; if (m.on) { doFit(); term.focus(); }
       } else if (m.t === 'sftp') sftp.reply(m);
     };
     ws.onclose = ev => {
@@ -302,7 +313,7 @@
       if (mods.ctrl || mods.alt) { mods.ctrl = mods.alt = false; s.pane.querySelectorAll('.sutra-keybar .on').forEach(b => b.classList.remove('on')); }
       return d;
     };
-    term.onData(d => { if (s.state === 'live') send({ t: 'i', d: withMods(d) }); });
+    term.onData(d => { if (s.state === 'live' || s.prompting) send({ t: 'i', d: withMods(d) }); });
     if (TOUCH) {
       const app = () => term.modes && term.modes.applicationCursorKeysMode;
       const SEQ = { esc: '\x1b', tab: '\t', up: () => (app() ? '\x1bOA' : '\x1b[A'), down: () => (app() ? '\x1bOB' : '\x1b[B'),
@@ -546,7 +557,7 @@
     else try {
       const fd = new FormData();
       Object.entries({ csrf_token: D.csrf, host: o.host.id, protocol: o.protocol, cred: o.cred, username: o.username,
-        password: o.password, domain: o.domain }).forEach(([k, v]) => fd.append(k, v ?? ''));
+        password: o.password, domain: o.domain, port: o.port || '' }).forEach(([k, v]) => fd.append(k, v ?? ''));
       o.password = '';
       const r = await fetch('/sutra/guac/ticket', { method: 'POST', body: fd, credentials: 'same-origin' });
       const j = await r.json().catch(() => ({}));

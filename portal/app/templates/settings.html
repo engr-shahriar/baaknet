@@ -24,6 +24,11 @@
   {% endif %}
   </div>
   {% endfor %}
+{% if section.startswith('Hosts:') %}
+  <div class="col-12 small text-body-secondary">Matched by the IP address (Baakkalap hosts with a DNS name are not matched). The first sync gives both modules Baak Ruddho's name.
+    With <i>full</i>, a Baak Ruddho host appears in Baakkalap as an SSH host (port 22), and a Baakkalap host appears in Baak Ruddho waiting for its agent (<i>Generate enrollment command</i> on its page). Deleting a host is never synced. The worker syncs every 20 seconds.
+    {% if sync_skipped %}<div class="alert alert-warning py-1 px-2 mt-2 mb-0"><b>Not synced:</b><ul class="mb-0">{% for x in sync_skipped %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}</div>
+{% endif %}
 {% if section == 'Notifications' %}
   <div class="col-12 small text-body-secondary">Placeholders for subject and body:
     <code>{app}</code> <code>{severity}</code> <code>{host}</code> <code>{ip}</code> <code>{hostname}</code>

@@ -26,11 +26,15 @@
       <div id="sfPicker"><input class="form-control form-control-sm mb-1" id="sfHostFilter" placeholder="Filter hosts…">
       <select class="form-select form-select-sm" id="sfHost" size="6" required></select></div></div>
     <div class="col-md-4"><label class="form-label small">Protocol</label>
-      <div id="sfProtos" class="d-flex flex-column gap-1"></div></div>
+      <div id="sfProtos" class="d-flex flex-column gap-1"></div>
+      <label class="form-label small mt-2 mb-1" for="sfPort">Port</label>
+      <input class="form-control form-control-sm" id="sfPort" type="number" min="1" max="65535" inputmode="numeric">
+      <div class="form-text" id="sfPortHelp"></div></div>
     <div class="col-md-6"><label class="form-label small">Login</label>
       <select class="form-select form-select-sm" id="sfCred"><option value="0">Type user name and password…</option></select>
       <div class="form-text"><a href="/sutra/credentials" target="_blank">Manage my saved credentials</a> (private to you)</div></div>
-    <div class="col-md-6"><label class="form-label small">User name</label><input class="form-control form-control-sm" id="sfUser" autocomplete="off"></div>
+    <div class="col-md-6"><label class="form-label small">User name <span class="text-secondary sf-ssh">(optional for SSH)</span></label><input class="form-control form-control-sm" id="sfUser" autocomplete="off"></div>
+    <div class="col-12 small text-secondary sf-ssh sf-typed">SSH: leave user name and / or password empty and the terminal asks for them (<i>login as:</i>, <i>password:</i>), like PuTTY.</div>
     <div class="col-md-6 sf-typed"><label class="form-label small">Password</label><input type="password" class="form-control form-control-sm" id="sfPass" autocomplete="new-password"></div>
     <div class="col-md-6 sf-typed sf-rdp"><label class="form-label small">Domain (RDP, optional)</label><input class="form-control form-control-sm" id="sfDomain"></div>
     <div class="col-md-12 sf-typed sf-ssh"><details><summary class="small">Use an SSH private key instead</summary>

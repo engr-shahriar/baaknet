@@ -19,7 +19,7 @@ from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, User, u
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from . import changes, csvio
-from .pool import (FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
+from .pool import (EXTRA, FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
                    Search, check_prefix, clean_number, clean_value, fix_number, locked, pool_counts, prefix_of,
                    prefixes, rows_for, save_prefixes, set_generated, stored_count, today, values_of, is_generated)
 
@@ -40,7 +40,7 @@ def _view(user: User = Depends(current_user)) -> User:
 
 def _ctx(extra: dict) -> dict:
     return {"status_labels": STATUS_LABELS, "status_badges": STATUS_BADGES, "statuses": STATUSES,
-            "field_labels": FIELD_LABELS, "fields": FIELDS, **extra}
+            "field_labels": FIELD_LABELS, "fields": FIELDS, "extra": EXTRA, **extra}
 
 
 def _search_from(params, pfx) -> tuple[Search | None, str]:
@@ -95,7 +95,7 @@ def search_page(request: Request, user: User = Depends(_view), db: Session = Dep
     perms = user_permissions(user)
     return render(request, "boraddo/search.html", _ctx({
         "prefixes": pfx, "s": s, "res": res, "error": err, "per_page": PER_PAGE,
-        "qs": (lambda **o: _query_string(s, **o)) if s else None,
+        "qs": (lambda **o: _query_string(s, **o)) if s else None, "clear_filters": {k: "" for k in FILTER_KEYS},
         "gen": (stored_count(db, s.prefix), s.prefix.size) if s and not is_generated(db, s.prefix) else None,
         "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
         "today": today().isoformat(),
@@ -399,7 +399,8 @@ async def settings_prefix(request: Request, user: User = Depends(require("boradd
             N = BoraddoNumber
             mine = [N.prefix == p.prefix, func.length(N.number) == p.length]
             plain = [N.status == "free", N.client == "", N.remarks == "", N.channel == "", N.shortcode == "",
-                     N.status_by == "", N.status_on.is_(None)]
+                     N.status_by == "", N.status_on.is_(None), N.cdr_name == "", N.rate == "", N.rec_date.is_(None),
+                     N.address == "", N.credit_limit == "", (N.history == "") | N.history.is_(None)]
             total = db.scalar(select(func.count()).select_from(N).where(*mine)) or 0
             empty = db.scalar(select(func.count()).select_from(N).where(*mine, *plain)) or 0
             used = total - empty

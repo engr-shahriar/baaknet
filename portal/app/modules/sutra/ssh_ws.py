@@ -1,12 +1,14 @@
 """SSH in the browser: xterm.js <-> WebSocket <-> asyncssh (PTY xterm-256color), with SFTP and a session log.
 
 Messages from the browser (text, JSON):
-  {"t": "auth", "cred": id | 0, "username", "password", "key", "passphrase", "log": bool, "sftp": bool, "cols", "rows"}
+  {"t": "auth", "cred": id | 0, "username", "password", "key", "passphrase", "port", "log": bool, "sftp": bool, "cols", "rows"}
+  (empty user name / password: the terminal asks for them, like PuTTY: "login as:" and "password:")
   {"t": "i", "d": "<keys>"}                 keyboard input
   {"t": "r", "cols": 120, "rows": 40}       terminal resized
   {"t": "close"}                            end the session (tab closed on purpose)
   {"t": "sftp", "id": n, "op": "ls" | "get" | "put" | "mkdir" | "rm" | "rmdir" | "rename" | "home", ...}
-To the browser: binary frames = terminal output; text JSON {"t": "status" | "error" | "closed" | "sftp", ...}.
+To the browser: binary frames = terminal output; text JSON {"t": "status" | "error" | "closed" | "sftp" | "prompt", ...}
+("prompt": {"on": true} while the terminal asks for the login, so the browser sends keys before the session is live).
 """
 from __future__ import annotations
 
@@ -53,9 +55,80 @@ def _creds(db, user: User, auth: dict) -> dict:
             out["key"], out["passphrase"] = secret, vault.open_(user.id, user.email, c.passphrase_enc)
         else:
             out["password"] = secret
-    if not out["username"]:
-        raise PermissionError("enter a user name or choose a saved credential")
     return out
+
+
+class _Abort(Exception):
+    """The user pressed Ctrl+C / Ctrl+D at a login prompt, or closed the tab."""
+
+
+async def _ask(ws: WebSocket, prompt: str, echo: bool, timeout: float = 120) -> str:
+    """Ask in the terminal (like PuTTY's "login as:"); returns the typed line. Ctrl+C / Ctrl+D abort."""
+    await ws.send_bytes(prompt.encode())
+    buf = ""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while True:
+        left = end - loop.time()
+        if left <= 0:
+            raise _Abort("no answer at the login prompt")
+        msg = await asyncio.wait_for(ws.receive(), left)
+        if msg.get("type") == "websocket.disconnect":
+            raise _Abort("tab closed")
+        try:
+            m = json.loads(msg.get("text") or "{}")
+        except ValueError:
+            continue
+        if m.get("t") == "close":
+            raise _Abort("tab closed")
+        if m.get("t") != "i":
+            continue
+        for ch in str(m.get("d", "")):
+            if ch in "\r\n":
+                await ws.send_bytes(b"\r\n")
+                return buf
+            if ch in "\x03\x04":
+                await ws.send_bytes(b"^C\r\n")
+                raise _Abort("login cancelled")
+            if ch in "\x7f\x08":
+                if buf:
+                    buf = buf[:-1]
+                    if echo:
+                        await ws.send_bytes(b"\x08 \x08")
+                continue
+            if ch == "\x1b" or ord(ch) < 32:
+                continue
+            if len(buf) < 512:
+                buf += ch
+                if echo:
+                    await ws.send_bytes(ch.encode())
+
+
+class _PromptClient(asyncssh.SSHClient):
+    """Asks for the password (or keyboard-interactive answers) in the terminal when none was given."""
+
+    def __init__(self, ws: WebSocket, label: str):
+        self.ws, self.label, self.tries = ws, label, 0
+
+    def password_auth_requested(self):
+        self.tries += 1
+        if self.tries > 3:
+            return None
+        return _ask(self.ws, f"{self.label}'s password: ", echo=False)
+
+    def kbdint_auth_requested(self):
+        return ""   # use the server's own prompts
+
+    def kbdint_challenge_received(self, name, instructions, lang, prompts):
+        self.tries += 1
+        if self.tries > 4:
+            return None
+
+        async def answers():
+            if instructions:
+                await self.ws.send_bytes(instructions.replace("\n", "\r\n").encode() + b"\r\n")
+            return [await _ask(self.ws, p or "Password: ", echo=bool(e)) for p, e in prompts]
+        return answers() if prompts else []
 
 
 async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) -> None:
@@ -78,7 +151,29 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
     want_sftp = bool(auth.get("sftp", True))
     cols, rows = max(20, int(auth.get("cols") or 120)), max(5, int(auth.get("rows") or 32))
 
-    opts = dict(username=cred["username"], port=host.ssh_port, connect_timeout=15, keepalive_interval=30,
+    port = host.ssh_port
+    try:
+        if auth.get("port"):
+            port = int(auth["port"])
+            if not 1 <= port <= 65535:
+                raise ValueError
+    except (TypeError, ValueError):
+        await _send(ws, t="error", msg="Port must be 1-65535.")
+        await ws.close(4400)
+        return
+    ask_login = not cred["password"] and not cred["key"]
+    if not cred["username"] or ask_login:
+        await _send(ws, t="prompt", on=True)
+    if not cred["username"]:
+        await _send(ws, t="status", msg=f"Connecting to {host.address}:{port} …")
+        try:
+            while not cred["username"]:
+                cred["username"] = (await _ask(ws, "login as: ", echo=True)).strip()
+        except (_Abort, asyncio.TimeoutError) as exc:
+            await _send(ws, t="error", msg=f"Not connected: {exc or 'no answer at the login prompt'}")
+            await ws.close(4400)
+            return
+    opts = dict(username=cred["username"], port=port, connect_timeout=15, keepalive_interval=30,
                 agent_path=None, known_hosts=None, preferred_auth="publickey,keyboard-interactive,password")
     if known_key:
         try:
@@ -96,16 +191,23 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
         opts["client_keys"] = None
     if cred["password"]:
         opts["password"] = cred["password"]
+    if ask_login:   # nothing saved or typed: the terminal asks, like PuTTY
+        opts["client_factory"] = lambda: _PromptClient(ws, f"{cred['username']}@{host.address}")
 
-    await _send(ws, t="status", msg=f"Connecting to {cred['username']}@{host.address}:{host.ssh_port} …")
+    await _send(ws, t="status", msg=f"Connecting to {cred['username']}@{host.address}:{port} …")
     try:
         conn = await asyncssh.connect(host.address, **opts)
+    except _Abort as exc:
+        await _send(ws, t="error", msg=f"Not connected: {exc}")
+        await ws.close(4400)
+        return
     except asyncssh.HostKeyNotVerifiable:
         await _send(ws, t="error", msg="The host key of this server CHANGED since the first connection. "
                                        "Possible man-in-the-middle. An admin can reset the key on the host page.")
         await ws.close(4403)
         return
     except asyncssh.PermissionDenied:
+        await _send(ws, t="prompt", on=False)
         await _send(ws, t="error", msg="Login failed: wrong user name, password or key.")
         await ws.close(4401)
         return
@@ -144,7 +246,7 @@ async def run_ssh(ws: WebSocket, user: User, host: SutraHost, client_ip: str) ->
             await _send(ws, t="status", msg=f"Warning: no session log, the log folder is not writable ({exc.strerror})")
         if logf:
             local, label = to_local(utcnow())
-            logf.write(f"# Baakkalap session log\n# host: {host.name} ({host.address}:{host.ssh_port})\n"
+            logf.write(f"# Baakkalap session log\n# host: {host.name} ({host.address}:{port})\n"
                        f"# user: {user.email} as {cred['username']}  from {client_ip}\n"
                        f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
             live.set_log(log_name)

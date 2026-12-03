@@ -496,6 +496,12 @@ class BoraddoNumber(Base):
     status_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # "on": date of the status
     channel: Mapped[str] = mapped_column(String(32), default="")      # channel number (digits), v3.1
     shortcode: Mapped[str] = mapped_column(String(32), default="")    # shortcode (digits), v3.2
+    cdr_name: Mapped[str] = mapped_column(String(128), default="")    # v3.7
+    rate: Mapped[str] = mapped_column(String(32), default="")         # decimal as text, v3.7
+    rec_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # the "Date" field, v3.7
+    address: Mapped[str] = mapped_column(String(255), default="")     # v3.7
+    credit_limit: Mapped[str] = mapped_column(String(32), default="")  # decimal as text, v3.7
+    history: Mapped[str] = mapped_column(Text, default="")            # free text, v3.7
     remarks: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(255), default="")   # "<requester> (approved by <approver>)"

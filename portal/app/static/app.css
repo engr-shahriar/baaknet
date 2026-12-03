@@ -217,3 +217,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .mod-group .nav-link:hover { background: var(--mod-soft); }
 .mod-group .nav-link.active { background: var(--mod); color: #fff; }
 .mod-group .nav-link.active i { color: #fff; }
+
+/* dashboard: module colour on each module's cards (3.7.0) */
+.mod-card { border-left: 4px solid var(--mod); }
+.mod-card > .card-header .mod-name { color: var(--mod); font-weight: 700; text-transform: uppercase; font-size: .8rem; letter-spacing: .04em; }

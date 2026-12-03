@@ -11,7 +11,7 @@ from ...config import config
 from ...core import audit, get_bool, get_int, get_setting, notify, queue_email, subject_matches_user
 from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, User, utcnow
 from ...rbac import user_permissions
-from .pool import (FIELD_LABELS, FIELDS, STATUS_LABELS, PoolError, locked, parse_date, prefix_of, prefixes, rows_for,
+from .pool import (FIELD_LABELS, FIELDS, STATUS_LABELS, PoolError, set_extra, locked, parse_date, prefix_of, prefixes, rows_for,
                    today, username, values_of)
 
 
@@ -197,6 +197,19 @@ def preview(db: Session, req: BoraddoRequest, limit: int = 1000) -> list[tuple]:
     return out
 
 
+def apply_values(row: BoraddoNumber, after: dict, who: str) -> None:
+    """Write the values of a number (after approval, or from an API source) to its row."""
+    row.status, row.client, row.status_by, row.remarks = (after["status"], after["client"], after["status_by"],
+                                                          after["remarks"])
+    row.channel, row.shortcode = after.get("channel", ""), after.get("shortcode", "")
+    set_extra(row, after)
+    try:
+        row.status_on = parse_date(after["status_on"])
+    except PoolError:
+        row.status_on = None
+    row.updated_at, row.updated_by = utcnow(), who[:255]
+
+
 def approve(db: Session, req: BoraddoRequest, user: User, fields: dict | None, note: str) -> int:
     if req.status != "pending":
         raise RequestError(f"Request #{req.id} is already {req.status}.")
@@ -221,14 +234,7 @@ def approve(db: Session, req: BoraddoRequest, user: User, fields: dict | None, n
             row = BoraddoNumber(number=it.number, prefix=p.prefix if p else it.number[:5])
             db.add(row)
             rows[it.number] = row
-        row.status, row.client, row.status_by, row.remarks = (after["status"], after["client"], after["status_by"],
-                                                              after["remarks"])
-        row.channel, row.shortcode = after.get("channel", ""), after.get("shortcode", "")
-        try:
-            row.status_on = parse_date(after["status_on"])
-        except PoolError:
-            row.status_on = None
-        row.updated_at, row.updated_by = utcnow(), who
+        apply_values(row, after, who)
         changed += 1
     req.status, req.decided_by, req.decided_at, req.decision_note = "approved", user.email, utcnow(), note.strip()[:2000]
     edited = req.fields != req.requested_fields

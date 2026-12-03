@@ -104,7 +104,7 @@ async def _read_instruction(reader: asyncio.StreamReader, parser: Parser, dec, p
 def _values(arg_names: list[str], host: SutraHost, protocol: str, t: dict) -> list[str]:
     v = {
         # WinBox: guacd talks VNC to the gateway's desktop (target_* / vnc_password), not to the router itself
-        "hostname": t.get("target_host") or host.address, "port": str(t.get("target_port") or host.port_for(protocol)),
+        "hostname": t.get("target_host") or host.address, "port": str(t.get("target_port") or t.get("port") or host.port_for(protocol)),
         "username": "" if t.get("target_host") else t.get("username", ""),
         "password": t.get("vnc_password") or t.get("password", ""), "domain": t.get("domain", ""),
         "security": host.rdp_security if protocol == "rdp" else "",
@@ -158,7 +158,7 @@ async def run_guac(ws: WebSocket, user: User, host: SutraHost, protocol: str, t:
     gw_id, guac_proto = "", protocol
     if protocol == "winbox":  # start WinBox on the gateway, then show its screen like a VNC session
         try:
-            gw = await winbox.start(host.address, host.port_for("winbox"), t.get("username", ""), t.get("password", ""),
+            gw = await winbox.start(host.address, int(t.get("port") or 0) or host.port_for("winbox"), t.get("username", ""), t.get("password", ""),
                                     int(t.get("width") or 1280), int(t.get("height") or 720))
         except winbox.WinboxError as exc:
             log.warning("winbox gateway: %s", exc)

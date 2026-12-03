@@ -64,6 +64,10 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
     "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
+    # Hosts shared by Baak Ruddho and Baakkalap (hostsync.py)
+    "host_sync": "names",                # off | names (same IP = same name) | full (names + add missing hosts both ways)
+    "host_sync_names": "{}",             # internal: last synced name per IP
+    "host_sync_skipped": "[]",           # internal: hosts the last sync could not match / add (shown in Settings)
     # Server monitor (container sysmon)
     "sys_alert_cpu": "80",               # alert when CPU (1-minute average) reaches this % (0 = off)
     "sys_alert_mem": "80",               # alert when memory use reaches this % (0 = off)
@@ -75,6 +79,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "boraddo_approvers": "role:Number Approver",  # who approves number changes (role:/group:/email:/domain: lines)
     "boraddo_self_approve": "false",     # may an approver approve their own request
     "boraddo_max_request": "10000",      # most numbers in one change request
+    "boraddo_api_sources": "[]",         # JSON list of API sources (modules/boraddo/apisync.py)
     "sutra_sftp_max_mb": "200",          # largest file moved through the SFTP browser            # push edited profiles to their hosts after N quiet minutes (0 = manual)
 }
 

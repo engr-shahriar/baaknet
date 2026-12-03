@@ -208,6 +208,11 @@ def main() -> None:
                     rotate_sutra_logs(db)
                 if "boraddo" in config.modules:
                     generate_pools(db)
+                    from .modules.boraddo.apisync import run_due
+                    run_due(db)
+                if "ruddho" in config.modules and "sutra" in config.modules:
+                    from .hostsync import sync as host_sync
+                    host_sync(db)
                 check_server(db)
                 auto_backup(db)
                 global _last_prune

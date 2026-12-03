@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -25,10 +26,22 @@ STATUS_BADGES = {"free": "text-bg-success", "prebooked": "text-bg-warning", "all
 _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "prebook": "prebooked", "pre-book": "prebooked",
                    "booked": "prebooked", "alloted": "allotted", "allot": "allotted", "allocated": "allotted",
                    "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
-FIELDS = ("status", "channel", "client", "status_by", "status_on", "shortcode", "remarks")
+# 3.7.0 fields, handled generically: (key, label, kind, max length, search filter key, CSV header names)
+EXTRA = (
+    ("cdr_name", "CDR name", "text", 128, "fcd", ("cdr name", "cdr_name", "cdr")),
+    ("rate", "Rate", "decimal", 32, "fra", ("rate",)),
+    ("rec_date", "Date", "date", 10, "fdt", ("date",)),
+    ("address", "Address", "text", 255, "fad", ("address", "addr")),
+    ("credit_limit", "Credit limit", "decimal", 32, "fcl", ("credit limit", "credit_limit", "creditlimit", "credit")),
+    ("history", "History", "text", 4000, "fhi", ("history",)),
+)
+EXTRA_KEYS = tuple(e[0] for e in EXTRA)
+EXTRA_KIND = {e[0]: e[2] for e in EXTRA}
+EXTRA_FILTER = {e[4]: e[0] for e in EXTRA}
+FIELDS = ("status", "channel", "client", "status_by", "status_on", "shortcode") + EXTRA_KEYS + ("remarks",)
 FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "On", "shortcode": "Shortcode",
-                "remarks": "Remarks"}
-FIELD_MAX = {"channel": 32, "shortcode": 32, "client": 255, "status_by": 128, "remarks": 2000}
+                **{e[0]: e[1] for e in EXTRA}, "remarks": "Remarks"}
+FIELD_MAX = {"channel": 32, "shortcode": 32, "client": 255, "status_by": 128, "remarks": 2000, **{e[0]: e[3] for e in EXTRA}}
 MAX_SUFFIX = 7          # digits after the prefix: at most 10 million numbers per prefix
 PER_PAGE = (50, 100, 250, 500)
 
@@ -173,19 +186,52 @@ def clean_value(field: str, v) -> str:
         if v and not v.isdigit():
             raise PoolError(f"{FIELD_LABELS[field].lower()} '{v}' must be a number (digits only)")
         return v[:32]
-    if field == "status_on":
+    if field == "status_on" or EXTRA_KIND.get(field) == "date":
         d = parse_date(v)
         return d.isoformat() if d else ""
+    if EXTRA_KIND.get(field) == "decimal":
+        s = re.sub(r"[\s,]", "", str(v or ""))
+        if not s:
+            return ""
+        try:
+            d = Decimal(s)
+        except InvalidOperation:
+            raise PoolError(f"{FIELD_LABELS[field].lower()} '{v}' must be a number (e.g. 0.45 or 5000)") from None
+        if not d.is_finite():
+            raise PoolError(f"{FIELD_LABELS[field].lower()} '{v}' must be a number")
+        out = format(d.normalize(), "f")
+        return out[:32]
+    if field == "history":
+        return re.sub(r"\r\n?", "\n", str(v or "")).strip()[:FIELD_MAX["history"]]
     return re.sub(r"[\r\n\t]+", " ", str(v or "")).strip()[:FIELD_MAX.get(field, 255)]
 
 
 def values_of(row: BoraddoNumber | None) -> dict:
     if row is None:
         return {"status": "free", "channel": "", "client": "", "status_by": "", "status_on": "", "shortcode": "",
-                "remarks": ""}
+                **{k: "" for k in EXTRA_KEYS}, "remarks": ""}
     return {"status": row.status, "channel": row.channel or "", "client": row.client or "", "status_by": row.status_by or "",
             "status_on": row.status_on.isoformat() if row.status_on else "", "shortcode": row.shortcode or "",
-            "remarks": row.remarks or ""}
+            **{k: extra_value(row, k) for k in EXTRA_KEYS}, "remarks": row.remarks or ""}
+
+
+def extra_value(row: BoraddoNumber, key: str) -> str:
+    v = getattr(row, key, None)
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.isoformat()[:10]
+    return v or ""
+
+
+def set_extra(row: BoraddoNumber, values: dict) -> None:
+    """Store the 3.7.0 fields of `values` (already cleaned strings) on a number row."""
+    for k in EXTRA_KEYS:
+        if k not in values:
+            continue
+        v = values[k]
+        if EXTRA_KIND[k] == "date":
+            setattr(row, k, dt.date.fromisoformat(v) if v else None)
+        else:
+            setattr(row, k, v or "")
 
 
 def rows_for(db: Session, numbers: list[str]) -> dict[str, BoraddoNumber]:
@@ -209,7 +255,7 @@ def locked(db: Session, numbers: list[str]) -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ search
-FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fsc", "fr")   # number, status, channel, client, by, on, shortcode, remarks
+FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fsc", "fr") + tuple(EXTRA_FILTER)   # number, status, channel, client, by, on, shortcode, remarks + 3.7.0 fields
 
 
 @dataclass
@@ -311,7 +357,7 @@ class Search:
     @property
     def free_can_pass(self) -> bool:
         f = self.filters
-        return f["fs"] in ("", "free") and not (f["fch"] or f["fc"] or f["fb"] or f["fo"] or f["fsc"] or f["fr"])
+        return f["fs"] in ("", "free") and not any(f[k] for k in FILTER_KEYS if k not in ("fn", "fs"))
 
     def row_passes(self, row: BoraddoNumber) -> bool:
         f = self.filters
@@ -326,6 +372,9 @@ class Search:
                 return False
         if f["fo"] and f["fo"] not in (row.status_on.isoformat() if row.status_on else ""):
             return False
+        for key, field in EXTRA_FILTER.items():
+            if f[key] and f[key].lower() not in extra_value(row, field).lower():
+                return False
         return True
 
     def result(self, db: Session):
@@ -379,6 +428,15 @@ class Search:
         if f["fo"]:
             lo, hi = _date_span(f["fo"])
             w += [N.status_on >= lo, N.status_on <= hi] if lo else [N.status_on.is_(None), N.status_on.isnot(None)]
+        for key, field in EXTRA_FILTER.items():
+            if not f[key]:
+                continue
+            col = getattr(N, field)
+            if EXTRA_KIND[field] == "date":
+                lo, hi = _date_span(f[key])
+                w += [col >= lo, col <= hi] if lo else [col.is_(None), col.isnot(None)]
+            else:
+                w.append(func.lower(col).like("%" + f[key].lower().replace("%", "").replace("_", "") + "%"))
         return w
 
     def _page_sql(self, db: Session, page: int, per: int) -> dict:
