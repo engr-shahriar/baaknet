@@ -3,7 +3,12 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <div><a href="/ruddho/hosts" class="small">&larr; Hosts</a>
-  <h1 class="h4 mb-0">{{ host.name }} <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small> {{ host_badge(host) }}</h1></div>
+  <h1 class="h4 mb-0">{{ host.name }} <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small> {{ host_badge(host) }}{% if 'ruddho.hosts.manage' in perms %} <button class="btn btn-sm btn-link p-0 align-baseline" data-bs-toggle="collapse" data-bs-target="#dupHost" title="New host with the same policies, groups and baseline"><i class="bi bi-copy"></i> Duplicate</button>{% endif %}</h1>
+  {% if 'ruddho.hosts.manage' in perms %}<div class="collapse mt-2" id="dupHost"><form method="post" action="/ruddho/hosts/{{ host.id }}/duplicate" class="d-flex flex-wrap gap-2 align-items-center">{{ csrf_field() }}
+    <input name="name" class="form-control form-control-sm" style="max-width:16em" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" placeholder="new host name" aria-label="New host name">
+    <input name="ip" class="form-control form-control-sm font-monospace" style="max-width:12em" required placeholder="IP address" aria-label="IP address">
+    <button class="btn btn-sm btn-baak"><i class="bi bi-copy"></i> Create copy</button>
+    <span class="small text-secondary">copies description, host groups, baseline and the {{ host.assignments|length }} policy(ies) in the same order; the new host gets its own agent</span></form></div>{% endif %}</div>
   <div class="d-flex gap-2">
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/listing" target="_blank" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>

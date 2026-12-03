@@ -185,3 +185,43 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
       .catch(err => APP.toast && APP.toast(`Download failed: ${err.message}`));
   });
 })();
+
+// Sortable tables (3.11.0): <table data-sortable id="...">. Click a header to sort, again to reverse.
+// A cell's data-sort wins over its text; IPv4 addresses and numbers sort by value. <th data-nosort> is fixed.
+// The last sort of each table is kept in this browser (localStorage, key sort:<table id>).
+(function () {
+  const ipv4 = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) ? s.split('.').reduce((a, o) => a * 256 + +o, 0) : null;
+  const key = td => (td ? (td.dataset.sort != null ? td.dataset.sort : td.innerText) : '').trim();
+  function cmp(a, b) {
+    const ia = ipv4(a), ib = ipv4(b);
+    if (ia != null && ib != null) return ia - ib;
+    if (a === '' && b !== '') return 1;     // empty cells last
+    if (b === '' && a !== '') return -1;
+    return a.localeCompare(b, undefined, {numeric: true, sensitivity: 'base'});
+  }
+  document.querySelectorAll('table[data-sortable]').forEach(table => {
+    const ths = [...table.tHead.rows[0].cells], body = table.tBodies[0];
+    const store = 'sort:' + (table.id || location.pathname);
+    function sortBy(col, dir, save) {
+      const rows = [...body.rows];
+      if (rows.length < 2 || rows.some(r => r.cells.length < ths.length)) return;   // "No hosts yet." row
+      rows.sort((x, y) => dir * cmp(key(x.cells[col]), key(y.cells[col])));
+      rows.forEach(r => body.appendChild(r));
+      ths.forEach((th, i) => {
+        th.setAttribute('aria-sort', i === col ? (dir > 0 ? 'ascending' : 'descending') : 'none');
+        const ic = th.querySelector('.sort-ic'); if (ic) ic.className = 'sort-ic bi ' + (i === col ? (dir > 0 ? 'bi-caret-up-fill' : 'bi-caret-down-fill') : 'bi-chevron-expand opacity-25');
+      });
+      if (save) { try { localStorage.setItem(store, col + ':' + dir); } catch (e) { /* ignore */ } }
+    }
+    ths.forEach((th, i) => {
+      if (th.hasAttribute('data-nosort')) return;
+      th.style.cursor = 'pointer'; th.style.whiteSpace = 'nowrap'; th.title = th.title || 'Sort';
+      th.insertAdjacentHTML('beforeend', ' <i class="sort-ic bi bi-chevron-expand opacity-25"></i>');
+      th.addEventListener('click', () => sortBy(i, th.getAttribute('aria-sort') === 'ascending' ? -1 : 1, true));
+    });
+    try {
+      const s = (localStorage.getItem(store) || '').split(':');
+      if (s.length === 2 && ths[+s[0]] && !ths[+s[0]].hasAttribute('data-nosort')) sortBy(+s[0], +s[1] < 0 ? -1 : 1, false);
+    } catch (e) { /* ignore */ }
+  });
+})();

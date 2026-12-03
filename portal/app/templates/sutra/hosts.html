@@ -44,15 +44,15 @@
 <div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
   <input class="form-control" data-table-filter="#sutraHosts" placeholder="Search any text: name, address, protocol, group, description…" autofocus>
   <span class="input-group-text small text-secondary" data-filter-count="#sutraHosts"></span></div>
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="sutraHosts">
-<thead><tr><th>Name</th><th>Address</th><th>Protocols</th><th>Groups</th><th>Active</th><th class="text-end">Connect</th></tr></thead><tbody>
+<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="sutraHosts" data-sortable>
+<thead><tr><th>Name</th><th>Address</th><th>Protocols</th><th>Groups</th><th>Active</th><th class="text-end" data-nosort>Connect</th></tr></thead><tbody>
 {% for h in hosts %}{% set prs = acc.protocols(h) %}
 <tr data-search="{{ h.description }} {{ h.protocol }}">
-  <td><a class="fw-semibold" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
+  <td data-sort="{{ h.name }}"><a class="fw-semibold" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td><code>{{ h.address }}</code></td>
-  <td>{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
-  <td>{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
-  <td>{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
+  <td data-sort="{{ h.protocol }}">{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
+  <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
+  <td data-sort="{{ '%05d' % active.get(h.id, 0) }}">{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
   <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ {'ssh':'terminal','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> {{ p|upper }}</a> {% endfor %}</td>
 </tr>
 {% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No hosts you can see yet.</td></tr>{% endfor %}

@@ -120,6 +120,46 @@ async def host_create(request: Request, user: User = Depends(require("ruddho.hos
     return back(f"/ruddho/hosts/{host.id}")
 
 
+@router.post("/hosts/{hid}/duplicate")
+async def host_duplicate(hid: int, request: Request, user: User = Depends(require("ruddho.hosts.manage")),
+                         db: Session = Depends(get_db)):
+    """New host with the same description, host groups, baseline and policies (same order, on/off, same frozen
+    rule versions) as an existing one (3.11.0). It gets its own enrollment command; nothing of the agent is copied."""
+    import ipaddress
+    data = await form_data(request)
+    acc = Access(user, db)
+    src = _host(db, hid, acc)
+    name, ip = str(data.get("name", "")).strip(), str(data.get("ip", "")).strip()
+    if not NAME_RE.match(name):
+        flash(request, "Host name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back(f"/ruddho/hosts/{hid}")
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        flash(request, f"'{ip}' is not a valid IP address.", "danger")
+        return back(f"/ruddho/hosts/{hid}")
+    if db.scalar(select(Host).where(Host.name == name)):
+        flash(request, "A host with that name already exists.", "danger")
+        return back(f"/ruddho/hosts/{hid}")
+    host = Host(name=name, ip=ip, description=src.description, created_by=user.email,
+                baseline_drop=src.baseline_drop, base_established=src.base_established,
+                base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True)
+    host.groups = list(src.groups)
+    for a in sorted(src.assignments, key=lambda x: (x.position, x.id)):
+        host.assignments.append(HostProfile(profile=a.profile, position=a.position, enabled=a.enabled,
+                                            applied_version=a.applied_version, snapshot_json=a.snapshot_json,
+                                            applied_by=user.email, applied_at=utcnow()))
+    token = new_enroll_token(host)
+    db.add(host)
+    db.flush()
+    log(db, request, user, "host.duplicate", name, f"{ip}, copy of {src.name} ({len(host.assignments)} policy(ies))")
+    db.commit()
+    request.session[f"enroll_{host.id}"] = token
+    flash(request, f"Host {name} created as a copy of {src.name}: {len(host.assignments)} policy(ies), "
+                   f"{len(host.groups)} group(s), same baseline. Run the enrollment command on it to install the agent.")
+    return back(f"/ruddho/hosts/{host.id}")
+
+
 def _host(db, hid, acc: Access | None = None, need: str = "view") -> Host:
     """Load a host and check the caller's access: need = view | manage | apply_any."""
     host = db.get(Host, hid)
@@ -561,6 +601,55 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
     return back(f"/ruddho/profiles/{p.id}")
 
 
+RULE_COPY_FIELDS = ("table_name", "chain", "src", "sport", "dst", "protocol", "dport", "in_iface", "out_iface",
+                    "rule_date", "reference")
+
+
+def _unique_slug(db: Session, name: str) -> str:
+    """Slug for a new policy; when the name's slug is taken (long names share the first characters) add _2, _3 …"""
+    from .rules import SLUG_MAX
+    base = make_slug(name)
+    taken = set(db.scalars(select(Profile.slug)))
+    if base not in taken:
+        return base
+    for n in range(2, 1000):
+        cand = f"{base[:SLUG_MAX - len(str(n)) - 1].rstrip('_')}_{n}"
+        if cand not in taken:
+            return cand
+    raise RuleError("No free chain id for this name: choose a different name.")
+
+
+@router.post("/profiles/{pid}/duplicate")
+async def profile_duplicate(pid: int, request: Request, user: User = Depends(require("ruddho.profiles.create")),
+                            db: Session = Depends(get_db)):
+    """New policy with the same description and rules (3.11.0). Not applied to any host, no editors copied."""
+    data = await form_data(request)
+    src = _profile(db, pid, Access(user, db))
+    name = str(data.get("name", "")).strip()
+    if not NAME_RE.match(name):
+        flash(request, "Policy name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back(f"/ruddho/profiles/{pid}")
+    if db.scalar(select(Profile).where(func.lower(Profile.name) == name.lower())):
+        flash(request, f"A policy called '{name}' already exists.", "danger")
+        return back(f"/ruddho/profiles/{pid}")
+    try:
+        slug = _unique_slug(db, name)
+    except RuleError as exc:
+        flash(request, str(exc), "danger")
+        return back(f"/ruddho/profiles/{pid}")
+    p = Profile(name=name, slug=slug, description=src.description, created_by=user.email, updated_by=user.email)
+    for r in src.rules:
+        p.rules.append(ProfileRule(position=r.position, created_by=user.email,
+                                   **{k: getattr(r, k) for k in RULE_COPY_FIELDS}))
+    db.add(p)
+    db.flush()
+    log(db, request, user, "profile.duplicate", name, f"copy of '{src.name}' ({len(src.rules)} rule(s))")
+    db.commit()
+    flash(request, f"Policy '{name}' created as a copy of '{src.name}' with {len(src.rules)} rule(s). "
+                   "It is not applied to any host yet.")
+    return back(f"/ruddho/profiles/{p.id}")
+
+
 def _profile(db, pid, acc: Access | None = None) -> Profile:
     p = db.get(Profile, pid)
     if p is None or (acc is not None and not acc.can_view_profile(p)):
@@ -671,6 +760,19 @@ async def rule_action(pid: int, rid: int, action: str, request: Request,
         return back(f"/ruddho/profiles/{pid}")
     if action == "delete":
         p.rules.remove(rule)
+    elif action == "duplicate":   # 3.11.0: the copy goes right below the original
+        ordered = list(p.rules)
+        copy = ProfileRule(created_by=user.email, **{k: getattr(rule, k) for k in RULE_COPY_FIELDS})
+        ordered.insert(ordered.index(rule) + 1, copy)
+        p.rules.append(copy)
+        for k, r in enumerate(ordered, 1):
+            r.position = k
+        db.flush()
+        flash(request, "Rule duplicated below the original. Edit the copy (highlighted).")
+        bump_profile(p, user)
+        log(db, request, user, "rule.duplicate", p.name, f"rule {rid} -> {copy.id}")
+        db.commit()
+        return back(f"/ruddho/profiles/{pid}?edit={copy.id}#ruleForm")
     elif action in ("up", "down"):
         ordered = list(p.rules)
         i = ordered.index(rule)
