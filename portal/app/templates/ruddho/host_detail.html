@@ -69,7 +69,16 @@ The agent keeps the last approved rules until it is approved. The policy list be
       <dt class="col-5">Last change by</dt><dd class="col-7">{{ host.last_change_by or '-' }}</dd>
     </dl>
   </div></div></div>
-  <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex justify-content-between"><span>Applied whitelist policies</span><span class="small text-secondary">first = evaluated first</span></div>
+  <div class="col-lg-7"><div class="card h-100"><div class="card-header d-flex justify-content-between align-items-center gap-2"><span>Applied whitelist policies</span>
+    <span class="d-flex align-items-center gap-2"><span class="small text-secondary">first = evaluated first</span>
+    {% if 'ruddho.profiles.create' in perms and can_apply_any %}<button class="btn btn-sm btn-outline-primary frame-hide" type="button" data-bs-toggle="collapse" data-bs-target="#newPolicyBox" title="Create a new whitelist policy, add its rules, and apply it on this host"><i class="bi bi-plus-lg"></i> Add new policy</button>{% endif %}</span></div>
+  {% if 'ruddho.profiles.create' in perms and can_apply_any %}<div class="collapse" id="newPolicyBox"><form method="post" action="/ruddho/profiles" class="p-3 border-bottom row g-2 align-items-end">{{ csrf_field() }}
+    <input type="hidden" name="for_host" value="{{ host.id }}">
+    <div class="col-md-5"><label class="form-label small mb-1">New policy name</label><input name="name" class="form-control form-control-sm" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" placeholder="e.g. {{ host.name }}-SSH"></div>
+    <div class="col-md-5"><label class="form-label small mb-1">Description</label><input name="description" class="form-control form-control-sm" maxlength="255" placeholder="optional"></div>
+    <div class="col-md-2"><button class="btn btn-baak btn-sm w-100"><i class="bi bi-plus-lg"></i> Create</button></div>
+    <div class="col-12 form-text">Next you add its rules on the policy page, then one click applies it on {{ host.name }} (added at the end of this list).</div>
+  </form></div>{% endif %}
   <div class="card-body p-0">
     <table class="table table-sm mb-0 align-middle"><tbody>
     {% for a in host.assignments %}

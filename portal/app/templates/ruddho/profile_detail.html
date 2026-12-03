@@ -20,6 +20,13 @@
   </div>
 </div>
 {% if not can_edit %}<div class="alert alert-secondary small"><i class="bi bi-lock"></i> Read only: you are not an editor of this policy.</div>{% endif %}
+{% if for_host %}<div class="alert alert-info d-flex flex-wrap align-items-center gap-2" id="forHost"><i class="bi bi-hdd-network"></i>
+  <span class="flex-grow-1">Created for host <a href="/ruddho/hosts/{{ for_host.id }}" class="fw-semibold">{{ for_host.name }}</a> ({{ for_host.ip }}).
+  {% if p.rules %}When the rules are ready, apply it there.{% else %}Add its whitelist rules below first.{% endif %}</span>
+  {% if p.rules and p.enabled %}<form method="post" action="/ruddho/profiles/{{ p.id }}/apply" class="m-0">{{ csrf_field() }}
+    <input type="hidden" name="host_ids[]" value="{{ for_host.id }}"><input type="hidden" name="return_host" value="{{ for_host.id }}">
+    <button class="btn btn-baak btn-sm"><i class="bi bi-shield-plus"></i> Apply on {{ for_host.name }}</button></form>{% endif %}
+</div>{% endif %}
 
 <div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes <code>-j ACCEPT</code> in the policy's sub-chain, in this order)</span></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
@@ -82,7 +89,7 @@
     <div class="apply-list border rounded" id="hostApplyList">
       {% for h in hosts %}
       <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ (h.name ~ ' ' ~ h.ip ~ ' ' ~ h.groups|map(attribute='name')|join(' '))|lower }}">
-        <input type="checkbox" class="form-check-input mt-1" name="host_ids[]" value="{{ h.id }}">
+        <input type="checkbox" class="form-check-input mt-1" name="host_ids[]" value="{{ h.id }}"{% if for_host and for_host.id == h.id %} checked{% endif %}>
         <span><b>{{ h.name }}</b> <code class="small">{{ h.ip }}</code> <span class="badge text-bg-{{ {'online':'success','offline':'danger'}.get(h.status,'secondary') }}">{{ h.status }}</span>
           {% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}
           <span class="small text-secondary">{{ h.assignments|length }} policy(ies) already</span></span>

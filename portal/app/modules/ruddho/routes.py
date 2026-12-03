@@ -759,24 +759,38 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
                          db: Session = Depends(get_db)):
     data = await form_data(request)
     name = data.get("name", "").strip()
+    # 3.18.0: "Add new policy" on a host page sends for_host; the new policy is then offered for that host
+    for_host = None
+    if str(data.get("for_host", "")).isdigit():
+        for_host = db.get(Host, int(data["for_host"]))
+        if for_host is not None and not Access(user, db).can_view_host(for_host):
+            for_host = None
+    err_to = f"/ruddho/hosts/{for_host.id}" if for_host else "/ruddho/profiles"
     if not NAME_RE.match(name):
         flash(request, "Policy name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
-        return back("/ruddho/profiles")
+        return back(err_to)
     try:
         slug = make_slug(name)
     except RuleError as exc:
         flash(request, str(exc), "danger")
-        return back("/ruddho/profiles")
+        return back(err_to)
     if db.scalar(select(Profile).where((Profile.name == name) | (Profile.slug == slug))):
         flash(request, f"A policy with that name (chain id {slug}) already exists.", "danger")
-        return back("/ruddho/profiles")
+        return back(err_to)
     p = Profile(name=name, slug=slug, description=data.get("description", "").strip()[:255],
                 created_by=user.email, updated_by=user.email)
     db.add(p)
     db.flush()
-    log(db, request, user, "profile.create", name)
+    log(db, request, user, "profile.create", name, f"from host {for_host.name}" if for_host else "")
     db.commit()
-    flash(request, f"Policy '{name}' created. Add its whitelist rules below.")
+    if for_host:
+        made = dict(request.session.get("policy_for_host") or {})
+        made[str(p.id)] = for_host.id
+        request.session["policy_for_host"] = dict(list(made.items())[-20:])
+        flash(request, f"Policy '{name}' created for {for_host.name}. Add its whitelist rules below, then press "
+                       f"'Apply on {for_host.name}'.")
+    else:
+        flash(request, f"Policy '{name}' created. Add its whitelist rules below.")
     return back(f"/ruddho/profiles/{p.id}")
 
 
@@ -848,7 +862,12 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
     p = _profile(db, pid, acc)
     assigned_host_ids = {a.host_id for a in p.assignments}
     perms = user_permissions(user)
+    fh_id = (request.session.get("policy_for_host") or {}).get(str(p.id))
+    for_host = db.get(Host, fh_id) if fh_id else None
+    if for_host is not None and (for_host.id in assigned_host_ids or not acc.can_apply(for_host, p)):
+        for_host = None
     return render(request, "ruddho/profile_detail.html", {
+        "for_host": for_host,
         "p": p, "can_edit": acc.can_edit_profile(p),
         "assignments": [a for a in p.assignments if acc.can_view_host(a.host)],
         "can_push_to": {a.id for a in p.assignments if acc.can_apply(a.host, p)}, "edit_rule": next((r for r in p.rules if r.id == edit), None),
@@ -881,8 +900,14 @@ async def profile_apply(pid: int, request: Request, user: User = Depends(current
     db.commit()
     if done:
         flash(request, f"'{p.name}' queued for {len(done)} host(s): {', '.join(done)}. The agents apply it on their next poll.")
+        made = dict(request.session.get("policy_for_host") or {})
+        if made.pop(str(p.id), None) is not None:
+            request.session["policy_for_host"] = made
     elif not ids:
         flash(request, "Tick at least one host.", "warning")
+    ret = str(data.get("return_host", ""))
+    if done and ret.isdigit() and int(ret) in {int(i) for i in ids if str(i).isdigit()}:
+        return back(f"/ruddho/hosts/{ret}")
     return back(f"/ruddho/profiles/{pid}")
 
 
