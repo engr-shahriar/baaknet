@@ -120,6 +120,15 @@ def client_ip(request: Request) -> str:
     return fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "")
 
 
+def _col_prefs(user) -> dict:
+    """This user's list-page column settings (3.17.0), handed to static/app.js through base.html."""
+    if not user:
+        return {}
+    from .prefs import get_pref
+    v = get_pref(user, "cols", {})
+    return v if isinstance(v, dict) else {}
+
+
 def render(request: Request, name: str, ctx: dict | None = None, status_code: int = 200):
     user = getattr(request.state, "user", None)
     perms = user_permissions(user)
@@ -132,6 +141,7 @@ def render(request: Request, name: str, ctx: dict | None = None, status_code: in
         nav=[n for n in NAV if (not n.get("perm") and not n.get("perm_any")) or n.get("perm") in navp
              or any(p in navp for p in n.get("perm_any", []))],
         csrf=csrf_token(request),
+        col_prefs=_col_prefs(user),
         flashes=request.session.pop("flash", []),
         app_name=config.app_name,
         version=config.version,

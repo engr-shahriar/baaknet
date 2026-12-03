@@ -6,7 +6,7 @@
 </div>
 <p class="small text-secondary">Roles with approvers (Roles page) cannot change hosts directly: their changes are held here until an approver accepts them. The host keeps its last approved rules meanwhile.</p>
 {% if mine_to_approve %}<div class="alert alert-warning"><b>{{ mine_to_approve|length }}</b> request(s) wait for your approval.</div>{% endif %}
-<div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<div class="card"><div class="table-responsive"><table data-columns="ruddho-approvals" data-sortable class="table table-sm mb-0 align-middle">
 <thead><tr><th>#</th><th>Host</th><th>Requested by</th><th>Changes</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>
 {% for r in rows %}
 <tr><td>{{ r.id }}</td><td><a href="/ruddho/hosts/{{ r.host_id }}">{{ r.host.name }}</a></td><td class="small">{{ r.requested_by }}</td>

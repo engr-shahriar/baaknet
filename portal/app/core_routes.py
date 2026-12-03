@@ -330,6 +330,34 @@ async def account_theme(request: Request, user: User = Depends(current_user), db
     return back(ref if ref.startswith("/") and not ref.startswith("//") else "/")
 
 
+COLS_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+@router.post("/account/columns")
+async def account_columns(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.17.0: one list page's column order and hidden columns for this user (users.prefs_json "cols":
+    {"<table key>": {"order": [...], "hidden": [...]}}). The page applies them itself (static/app.js, data-columns)."""
+    from fastapi.responses import JSONResponse
+    from .prefs import get_pref, set_pref
+    data = await form_data(request)
+    table = str(data.get("table", ""))
+    if not COLS_KEY_RE.match(table):
+        return JSONResponse({"ok": False, "error": "bad table"}, 400)
+    cols = get_pref(user, "cols", {})
+    cols = cols if isinstance(cols, dict) else {}
+    clean = lambda v: list(dict.fromkeys(c for c in str(v or "").split(",") if COLS_KEY_RE.match(c)))[:60]
+    if data.get("reset"):
+        cols.pop(table, None)
+    else:
+        cols[table] = {"order": clean(data.get("order")), "hidden": clean(data.get("hidden"))}
+        if len(cols) > 80:   # keep the settings small: drop the oldest tables
+            for k in list(cols)[: len(cols) - 80]:
+                cols.pop(k)
+    set_pref(user, "cols", cols or None)
+    db.commit()
+    return JSONResponse({"ok": True})
+
+
 @router.post("/admin/users/{uid:int}/update")
 async def user_update(uid: int, request: Request, user: User = Depends(require("users.manage")),
                       db: Session = Depends(get_db)):

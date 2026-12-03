@@ -23,7 +23,7 @@
   <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
 </div></form>
 {% endif %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="scriptTable" data-sortable>
+<div class="card"><div class="table-responsive"><table data-columns="ruddho-scripts" class="table mb-0 align-middle" id="scriptTable" data-sortable>
 <thead><tr><th>Script</th><th>Stop after</th><th>Lines</th><th>Updated</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
 {% for sc in scripts %}
 <tr><td data-sort="{{ sc.name }}"><span class="fw-semibold">{{ sc.name }}</span><div class="small text-secondary">{{ sc.description }}</div>

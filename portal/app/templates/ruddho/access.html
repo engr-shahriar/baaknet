@@ -35,7 +35,7 @@ for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i>
 
 <div class="col-xl-7">
 <div class="card mb-3"><div class="card-header">Access grants</div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<div class="table-responsive"><table data-columns="ruddho-grants" data-sortable class="table table-sm mb-0 align-middle">
 <thead><tr><th>Who</th><th>Level</th><th>Hosts</th><th>Policies</th><th></th></tr></thead><tbody>
 {% for g, d in grants %}
 <tr><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>

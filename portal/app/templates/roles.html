@@ -2,7 +2,7 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3"><h1 class="h4 mb-0">Roles (RBAC)</h1>
 <a class="btn btn-baak" href="/admin/roles/new"><i class="bi bi-plus-lg"></i> New role</a></div>
-<div class="card"><table class="table mb-0 align-middle">
+<div class="card"><table data-columns="admin-roles" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>Role</th><th>Permissions</th><th>Approvers</th><th>Users</th><th></th></tr></thead><tbody>
 {% for r in roles %}
 <tr><td><a href="/admin/roles/{{ r.id }}" class="fw-semibold">{{ r.name }}</a><div class="small text-secondary">{{ r.description }}</div></td>

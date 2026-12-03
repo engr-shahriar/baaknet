@@ -1,3 +1,114 @@
+// Column chooser (3.17.0): <table data-columns="<key>">. Each user can hide columns and change their order; the
+// settings are saved on the server for that user (POST /account/columns, users.prefs_json "cols") and handed back
+// in base.html (#baakCols). A header cell's data-col names the column (else its text); header cells with no text
+// (tick boxes, buttons) stay where they are. Runs before the search, sort and bulk code below, which then see the
+// columns in the user's order. Every header cell gets data-col, so the sort and the filters remember columns by name.
+(function () {
+  let prefs = {};
+  try { prefs = JSON.parse((document.getElementById('baakCols') || {}).textContent || '{}') || {}; } catch (e) { prefs = {}; }
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  let modal = null;
+  document.querySelectorAll('table[data-columns]').forEach(table => {
+    const tkey = table.dataset.columns, head = table.tHead && table.tHead.rows[0];
+    if (!head) return;
+    const ths = [...head.cells], n = ths.length, seen = {};
+    const cols = ths.map((th, i) => {
+      const label = th.innerText.trim() || th.title || '';
+      let k = th.dataset.col || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || (label ? 'c' + i : '');
+      if (k && seen[k]) k += '-' + i;
+      if (k) { seen[k] = 1; th.dataset.col = k; }
+      return {i, key: k, label: label || k, fixed: !th.innerText.trim() && !th.dataset.col};
+    });
+    const movable = cols.filter(c => !c.fixed), slots = movable.map(c => c.i);
+    if (movable.length < 2) return;
+    const byKey = Object.fromEntries(movable.map(c => [c.key, c]));
+    function current() {
+      const p = prefs[tkey] || {}, order = [...new Set((p.order || []).filter(k => byKey[k]))];
+      movable.forEach(c => { if (!order.includes(c.key)) order.push(c.key); });   // columns added by a later version go last
+      let hidden = (p.hidden || []).filter(k => byKey[k]);
+      if (hidden.length >= movable.length) hidden = hidden.slice(1);
+      return {order, hidden};
+    }
+    // put the cells of every full row in the wanted order (rows like "No hosts yet." with colspan are left alone)
+    function apply() {
+      const {order, hidden} = current();
+      [...table.rows].filter(r => r.cells.length === n).forEach(r => {
+        const cells = [...r.cells], at = {};
+        cells.forEach(c => { if (c.dataset.colKey) at[c.dataset.colKey] = c; });
+        if (order.some(k => !at[k])) return;
+        const out = cells.slice();
+        order.forEach((k, j) => { out[slots[j]] = at[k]; });
+        out.forEach(c => { r.appendChild(c); c.classList.toggle('col-off', hidden.includes(c.dataset.colKey || '\u0000')); });
+      });
+    }
+    // tag cells with their column once (the key travels with the cell when it moves)
+    [...table.rows].filter(r => r.cells.length === n).forEach(r => [...r.cells].forEach((c, i) => { if (cols[i].key && !cols[i].fixed) c.dataset.colKey = cols[i].key; }));
+    apply();
+    // the "Columns" button: in the page's Filter by bar when there is one, else just above the table
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'btn btn-sm btn-outline-secondary col-btn';
+    btn.title = 'Choose which columns to show and their order (saved for you)';
+    btn.innerHTML = '<i class="bi bi-layout-three-columns"></i> Columns';
+    const facets = table.id && document.querySelector('[data-facets="#' + table.id + '"]');
+    if (facets) { btn.classList.add('ms-auto', 'order-last'); facets.appendChild(btn); }
+    else {
+      const bar = document.createElement('div'); bar.className = 'd-flex justify-content-end mb-1 frame-hide';
+      bar.appendChild(btn);
+      const anchor = table.closest('.card') && table.closest('.card').querySelectorAll('table').length === 1 ? table.closest('.card')
+        : (table.closest('.table-responsive') || table);
+      anchor.parentNode.insertBefore(bar, anchor);
+    }
+    btn.addEventListener('click', () => open());
+    function open() {
+      if (!modal) {
+        const el = document.createElement('div'); el.className = 'modal fade'; el.tabIndex = -1;
+        el.innerHTML = '<div class="modal-dialog modal-dialog-scrollable modal-sm"><div class="modal-content">' +
+          '<div class="modal-header py-2"><h5 class="modal-title h6"><i class="bi bi-layout-three-columns"></i> Columns</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>' +
+          '<div class="modal-body"><div class="small text-secondary mb-2">Untick to hide a column. Drag, or use the arrows, to change the order. Saved for your user.</div><ul class="list-group col-list"></ul></div>' +
+          '<div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-link me-auto col-reset">Default</button>' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-sm btn-baak col-save">Save</button></div></div></div>';
+        document.body.appendChild(el);
+        modal = {el, bs: new bootstrap.Modal(el), list: el.querySelector('.col-list')};
+        let drag = null;
+        modal.list.addEventListener('click', e => {
+          const li = e.target.closest('li'); if (!li) return;
+          if (e.target.closest('.col-up') && li.previousElementSibling) modal.list.insertBefore(li, li.previousElementSibling);
+          if (e.target.closest('.col-down') && li.nextElementSibling) modal.list.insertBefore(li.nextElementSibling, li);
+        });
+        modal.list.addEventListener('dragstart', e => { drag = e.target.closest('li'); });
+        modal.list.addEventListener('dragover', e => {
+          e.preventDefault(); const li = e.target.closest('li'); if (!drag || !li || li === drag) return;
+          const r = li.getBoundingClientRect(); modal.list.insertBefore(drag, e.clientY > r.top + r.height / 2 ? li.nextSibling : li);
+        });
+      }
+      const {order, hidden} = current();
+      modal.list.innerHTML = order.map(k => '<li class="list-group-item d-flex align-items-center gap-2 py-1" draggable="true" data-k="' + esc(k) + '">' +
+        '<i class="bi bi-grip-vertical text-secondary" style="cursor:grab"></i><label class="d-flex gap-2 align-items-center flex-grow-1 mb-0"><input type="checkbox" class="form-check-input mt-0"' +
+        (hidden.includes(k) ? '' : ' checked') + '><span>' + esc(byKey[k].label) + '</span></label>' +
+        '<button type="button" class="btn btn-sm btn-link p-0 col-up" title="Move up"><i class="bi bi-arrow-up"></i></button>' +
+        '<button type="button" class="btn btn-sm btn-link p-0 col-down" title="Move down"><i class="bi bi-arrow-down"></i></button></li>').join('');
+      modal.el.querySelector('.col-save').onclick = () => {
+        const lis = [...modal.list.children], o = lis.map(li => li.dataset.k);
+        let h = lis.filter(li => !li.querySelector('input').checked).map(li => li.dataset.k);
+        if (h.length >= o.length) h = h.slice(1);     // at least one column stays
+        save({order: o.join(','), hidden: h.join(',')}, {order: o, hidden: h});
+      };
+      modal.el.querySelector('.col-reset').onclick = () => save({reset: '1'}, null);
+      modal.bs.show();
+    }
+    function save(fields, val) {
+      if (val) prefs[tkey] = val; else delete prefs[tkey];
+      apply(); modal.bs.hide();
+      table.dispatchEvent(new Event('columns', {bubbles: true}));
+      const fd = new FormData(); fd.append('csrf_token', csrf); fd.append('table', tkey);
+      Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+      fetch('/account/columns', {method: 'POST', body: fd, credentials: 'same-origin'}).then(r => { if (!r.ok) throw new Error(r.status); })
+        .catch(() => { btn.classList.add('btn-outline-danger'); btn.title = 'Could not save the column settings; reload the page and try again.'; });
+    }
+  });
+})();
+
 // Copy buttons
 document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', () => {
   const el = document.querySelector(btn.dataset.copy);
@@ -92,26 +203,27 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   try { picked = JSON.parse(sessionStorage.getItem(fkey) || '{}') || {}; } catch (e) { picked = {}; }
   const box = document.querySelector('[data-facets="' + sel + '"]');
   const facets = ths.map((th, i) => th.hasAttribute('data-facet') ? i : -1).filter(i => i >= 0);
+  const pk = i => ths[i].dataset.col || String(i);   // 3.17.0: ticks are kept by column name (columns can move)
   if (box) facets.forEach(i => {
     const name = ths[i].innerText.trim(), counts = {};
     rows.forEach(r => { const vs = cellVals(r, i); (vs.length ? vs : ['(none)']).forEach(v => { counts[v] = (counts[v] || 0) + 1; }); });
     const vals = Object.keys(counts).sort((x, y) => x.localeCompare(y, undefined, {numeric: true}));
     if (!vals.length) return;
-    picked[i] = (picked[i] || []).filter(v => counts[v]);
+    picked[pk(i)] = (picked[pk(i)] || []).filter(v => counts[v]);
     const dd = document.createElement('div'); dd.className = 'dropdown';
     dd.innerHTML = '<button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">' +
       esc(name) + ' <span class="badge text-bg-primary d-none"></span></button>' +
       '<div class="dropdown-menu p-2 small" style="max-height:50vh;overflow:auto;min-width:14em">' +
       (vals.length > 8 ? '<input class="form-control form-control-sm mb-2 facet-find" placeholder="find…">' : '') +
       vals.map(v => '<label class="d-flex gap-2 align-items-center py-1 facet-opt" data-v="' + esc(v.toLowerCase()) + '"><input type="checkbox" class="form-check-input mt-0" value="' + esc(v) + '"' +
-        (picked[i].includes(v) ? ' checked' : '') + '><span class="flex-grow-1">' + esc(v) + '</span><span class="text-secondary">' + counts[v] + '</span></label>').join('') +
+        (picked[pk(i)].includes(v) ? ' checked' : '') + '><span class="flex-grow-1">' + esc(v) + '</span><span class="text-secondary">' + counts[v] + '</span></label>').join('') +
       '<button type="button" class="btn btn-link btn-sm p-0 mt-1 facet-clear">clear</button></div>';
     const badge = dd.querySelector('.badge');
-    const sync = () => { badge.textContent = picked[i].length; badge.classList.toggle('d-none', !picked[i].length);
-      dd.querySelector('button').classList.toggle('btn-outline-primary', !!picked[i].length); };
+    const sync = () => { badge.textContent = picked[pk(i)].length; badge.classList.toggle('d-none', !picked[pk(i)].length);
+      dd.querySelector('button').classList.toggle('btn-outline-primary', !!picked[pk(i)].length); };
     dd.addEventListener('change', e => { if (!e.target.matches('input[type=checkbox]')) return;
-      picked[i] = [...dd.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value); sync(); run(); });
-    dd.querySelector('.facet-clear').addEventListener('click', () => { dd.querySelectorAll('input[type=checkbox]').forEach(c => { c.checked = false; }); picked[i] = []; sync(); run(); });
+      picked[pk(i)] = [...dd.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value); sync(); run(); });
+    dd.querySelector('.facet-clear').addEventListener('click', () => { dd.querySelectorAll('input[type=checkbox]').forEach(c => { c.checked = false; }); picked[pk(i)] = []; sync(); run(); });
     const find = dd.querySelector('.facet-find');
     if (find) find.addEventListener('input', () => { const q = find.value.toLowerCase(); dd.querySelectorAll('.facet-opt').forEach(o => { o.classList.toggle('d-none', !o.dataset.v.includes(q)); }); });
     sync(); box.appendChild(dd);
@@ -122,11 +234,11 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
     rows.forEach(r => {
       const t = (r.textContent + ' ' + (r.dataset.search || '')).toLowerCase();
       let ok = !alts.length || alts.some(words => words.every(w => t.includes(w)));
-      if (ok) ok = facets.every(i => { const p = picked[i] || []; if (!p.length) return true;
+      if (ok) ok = facets.every(i => { const p = picked[pk(i)] || []; if (!p.length) return true;
         const vs = cellVals(r, i); return (vs.length ? vs : ['(none)']).some(v => p.includes(v)); });
       r.style.display = ok ? '' : 'none'; if (ok) shown++;
     });
-    const active = alts.length || facets.some(i => (picked[i] || []).length);
+    const active = alts.length || facets.some(i => (picked[pk(i)] || []).length);
     if (count) count.textContent = active ? shown + ' / ' + rows.length : rows.length + ' ' + (inp.dataset.unit || 'host(s)');
     try { sessionStorage.setItem(key, inp.value); sessionStorage.setItem(fkey, JSON.stringify(picked)); } catch (e) { /* ignore */ }
     table.dispatchEvent(new Event('change', {bubbles: true}));   // bulk-select header box follows the shown rows
@@ -259,7 +371,8 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   }
   document.querySelectorAll('table[data-sortable]').forEach(table => {
     const ths = [...table.tHead.rows[0].cells], body = table.tBodies[0];
-    const store = 'sort:' + (table.id || location.pathname);
+    const store = 'sort:' + (table.id || table.dataset.columns || location.pathname);
+    const colName = i => ths[i].dataset.col || String(i);   // 3.17.0: by name, so a moved column keeps its sort
     function sortBy(col, dir, save) {
       const rows = [...body.rows];
       if (rows.length < 2 || rows.some(r => r.cells.length < ths.length)) return;   // "No hosts yet." row
@@ -269,9 +382,10 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
         th.setAttribute('aria-sort', i === col ? (dir > 0 ? 'ascending' : 'descending') : 'none');
         const ic = th.querySelector('.sort-ic'); if (ic) ic.className = 'sort-ic bi ' + (i === col ? (dir > 0 ? 'bi-caret-up-fill' : 'bi-caret-down-fill') : 'bi-chevron-expand opacity-25');
       });
-      if (save) { try { localStorage.setItem(store, col + ':' + dir); } catch (e) { /* ignore */ } }
+      if (save) { try { localStorage.setItem(store, colName(col) + ':' + dir); } catch (e) { /* ignore */ } }
     }
     ths.forEach((th, i) => {
+      if (!th.innerText.trim()) th.setAttribute('data-nosort', '');   // tick box / buttons column
       if (th.hasAttribute('data-nosort')) return;
       th.style.cursor = 'pointer'; th.style.whiteSpace = 'nowrap'; th.title = th.title || 'Sort';
       th.insertAdjacentHTML('beforeend', ' <i class="sort-ic bi bi-chevron-expand opacity-25"></i>');
@@ -279,7 +393,8 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
     });
     try {
       const s = (localStorage.getItem(store) || '').split(':');
-      if (s.length === 2 && ths[+s[0]] && !ths[+s[0]].hasAttribute('data-nosort')) sortBy(+s[0], +s[1] < 0 ? -1 : 1, false);
+      const c = s.length === 2 ? ths.findIndex((th, i) => colName(i) === s[0]) : -1;
+      if (c >= 0 && !ths[c].hasAttribute('data-nosort')) sortBy(c, +s[1] < 0 ? -1 : 1, false);
     } catch (e) { /* ignore */ }
   });
 })();

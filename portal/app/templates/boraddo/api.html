@@ -10,7 +10,7 @@
   Every change appears in the number's change history.</p>
 
 {% if not edit %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<div class="card"><div class="table-responsive"><table data-columns="boraddo-api" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>Source</th><th>Every</th><th>Mode</th><th>Last run</th><th></th></tr></thead><tbody>
 {% for s in sources %}
 <tr><td><div class="fw-semibold">{{ s.name }} {% if not s.enabled %}<span class="badge text-bg-secondary">off</span>{% endif %}</div>

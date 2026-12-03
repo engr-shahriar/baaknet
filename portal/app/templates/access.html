@@ -12,7 +12,7 @@
     <select name="role_id" class="form-select"><option value="">Default (Settings)</option>{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
   <div class="col-md-3"><button class="btn btn-baak w-100"><i class="bi bi-plus-lg"></i> Allow</button></div>
 </form></div></div>
-<div class="card"><table class="table mb-0 align-middle">
+<div class="card"><table data-columns="admin-login-access" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>Type</th><th>Value</th><th>Initial role</th><th>Added by</th><th></th></tr></thead><tbody>
 {% for e in superadmins %}<tr class="table-warning"><td>superadmin</td><td>{{ e }}</td><td>superadmin</td><td>.env (BAAKNET_SUPERADMIN_EMAILS)</td><td></td></tr>{% endfor %}
 {% for r in rules %}

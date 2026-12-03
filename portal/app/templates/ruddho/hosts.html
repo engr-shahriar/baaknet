@@ -32,7 +32,7 @@
   {% if 'ruddho.access.manage' in perms and groups %}<select name="group_id" class="form-select form-select-sm w-auto" data-bulk-for="group_add group_remove">{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>{% endif %}
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="hostTable" data-sortable{% if bulk_ok %} data-bulk="#hostBulk"{% endif %}>
+<div class="card"><div class="table-responsive"><table data-columns="ruddho-hosts" class="table mb-0 align-middle" id="hostTable" data-sortable{% if bulk_ok %} data-bulk="#hostBulk"{% endif %}>
 <thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th data-facet>Groups</th><th>IP</th><th data-facet>Agent</th><th data-facet>Rules</th><th data-facet>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th data-facet>Policies</th><th>Last seen</th></tr></thead><tbody>
 {% for h in hosts %}{% set st = h.last_status %}
 <tr data-search="{{ h.description }} {{ h.hostname }} {{ h.os_info }} {{ h.status }}">

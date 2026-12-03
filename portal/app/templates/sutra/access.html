@@ -34,7 +34,7 @@ Saved logins are never shared: each user's credentials stay private to that user
 
 <div class="col-xl-7">
 <div class="card"><div class="card-header"><i class="bi bi-person-lock"></i> Access grants</div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Who</th><th>Level</th><th>Protocols</th><th>Hosts</th><th>By</th><th></th></tr></thead><tbody>
+<div class="table-responsive"><table data-columns="sutra-grants" data-sortable class="table table-sm mb-0 align-middle"><thead><tr><th>Who</th><th>Level</th><th>Protocols</th><th>Hosts</th><th>By</th><th></th></tr></thead><tbody>
 {% for g, scope in grants %}<tr><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','connect':'text-bg-primary','manage':'text-bg-warning'}[g.level] }}">{{ g.level }}</span></td>
 <td class="small">{{ g.protocols|upper }}</td><td class="small">{{ scope }}</td><td class="small text-secondary">{{ g.created_by }}</td>

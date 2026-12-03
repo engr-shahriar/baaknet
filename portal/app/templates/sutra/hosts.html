@@ -58,7 +58,7 @@
   {% if can_add %}<select name="protocol" class="form-select form-select-sm w-auto" data-bulk-for="protocol"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox</option>{% endif %}</select>{% endif %}
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="sutraHosts" data-sortable{% if bulk_ok %} data-bulk="#sutraBulk"{% endif %}>
+<div class="card"><div class="table-responsive"><table data-columns="sutra-hosts" class="table mb-0 align-middle" id="sutraHosts" data-sortable{% if bulk_ok %} data-bulk="#sutraBulk"{% endif %}>
 <thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Address</th><th data-facet>Protocols</th><th data-facet>Groups</th><th data-facet>Active</th><th class="text-end" data-nosort>Connect</th></tr></thead><tbody>
 {% for h in hosts %}{% set prs = acc.protocols(h) %}
 <tr data-search="{{ h.description }} {{ h.protocol }}">

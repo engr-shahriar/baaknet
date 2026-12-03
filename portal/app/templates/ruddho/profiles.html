@@ -23,7 +23,7 @@
   <select name="action" class="form-select form-select-sm w-auto"><option value="delete" data-confirm="Delete {n} policy(ies) and remove their chains from ALL hosts using them?">Delete</option></select>
   <button class="btn btn-sm btn-outline-danger">Apply to selected</button>
 </form>{% endif %}
-<div class="card"><table class="table mb-0 align-middle" id="profTable" data-sortable{% if bulk_ok %} data-bulk="#profBulk"{% endif %}>
+<div class="card"><table data-columns="ruddho-policies" class="table mb-0 align-middle" id="profTable" data-sortable{% if bulk_ok %} data-bulk="#profBulk"{% endif %}>
 <thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all"></th>{% endif %}<th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
 <tr class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}">{% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td>{% endif %}<td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>

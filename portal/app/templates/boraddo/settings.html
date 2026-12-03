@@ -3,7 +3,7 @@
 {% block content %}
 <h1 class="h4 mb-3"><i class="bi bi-sliders"></i> Baak Boraddo: prefixes &amp; approvers</h1>
 <div class="card mb-3"><div class="card-header">Allowed prefixes (number pools)</div>
-<div class="table-responsive"><table class="table mb-0 align-middle">
+<div class="table-responsive"><table data-columns="boraddo-prefixes" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>Prefix</th><th>Length</th><th>Pool</th><th>Generated</th><th>Free</th><th>Prebooked</th><th>Allotted</th><th>Discontinued</th><th></th></tr></thead><tbody>
 {% for p in prefixes %}{% set c = counts[p.prefix ~ '/' ~ p.length] %}
 <tr><td class="font-monospace fw-semibold">{{ p.prefix }}{% if p.name %}<div class="small text-secondary fw-normal font-sans-serif">{{ p.name }}</div>{% endif %}</td>

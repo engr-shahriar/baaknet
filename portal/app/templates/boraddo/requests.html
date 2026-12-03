@@ -11,7 +11,7 @@
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'all' }}" href="?tab=all">All</a></li>
 </ul>
 {% if approver and tab == 'pending' and pending %}<div class="small text-secondary mb-2"><i class="bi bi-person-check"></i> You are an approver: open a request to check, edit and approve or reject it.</div>{% endif %}
-<div class="card"><div class="table-responsive"><table class="table mb-0 align-middle">
+<div class="card"><div class="table-responsive"><table data-columns="boraddo-requests" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>#</th><th>Requested</th><th>By</th><th>Numbers</th><th>Change</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in reqs %}
 <tr>
