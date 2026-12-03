@@ -351,8 +351,90 @@ def collect_loop() -> None:
         time.sleep(HOST_EVERY)
 
 
+# ------------------------------------------------------------------ ping (host page of Baak Ruddho, 3.9.0)
+def _checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    s = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    s = (s >> 16) + (s & 0xFFFF)
+    s += s >> 16
+    return ~s & 0xFFFF
+
+
+def ping(ip: str, count: int = 4, timeout: float = 2.0) -> str:
+    """IPv4 ICMP echo from the server itself (this container has the host's network), output like 'ping -4'."""
+    import ipaddress
+    import random
+    addr = str(ipaddress.IPv4Address(ip))
+    ident = random.randint(0, 0xFFFF)
+    lines = [f"PING {addr} ({addr}) 56(84) bytes of data."]
+    sent = got = 0
+    rtts: list[float] = []
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    except PermissionError:
+        return "# ping needs root in the sysmon container"
+    with sock:
+        for seq in range(1, count + 1):
+            payload = struct.pack("!d", time.time()) + bytes(48)
+            hdr = struct.pack("!BBHHH", 8, 0, 0, ident, seq)
+            pkt = struct.pack("!BBHHH", 8, 0, _checksum(hdr + payload), ident, seq) + payload
+            start = time.monotonic()
+            sock.sendto(pkt, (addr, 0))
+            sent += 1
+            answered = False
+            while True:
+                left = timeout - (time.monotonic() - start)
+                if left <= 0:
+                    break
+                sock.settimeout(left)
+                try:
+                    data, src = sock.recvfrom(2048)
+                except socket.timeout:
+                    break
+                ihl = (data[0] & 0x0F) * 4
+                typ, _, _, rid, rseq = struct.unpack("!BBHHH", data[ihl:ihl + 8])
+                if typ == 0 and rid == ident and rseq == seq and src[0] == addr:
+                    ms = (time.monotonic() - start) * 1000
+                    rtts.append(ms)
+                    got += 1
+                    lines.append(f"{len(data) - ihl} bytes from {addr}: icmp_seq={seq} ttl={data[8]} time={ms:.2f} ms")
+                    answered = True
+                    break
+                if typ == 3 and src[0] != addr and len(data) >= ihl + 8 + 28:   # destination unreachable for our packet
+                    lines.append(f"From {src[0]} icmp_seq={seq} Destination Unreachable")
+                    answered = True
+                    break
+            if not answered:
+                lines.append(f"no answer for icmp_seq={seq} within {timeout:g} s")
+            if seq < count:
+                time.sleep(max(0.0, 1.0 - (time.monotonic() - start)))
+    loss = 100 * (sent - got) / sent if sent else 100
+    lines += ["", f"--- {addr} ping statistics ---", f"{sent} packets transmitted, {got} received, {loss:.0f}% packet loss"]
+    if rtts:
+        avg = sum(rtts) / len(rtts)
+        mdev = (sum((r - avg) ** 2 for r in rtts) / len(rtts)) ** 0.5
+        lines.append(f"rtt min/avg/max/mdev = {min(rtts):.3f}/{avg:.3f}/{max(rtts):.3f}/{mdev:.3f} ms")
+    return "\n".join(lines)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
+        if self.path.startswith("/ping?"):
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                text = ping(q.get("ip", [""])[0], max(1, min(10, int(q.get("count", ["4"])[0]))))
+                code = 200
+            except ValueError as e:
+                text, code = f"# {e}", 400
+            body = json.dumps({"text": text}).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         with _lock:
             body = json.dumps(STATE).encode()
         self.send_response(200)
@@ -404,6 +486,23 @@ def read(timeout: float = 3) -> dict:
     if not data.get("at") or time.time() - data["at"] > 120:
         data["stale"] = True
     return data
+
+
+def ping_via_monitor(ip: str, count: int = 4) -> str:
+    """Portal side: ask the sysmon container to ping (it runs as root with the server's network)."""
+    from urllib.parse import urlencode
+    path = os.environ.get("BAAKNET_SYSMON_SOCKET", "/run/sysmon/sysmon.sock")
+    if not os.path.exists(path):
+        return "# The server monitor (container sysmon) is not running: sudo docker compose up -d sysmon"
+    try:
+        c = _UnixHTTP(path, count * 3 + 5)
+        try:
+            c.request("GET", "/ping?" + urlencode({"ip": ip, "count": count}))
+            return json.loads(c.getresponse().read()).get("text", "")
+        finally:
+            c.close()
+    except Exception as e:  # noqa: BLE001
+        return f"# server monitor not reachable: {e}"
 
 
 if __name__ == "__main__":

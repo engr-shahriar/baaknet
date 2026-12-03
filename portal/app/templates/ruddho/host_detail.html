@@ -7,10 +7,23 @@
   <div class="d-flex gap-2">
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/listing" target="_blank" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>
+    {% for k, v in net_views.items() %}<a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/net/{{ k }}" target="_blank" title="{{ v[2] }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
     {% if can_apply_any and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all Baak Ruddho chains on this host?', 'arrow-repeat') }}{% endif %}
   </div>
 </div>
 
+{% if remote %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3 small mod-strip mod-sutra">
+  <span class="fw-semibold" style="color:var(--mod)"><i class="bi bi-terminal"></i> Baakkalap:</span>
+  {% if remote.host and remote.protocols %}
+    {% set icons = {'ssh': 'terminal', 'rdp': 'windows', 'vnc': 'display', 'winbox': 'router'} %}
+    {% for p in remote.protocols %}<a class="btn btn-sm {{ 'btn-baak' if p == remote.host.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ remote.host.id }}&protocol={{ p }}" target="_blank"><i class="bi bi-{{ icons.get(p, 'plug') }}"></i> {{ 'WinBox' if p == 'winbox' else p|upper }}</a>{% endfor %}
+    <span class="text-secondary">opens the console with {{ remote.host.name }} ({{ remote.host.address }})</span>
+  {% elif remote.host %}<span class="text-secondary">{{ remote.host.name }} is in Baakkalap, but you may not open sessions to it.</span>
+  {% else %}<span class="text-secondary">This IP is not a Baakkalap host yet.</span>{% if remote.can_add %} <a href="/sutra/hosts?add=1&name={{ host.name|urlencode }}&address={{ host.ip|urlencode }}">Add it to Baakkalap</a>{% endif %}
+    <span class="text-secondary">(or set <a href="/admin/settings">Settings → Hosts</a> to <i>full</i> to add every host automatically)</span>{% endif %}
+</div>
+{% endif %}
 {% if enroll_cmd %}
 <div class="alert alert-info">
   <div class="fw-semibold mb-1"><i class="bi bi-terminal"></i> Enrollment command (shown once, valid 24h). Run it on <b>{{ host.name }}</b> as root:</div>

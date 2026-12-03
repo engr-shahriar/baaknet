@@ -72,6 +72,10 @@ def hosts_page(request: Request, user: User = Depends(current_user), db: Session
         "can_add": "sutra.hosts.manage" in acc.perms,
         "groups": db.scalars(select(SutraHostGroup).order_by(SutraHostGroup.name)).all(),
         "winbox_gw": _winbox_health() if config.winbox_gateway and "sutra.hosts.manage" in acc.perms else None,
+        # "Add it to Baakkalap" on a Baak Ruddho host page opens the form filled in
+        "prefill": {"name": request.query_params.get("name", "")[:64],
+                    "address": request.query_params.get("address", "")[:255]}
+        if request.query_params.get("add") else None,
     })
 
 

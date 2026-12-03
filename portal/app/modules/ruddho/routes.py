@@ -157,7 +157,26 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "change_req": open_request(db, host),
         "iface_skipped": iface_rules_skipped(host),
         "agent_new": agent_outdated(host),
+        "net_views": NET_VIEWS,
+        "remote": _remote_access(user, db, host),
     })
+
+
+def _remote_access(user: User, db: Session, host: Host) -> dict | None:
+    """Baakkalap buttons on the host page (3.9.0): the Baakkalap host with the same IP and the protocols this
+    user may open there. None when Baakkalap is not installed."""
+    from ...rbac import module_enabled, user_permissions
+    if not module_enabled("sutra"):
+        return None
+    from ...models import SutraHost
+    from ..sutra.access import SutraAccess
+    match = [h for h in db.scalars(select(SutraHost)) if h.address.strip() == host.ip.strip()]
+    if not match:
+        return {"host": None, "protocols": [], "can_add": "sutra.hosts.manage" in user_permissions(user)}
+    sacc = SutraAccess(user, db)
+    match.sort(key=lambda x: x.name != host.name)   # same name first when several share the IP
+    h = next((x for x in match if sacc.protocols(x)), match[0])
+    return {"host": h, "protocols": sacc.protocols(h), "can_add": False}
 
 
 @router.get("/hosts/{hid}/ruleset", response_class=PlainTextResponse)
@@ -190,6 +209,49 @@ def host_listing_state(hid: int, user: User = Depends(current_user), db: Session
     host = _host(db, hid, Access(user, db))
     ready = bool(host.listing_at and host.listing_wanted_at and host.listing_at >= host.listing_wanted_at)
     return {"ready": ready, "status": host.status}
+
+
+NET_VIEWS = {"ifconfig": ("ifconfig", "ethernet", "Network interfaces of the host (ifconfig -a, or ip addr where ifconfig is not installed)"),
+             "route": ("route -n", "signpost-split", "Routing table of the host (route -n, or ip route)"),
+             "ping": ("ping -4", "broadcast", "Ping from the Baak SAL server to the host's IP (4 packets)")}
+
+
+@router.get("/hosts/{hid}/net/{what}")
+def host_net(hid: int, what: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """ifconfig / route -n from the host (asked from the agent, arrives with its next sync) or ping from the server."""
+    import json as _json
+    from .agent_api import agent_supports_diag, diag_state
+    if what not in NET_VIEWS:
+        raise PermissionDenied("Unknown view.")
+    host = _host(db, hid, Access(user, db))
+    text, at, waiting, live = "", None, False, True
+    if what != "ping":
+        live = agent_supports_diag(host)
+        have, wanted = diag_state(host)
+        cur = have.get(what) or {}
+        text, at = cur.get("text", ""), cur.get("at")
+        fresh = at and (utcnow() - dt.datetime.fromisoformat(at)).total_seconds() < 10
+        if live and not fresh and (not wanted.get(what) or (utcnow() - dt.datetime.fromisoformat(wanted[what])).total_seconds() > 5):
+            wanted[what] = utcnow().isoformat()
+            host.diag_wanted_json = _json.dumps(wanted)
+            db.commit()
+        waiting = live and (not at or at < (wanted.get(what) or ""))
+    return render(request, "ruddho/net.html", {
+        "host": host, "what": what, "views": NET_VIEWS, "text": text, "at": at, "waiting": waiting, "live": live,
+        "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
+    })
+
+
+@router.get("/hosts/{hid}/net-state/{what}")
+def host_net_state(hid: int, what: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .agent_api import diag_state
+    host = _host(db, hid, Access(user, db))
+    if what == "ping":
+        from ...sysmon import ping_via_monitor
+        return {"ready": True, "text": ping_via_monitor(host.ip)}
+    have, wanted = diag_state(host)
+    at = (have.get(what) or {}).get("at") or ""
+    return {"ready": bool(at and at >= (wanted.get(what) or "")), "status": host.status}
 
 
 @router.post("/hosts/{hid}/edit")

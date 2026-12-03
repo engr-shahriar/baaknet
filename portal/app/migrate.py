@@ -15,6 +15,7 @@ ADDED_COLUMNS = {
         "created_by": "VARCHAR(255) NOT NULL DEFAULT ''",
         "theme": "VARCHAR(16) NOT NULL DEFAULT 'system'",
         "dashboard_json": "TEXT NULL",
+        "prefs_json": "TEXT NULL",
     },
     "br_profiles": {
         "enabled": "BOOLEAN NOT NULL DEFAULT 1",
@@ -45,6 +46,8 @@ ADDED_COLUMNS = {
         "listing_text": "MEDIUMTEXT NULL",
         "listing_at": "DATETIME NULL",
         "listing_wanted_at": "DATETIME NULL",
+        "diag_json": "MEDIUMTEXT NULL",
+        "diag_wanted_json": "TEXT NULL",
     },
     "boraddo_numbers": {
         "channel": "VARCHAR(32) NOT NULL DEFAULT ''",

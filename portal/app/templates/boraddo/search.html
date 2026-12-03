@@ -39,37 +39,38 @@
 <input type="hidden" name="p" value="{{ s.prefix.prefix }}/{{ s.prefix.length }}"><input type="hidden" name="f1" value="{{ s.f1 }}"><input type="hidden" name="f2" value="{{ s.f2 }}">
 {% for k, v in s.filters.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-table" id="numTable">
+{% set order, hidden = columns %}{% set cols = order|reject('in', hidden)|list %}
+{% set xinfo = {} %}{% for k, label, kind, mx, fk, names in extra %}{% set _ = xinfo.update({k: (kind, fk)}) %}{% endfor %}
+{% set fkey = {'number': 'fn', 'status': 'fs', 'channel': 'fch', 'client': 'fc', 'status_by': 'fb', 'status_on': 'fo', 'shortcode': 'fsc', 'remarks': 'fr'} %}
 <thead>
 <tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
-  <th>Number</th><th>Status</th><th>Channel</th><th>Client name</th><th>By</th><th>On</th><th>Shortcode</th>{% for k, label, kind, mx, fk, names in extra %}<th>{{ label }}</th>{% endfor %}<th>Remarks</th></tr>
-<tr class="bor-filters"><th></th>
-  <th><input form="sform" name="fn" class="form-control form-control-sm font-monospace" value="{{ s.filters.fn }}" placeholder="filter"></th>
-  <th><select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">
+  {% for c in cols %}<th>{{ 'Number' if c == 'number' else field_labels[c] }}</th>{% endfor %}</tr>
+<tr class="bor-filters"><th>{% for c in hidden %}{% set f = fkey.get(c) or xinfo[c][1] %}{% if s.filters[f] %}<input type="hidden" form="sform" name="{{ f }}" value="{{ s.filters[f] }}">{% endif %}{% endfor %}</th>
+  {% for c in cols %}{% set f = fkey.get(c) or xinfo[c][1] %}<th>
+  {%- if c == 'status' %}<select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">
     <option value="">all</option>{% for st in statuses %}<option value="{{ st }}" {% if s.filters.fs == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}
-    <option value="booked" {% if s.filters.fs == 'booked' %}selected{% endif %}>not Free</option></select></th>
-  <th><input form="sform" name="fch" class="form-control form-control-sm" value="{{ s.filters.fch }}" placeholder="filter" inputmode="numeric" style="min-width:5em"></th>
-  <th><input form="sform" name="fc" class="form-control form-control-sm" value="{{ s.filters.fc }}" placeholder="filter"></th>
-  <th><input form="sform" name="fb" class="form-control form-control-sm" value="{{ s.filters.fb }}" placeholder="filter"></th>
-  <th><input form="sform" name="fo" class="form-control form-control-sm" value="{{ s.filters.fo }}" placeholder="YYYY-MM"></th>
-  <th><input form="sform" name="fsc" class="form-control form-control-sm" value="{{ s.filters.fsc }}" placeholder="filter" inputmode="numeric" style="min-width:5em"></th>
-  {% for k, label, kind, mx, fk, names in extra %}<th><input form="sform" name="{{ fk }}" class="form-control form-control-sm" value="{{ s.filters[fk] }}" placeholder="{{ 'YYYY-MM' if kind == 'date' else 'filter' }}" style="min-width:{{ '5em' if kind in ('decimal', 'date') else '7em' }}"{% if kind == 'decimal' %} inputmode="decimal"{% endif %}></th>{% endfor %}
-  <th><input form="sform" name="fr" class="form-control form-control-sm" value="{{ s.filters.fr }}" placeholder="filter"></th></tr>
+    <option value="booked" {% if s.filters.fs == 'booked' %}selected{% endif %}>not Free</option></select>
+  {%- elif c == 'number' %}<input form="sform" name="fn" class="form-control form-control-sm font-monospace" value="{{ s.filters.fn }}" placeholder="filter">
+  {%- elif c in ('channel', 'shortcode') %}<input form="sform" name="{{ f }}" class="form-control form-control-sm" value="{{ s.filters[f] }}" placeholder="filter" inputmode="numeric" style="min-width:5em">
+  {%- elif c == 'status_on' %}<input form="sform" name="fo" class="form-control form-control-sm" value="{{ s.filters.fo }}" placeholder="YYYY-MM">
+  {%- elif c in xinfo %}{% set kind = xinfo[c][0] %}<input form="sform" name="{{ f }}" class="form-control form-control-sm" value="{{ s.filters[f] }}" placeholder="{{ 'YYYY-MM' if kind == 'date' else 'filter' }}" style="min-width:{{ '5em' if kind in ('decimal', 'date') else '7em' }}"{% if kind == 'decimal' %} inputmode="decimal"{% endif %}>
+  {%- else %}<input form="sform" name="{{ f }}" class="form-control form-control-sm" value="{{ s.filters[f] }}" placeholder="filter">{% endif -%}
+  </th>{% endfor %}</tr>
 </thead><tbody>
-{% for num, r in res['items'] %}{% set lk = res.locked.get(num) %}
+{% for num, r in res['items'] %}{% set lk = res.locked.get(num) %}{% set st = r.status if r else 'free' %}
 <tr{% if lk %} class="bor-locked"{% endif %}>
   <td>{% if can_request %}<input class="form-check-input bor-sel" type="checkbox" name="numbers" value="{{ num }}" {% if lk %}disabled title="In pending request #{{ lk }}"{% endif %}>{% endif %}</td>
-  <td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a>{% if lk %} <a href="/boraddo/requests/{{ lk }}" class="badge text-bg-danger text-decoration-none" title="Waiting for approval"><i class="bi bi-lock"></i> #{{ lk }}</a>{% endif %}</td>
-  {% set st = r.status if r else 'free' %}
-  <td><span class="badge {{ status_badges[st] }}">{{ status_labels[st] }}</span></td>
-  <td class="font-monospace">{{ r.channel if r else '' }}</td>
-  <td>{{ r.client if r else '' }}</td>
-  <td class="small">{{ r.status_by if r else '' }}</td>
-  <td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
-  <td class="font-monospace">{{ r.shortcode if r else '' }}</td>
-  {% for k, label, kind, mx, fk, names in extra %}{% set v = (r[k] if r else '') or '' %}<td class="small{{ ' font-monospace text-end' if kind == 'decimal' }}{{ ' text-nowrap' if kind == 'date' }}"{% if k == 'history' and v|length > 60 %} title="{{ v }}"{% endif %}>{{ v|truncate(60, True, '…') if k == 'history' else v }}</td>{% endfor %}
-  <td class="small">{{ r.remarks if r else '' }}</td>
+  {% for c in cols %}
+  {%- if c == 'number' %}<td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a>{% if lk %} <a href="/boraddo/requests/{{ lk }}" class="badge text-bg-danger text-decoration-none" title="Waiting for approval"><i class="bi bi-lock"></i> #{{ lk }}</a>{% endif %}</td>
+  {%- elif c == 'status' %}<td><span class="badge {{ status_badges[st] }}">{{ status_labels[st] }}</span></td>
+  {%- elif c in ('channel', 'shortcode') %}<td class="font-monospace">{{ r[c] if r else '' }}</td>
+  {%- elif c == 'client' %}<td>{{ r.client if r else '' }}</td>
+  {%- elif c == 'status_on' %}<td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
+  {%- elif c in xinfo %}{% set kind = xinfo[c][0] %}{% set v = (r[c] if r else '') or '' %}<td class="small{{ ' font-monospace text-end' if kind == 'decimal' }}{{ ' text-nowrap' if kind == 'date' }}"{% if c == 'history' and v|length > 60 %} title="{{ v }}"{% endif %}>{{ v|truncate(60, True, '…') if c == 'history' else v }}</td>
+  {%- else %}<td class="small">{{ r[c] if r else '' }}</td>{% endif %}
+  {%- endfor %}
 </tr>
-{% else %}<tr><td colspan="{{ 9 + extra|length }}" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="{{ 1 + cols|length }}" class="text-center text-secondary py-4">No number matches.</td></tr>{% endfor %}
 </tbody></table></div></div>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
   <div class="d-flex align-items-center gap-2 small">
@@ -77,6 +78,7 @@
     <span>Page {{ res.page }} of {{ '{:,}'.format(res.pages) }} · {{ '{:,}'.format(res.total) }} number(s)</span>
     {% if res.page < res.pages %}<a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=res.page + 1, per=res.per) }}">Next ›</a><a class="btn btn-sm btn-outline-secondary" href="/boraddo?{{ qs(page=res.pages, per=res.per) }}">»</a>{% endif %}
     <select class="form-select form-select-sm w-auto" onchange="location.href='/boraddo?{{ qs(page=1) }}&per='+this.value">{% for n in per_page %}<option value="{{ n }}" {% if n == res.per %}selected{% endif %}>{{ n }} / page</option>{% endfor %}</select>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#colModal" title="Change the order of the columns, or hide some (saved for you)"><i class="bi bi-layout-three-columns"></i> Columns</button>
   </div>
   {% if can_request %}
   <div class="d-flex align-items-center gap-2 bor-actions">
@@ -120,11 +122,50 @@
 </div></div></div>
 {% endif %}
 </form>
+<div class="modal fade" id="colModal" tabindex="-1"><div class="modal-dialog modal-dialog-scrollable"><div class="modal-content">
+<form method="post" action="/boraddo/columns" id="colForm">{{ csrf_field() }}
+  <input type="hidden" name="return_qs" value="{{ qs(page=res.page) }}"><input type="hidden" name="order" id="colOrder"><input type="hidden" name="hidden" id="colHidden">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-layout-three-columns"></i> Columns</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <p class="small text-secondary mb-2">Drag a column, or use the arrows, to change its place; untick to hide it. Saved for your user only; others keep their own order.</p>
+    <ul class="list-group" id="colList">{% for c in order %}
+      <li class="list-group-item d-flex align-items-center gap-2 py-1" draggable="true" data-col="{{ c }}">
+        <i class="bi bi-grip-vertical text-secondary" style="cursor:grab"></i>
+        <input class="form-check-input mt-0" type="checkbox" {% if c not in hidden %}checked{% endif %} {% if c == 'number' %}disabled title="The number is always shown"{% endif %}>
+        <span class="flex-grow-1">{{ 'Number' if c == 'number' else field_labels[c] }}</span>
+        <button type="button" class="btn btn-sm btn-link p-0 col-up" title="Move up"><i class="bi bi-arrow-up"></i></button>
+        <button type="button" class="btn btn-sm btn-link p-0 col-down" title="Move down"><i class="bi bi-arrow-down"></i></button></li>{% endfor %}
+    </ul>
+  </div>
+  <div class="modal-footer"><button name="reset" value="1" class="btn btn-outline-secondary btn-sm me-auto">Reset to default</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+    <button class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button></div>
+</form></div></div></div>
 {% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
+(function () {   // Columns dialog: drag or arrows, saved per user
+  const list = document.getElementById('colList'); if (!list) return;
+  let drag = null;
+  list.addEventListener('dragstart', e => { drag = e.target.closest('li'); e.dataTransfer.effectAllowed = 'move'; drag.classList.add('opacity-50'); });
+  list.addEventListener('dragend', () => { if (drag) drag.classList.remove('opacity-50'); drag = null; });
+  list.addEventListener('dragover', e => {
+    e.preventDefault(); const li = e.target.closest('li'); if (!drag || !li || li === drag) return;
+    const r = li.getBoundingClientRect(); li.parentNode.insertBefore(drag, e.clientY > r.top + r.height / 2 ? li.nextSibling : li);
+  });
+  list.addEventListener('click', e => {
+    const li = e.target.closest('li'); if (!li) return;
+    if (e.target.closest('.col-up') && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+    if (e.target.closest('.col-down') && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+  });
+  document.getElementById('colForm').addEventListener('submit', () => {
+    const items = [...list.children];
+    document.getElementById('colOrder').value = items.map(li => li.dataset.col).join(',');
+    document.getElementById('colHidden').value = items.filter(li => !li.querySelector('input').checked).map(li => li.dataset.col).join(',');
+  });
+})();
 (function () {
   const form = document.getElementById('bulk'); if (!form) return;
   const boxes = () => [...form.querySelectorAll('.bor-sel:not(:disabled)')];

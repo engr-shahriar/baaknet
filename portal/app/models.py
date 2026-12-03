@@ -60,6 +60,7 @@ class User(Base):
     created_by: Mapped[str] = mapped_column(String(255), default="")
     theme: Mapped[str] = mapped_column(String(16), default="system")  # system | light | dark | midnight
     dashboard_json: Mapped[str] = mapped_column(Text, default="")  # widget layout, see dashboard.py
+    prefs_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # per-user page settings (3.9.0), see prefs.py
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="joined")
@@ -237,6 +238,9 @@ class Host(Base):
     listing_text: Mapped[str | None] = mapped_column(LongText, nullable=True)
     listing_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     listing_wanted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # network views on demand (agent 1.11.0+): {"ifconfig": {"text", "at"}, "route": {...}} and {"ifconfig": "<wanted at>"}
+    diag_json: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    diag_wanted_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Managed INPUT baseline (see agent BR_BASE_TOP_IN / BR_BASE_END_IN)
     baseline_drop: Mapped[str] = mapped_column(String(8), default="auto")  # auto | always | off
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)

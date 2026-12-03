@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+{% set label, icon, help = views[what] %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+  <div><a href="/ruddho/hosts/{{ host.id }}" class="small">&larr; {{ host.name }}</a>
+  <h1 class="h4 mb-0"><i class="bi bi-{{ icon }}"></i> {{ label }} <span class="text-secondary h6">{{ host.name }} ({{ host.ip }})</span></h1>
+  <div class="small text-secondary">{{ help }}.
+    {% if what == 'ping' %}<span id="nwait"><span class="spinner-border spinner-border-sm"></span> Pinging…</span>
+    {% elif not live %}Needs agent 1.11.0 or newer on the host (agents upgrade themselves; this one runs {{ host.agent_version or 'no agent yet' }}).
+    {% else %}{% if at %}Taken on the host at {{ at[:19]|replace('T', ' ') }} UTC.{% endif %}
+      {% if waiting %}<span id="nwait"><span class="spinner-border spinner-border-sm"></span> Asking the agent (arrives with its next sync, up to {{ poll }} s)…</span>{% endif %}{% endif %}
+  </div></div>
+  <div class="d-flex flex-wrap gap-2">
+    {% for k, v in views.items() %}<a class="btn btn-sm {{ 'btn-baak' if k == what else 'btn-outline-secondary' }}" href="/ruddho/hosts/{{ host.id }}/net/{{ k }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
+    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/net/{{ what }}"><i class="bi bi-arrow-clockwise"></i> Refresh</a>
+  </div>
+</div>
+<div class="card"><pre class="mb-0 p-3 small" id="ntext" style="white-space:pre;overflow:auto;max-height:78vh">{{ text or ('' if what == 'ping' or waiting else '# Nothing received yet.') }}</pre></div>
+<script>
+(function () {
+  const w = () => document.getElementById('nwait');
+  {% if what == 'ping' %}
+  fetch('/ruddho/hosts/{{ host.id }}/net-state/ping', {credentials: 'same-origin'}).then(r => r.json()).then(j => {
+    document.getElementById('ntext').textContent = j.text; if (w()) w().textContent = 'Done.';
+  }).catch(e => { if (w()) w().textContent = 'Failed: ' + e.message; });
+  {% elif waiting %}
+  let n = 0;
+  const t = setInterval(() => {
+    if (++n > 40) { clearInterval(t); if (w()) w().textContent = 'The agent did not answer yet (offline, or older than 1.11.0).'; return; }
+    fetch('/ruddho/hosts/{{ host.id }}/net-state/{{ what }}', {credentials: 'same-origin'}).then(r => r.json()).then(j => { if (j.ready) { clearInterval(t); location.reload(); } });
+  }, 2000);
+  {% endif %}
+})();
+</script>
+{% endblock %}

@@ -43,7 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -193,6 +193,25 @@ def iptables_listing():
             continue
         out.append("# table %s  (iptables -t %s -nvL --line-numbers)\n%s" % (table, table, text))
     return "\n\n".join(out)
+
+
+DIAG_COMMANDS = {   # on-demand network views for the portal's host page (agent 1.11.0); first command found is used
+    "ifconfig": [["ifconfig", "-a"], ["ip", "addr", "show"]],
+    "route": [["route", "-n"], ["ip", "route", "show"], ["netstat", "-rn"]],
+}
+
+
+def diag_output(name):
+    """Output of one network view (want_diag), with the command line on top."""
+    for cmd in DIAG_COMMANDS.get(name, []):
+        exe = shutil.which(cmd[0]) or next((p for p in ("/sbin/" + cmd[0], "/usr/sbin/" + cmd[0], "/bin/" + cmd[0])
+                                             if os.path.exists(p)), None)
+        if not exe:
+            continue
+        p = run([exe] + cmd[1:], check=False)
+        text = (p.stdout or "") + (("\n" + p.stderr) if p.stderr and p.returncode != 0 else "")
+        return "# %s\n%s" % (" ".join(cmd), text.rstrip())
+    return "# none of these commands is installed: %s" % ", ".join(" ".join(c) for c in DIAG_COMMANDS.get(name, []))
 
 
 def iptables_version():
@@ -734,6 +753,7 @@ class Agent:
         self.last_upgrade_try = 0.0
         self.cycle_errors = 0
         self.listing_due = False
+        self.diag_due = []
         if self.state.get("portal_ips"):
             PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
@@ -1035,11 +1055,23 @@ class Agent:
                 payload["listing"] = iptables_listing()
             except (OSError, subprocess.SubprocessError) as exc:
                 payload["listing"] = "# could not run iptables -nvL: %s" % exc
+        diag = list(self.diag_due)
+        if diag:
+            payload["diag"] = {}
+            for name in diag:
+                try:
+                    payload["diag"][name] = diag_output(name)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    payload["diag"][name] = "# could not run %s: %s" % (name, exc)
         resp = self.post("/api/agent/sync", payload, timeout=timeout)
         if listing:
             self.listing_due = False
         if resp.get("want_listing"):
             self.listing_due = True
+        self.diag_due = [d for d in self.diag_due if d not in diag]
+        for name in resp.get("want_diag") or []:
+            if name in DIAG_COMMANDS and name not in self.diag_due:
+                self.diag_due.append(name)
         self.last_sync = time.time()
         self.synced = True
         self.state["events"] = self.state["events"][len(events):]
@@ -1063,7 +1095,7 @@ class Agent:
                 log.exception("apply failed")
                 self.state["failed_revision"] = [rev, time.time()]
             return True  # report result right away
-        return self.listing_due  # the portal asked for 'iptables -nvL': send it right away
+        return self.listing_due or bool(self.diag_due)  # the portal asked for 'iptables -nvL' / ifconfig / route: send it right away
 
     def startup(self):
         self.audit_info = setup_audit()

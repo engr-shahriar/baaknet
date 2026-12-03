@@ -87,7 +87,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         out["users"] = [{
             "email": u.email, "name": u.name, "role": u.role.name if u.role else None,
             "superadmin_granted": bool(u.superadmin_granted), "is_active": bool(u.is_active),
-            "theme": u.theme, "dashboard_json": u.dashboard_json or "", "created_by": u.created_by,
+            "theme": u.theme, "dashboard_json": u.dashboard_json or "", "prefs_json": u.prefs_json or "", "created_by": u.created_by,
             "created_at": _ts(u.created_at), **({"password_hash": u.password_hash} if secrets else {}),
         } for u in db.scalars(select(User).order_by(User.email)) if not u.email.endswith("@local")]
         out["user_groups"] = [{"name": g.name, "description": g.description, "role": g.role.name if g.role else None,
@@ -337,6 +337,8 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 usr.is_active = bool(r.get("is_active", True))
             usr.theme = r.get("theme") or "system"
             usr.dashboard_json = r.get("dashboard_json") or ""
+            if "prefs_json" in r:
+                usr.prefs_json = r.get("prefs_json") or None
             if r.get("password_hash"):
                 usr.password_hash = r["password_hash"]
         db.flush()

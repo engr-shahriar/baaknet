@@ -23,10 +23,10 @@
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Import</button></div>
   <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, winbox_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
 </form></div></div>
-<div class="collapse {% if not hosts %}show{% endif %} mb-3" id="addHost"><div class="card card-body">
+<div class="collapse {% if not hosts or prefill %}show{% endif %} mb-3" id="addHost"><div class="card card-body">
 <form method="post" action="/sutra/hosts" class="row g-2 align-items-end">{{ csrf_field() }}
-  <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" placeholder="web-01" required maxlength="64"></div>
-  <div class="col-md-3"><label class="form-label small">Address (IP or DNS)</label><input name="address" class="form-control form-control-sm" placeholder="10.0.0.11" required></div>
+  <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" placeholder="web-01" required maxlength="64" value="{{ prefill.name if prefill else '' }}"></div>
+  <div class="col-md-3"><label class="form-label small">Address (IP or DNS)</label><input name="address" class="form-control form-control-sm" placeholder="10.0.0.11" required value="{{ prefill.address if prefill else '' }}"></div>
   <div class="col-md-2"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm" id="addProto"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox (MikroTik)</option>{% endif %}</select></div>
   <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control form-control-sm" maxlength="255"></div>
   <div class="col-md-2"><label class="form-label small">SSH port</label><input name="ssh_port" type="number" min="1" max="65535" value="22" class="form-control form-control-sm"></div>

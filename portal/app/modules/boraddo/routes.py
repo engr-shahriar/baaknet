@@ -76,6 +76,35 @@ def read_fields(data: dict) -> dict:
 
 
 # ================================================================== search & book
+COLUMNS = ("number",) + FIELDS   # the selection checkbox stays first; everything else can move (3.9.0)
+
+
+def user_columns(user: User) -> tuple[list[str], set[str]]:
+    """This user's column order and hidden columns on Search & book (users.prefs_json "boraddo_cols")."""
+    from ...prefs import get_pref
+    pref = get_pref(user, "boraddo_cols", {}) or {}
+    order = [c for c in pref.get("order", []) if c in COLUMNS] if isinstance(pref, dict) else []
+    order = list(dict.fromkeys(order))
+    order += [c for c in COLUMNS if c not in order]     # columns added by a later version go to the end
+    hidden = {c for c in (pref.get("hidden", []) if isinstance(pref, dict) else []) if c in COLUMNS and c != "number"}
+    return order, hidden
+
+
+@router.post("/columns")
+async def columns_save(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
+    from ...prefs import set_pref
+    data = await form_data(request)
+    if data.get("reset"):
+        set_pref(user, "boraddo_cols", None)
+    else:
+        order = [c for c in str(data.get("order", "")).split(",") if c in COLUMNS]
+        hidden = [c for c in str(data.get("hidden", "")).split(",") if c in COLUMNS and c != "number"]
+        set_pref(user, "boraddo_cols", {"order": list(dict.fromkeys(order)), "hidden": sorted(set(hidden))})
+    db.commit()
+    qs = str(data.get("return_qs", ""))
+    return RedirectResponse("/boraddo" + ("?" + qs if qs else ""), 303)
+
+
 @router.get("")
 def search_page(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
     pfx = prefixes(db)
@@ -98,7 +127,7 @@ def search_page(request: Request, user: User = Depends(_view), db: Session = Dep
         "qs": (lambda **o: _query_string(s, **o)) if s else None, "clear_filters": {k: "" for k in FILTER_KEYS},
         "gen": (stored_count(db, s.prefix), s.prefix.size) if s and not is_generated(db, s.prefix) else None,
         "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
-        "today": today().isoformat(),
+        "today": today().isoformat(), "columns": user_columns(user),
     }))
 
 

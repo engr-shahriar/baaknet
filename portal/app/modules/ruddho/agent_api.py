@@ -156,6 +156,31 @@ def agent_outdated(host: Host) -> str:
 
 
 LISTING_AGENT_MIN = (1, 10, 0)
+DIAG_AGENT_MIN = (1, 11, 0)       # ifconfig / route -n on demand
+DIAG_NAMES = ("ifconfig", "route")
+
+
+def agent_supports_diag(host: Host) -> bool:
+    return bool(host.agent_version) and version_tuple(host.agent_version) >= DIAG_AGENT_MIN
+
+
+def diag_state(host: Host) -> tuple[dict, dict]:
+    try:
+        have = json.loads(host.diag_json or "{}")
+    except ValueError:
+        have = {}
+    try:
+        wanted = json.loads(host.diag_wanted_json or "{}")
+    except ValueError:
+        wanted = {}
+    return have, wanted
+
+
+def diag_pending(host: Host) -> list[str]:
+    if not agent_supports_diag(host):
+        return []
+    have, wanted = diag_state(host)
+    return [n for n, at in wanted.items() if n in DIAG_NAMES and (n not in have or have[n].get("at", "") < at)]
 
 
 def agent_supports_listing(host: Host) -> bool:
@@ -204,6 +229,12 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         host.last_ruleset = data["ruleset"][:2_000_000]
     if isinstance(data.get("listing"), str):
         host.listing_text, host.listing_at = data["listing"][:2_000_000], utcnow()
+    if isinstance(data.get("diag"), dict):
+        have, _ = diag_state(host)
+        for name, text in data["diag"].items():
+            if name in DIAG_NAMES and isinstance(text, str):
+                have[name] = {"text": text[:500_000], "at": utcnow().isoformat()}
+        host.diag_json = json.dumps(have)
 
     mail: list[HostEvent] = []
     if was_offline:
@@ -232,6 +263,9 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         resp["agent"] = dict(rel, auto_upgrade=get_bool(db, "agent_auto_upgrade"))
     if listing_pending(host):
         resp["want_listing"] = True
+    want = diag_pending(host)
+    if want:
+        resp["want_diag"] = want
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)
