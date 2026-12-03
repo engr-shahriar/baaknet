@@ -32,7 +32,7 @@
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
 <div class="card"><div class="table-responsive"><table class="table mb-0 align-middle" id="hostTable" data-sortable{% if bulk_ok %} data-bulk="#hostBulk"{% endif %}>
-<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Groups</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th>Policies</th><th>Last seen</th></tr></thead><tbody>
+<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th>{% endif %}<th>Name</th><th>Groups</th><th>IP</th><th>Agent</th><th>Rules</th><th>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th>Policies</th><th>Last seen</th></tr></thead><tbody>
 {% for h in hosts %}{% set st = h.last_status %}
 <tr data-search="{{ h.description }} {{ h.hostname }} {{ h.os_info }} {{ h.status }}">
   {% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ h.id }}" aria-label="Select {{ h.name }}"></td>{% endif %}
@@ -42,9 +42,15 @@
   <td>{{ host_badge(h) }}</td>
   <td>{{ sync_badge(h) }}</td>
   <td>{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
+  {% set ifs = st.interfaces if st and st.interfaces is defined else none %}
+  <td data-sort="{{ '%05d' % (ifs|length) if ifs is not none else '' }}">{% if ifs is not none %}
+    <span class="fw-semibold" title="{% for i in ifs %}{{ i.name }} ({{ i.state }}{{ ', virtual' if i.virtual }}){{ ': ' ~ i.ips|join(' ') if i.ips }}&#10;{% endfor %}">{{ ifs|length }}</span>
+    {% set phys = ifs|rejectattr('virtual')|list %}{% if phys %}<div class="small text-secondary text-nowrap">{% for i in phys[:3] %}{{ i.name }}{{ '' if i.state == 'up' else ' (' ~ i.state ~ ')' }}{{ ', ' if not loop.last }}{% endfor %}{{ ' …' if phys|length > 3 }}</div>{% endif %}
+    {% if ifs|length > phys|length %}<div class="small text-secondary">{{ ifs|length - phys|length }} virtual</div>{% endif %}
+  {% elif h.agent_id %}<span class="text-secondary small" title="Needs agent 1.13.0 or newer (agents upgrade themselves)">-</span>{% endif %}</td>
   <td data-sort="{{ h.assignments|map(attribute='profile.name')|join(', ') }}">{% for a in h.assignments %}<span class="badge bg-body-secondary text-body border{{ '' if a.active else ' text-decoration-line-through opacity-50' }}" {% if not a.active %}title="disabled"{% endif %}>{{ a.profile.name }}</span> {% endfor %}</td>
   <td class="small" data-sort="{{ h.last_seen.isoformat() if h.last_seen else '' }}">{{ h.last_seen|ts }}</td>
 </tr>
-{% else %}<tr><td colspan="9" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="10" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 {% endblock %}

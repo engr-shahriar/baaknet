@@ -20,11 +20,17 @@ document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('cl
 document.querySelectorAll('[data-check-all]').forEach(a => a.addEventListener('click', e => {
   e.preventDefault();
   const boxes = document.querySelectorAll(a.dataset.checkAll + ' input[type=checkbox]:not(:disabled)');
-  const all = [...boxes].every(b => b.checked); boxes.forEach(b => { if (b.closest('.apply-item').style.display !== 'none') b.checked = !all; });
+  const shown = [...boxes].filter(b => !b.closest('.apply-item').classList.contains('filtered-out'));
+  const all = shown.every(b => b.checked); shown.forEach(b => { b.checked = !all; });
 }));
+// 3.15.0: the rows are .d-flex (display:flex !important), so hide with an !important style, not style.display
 document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('input', () => {
-  const q = inp.value.toLowerCase();
-  document.querySelectorAll(inp.dataset.filter + ' .apply-item').forEach(el => { el.style.display = el.dataset.name.includes(q) ? '' : 'none'; });
+  const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll(inp.dataset.filter + ' .apply-item').forEach(el => {
+    const hit = words.every(w => (el.dataset.name + ' ' + el.textContent.toLowerCase()).includes(w));
+    el.classList.toggle('filtered-out', !hit);
+    if (hit) el.style.removeProperty('display'); else el.style.setProperty('display', 'none', 'important');
+  });
 }));
 // Who-picker (roles / user groups / domains / users, or Custom)
 document.querySelectorAll('.subject-picker').forEach(sp => {
@@ -262,3 +268,5 @@ if (document.documentElement.classList.contains('in-frame')) {
     if (e.key === 'Escape') { try { window.parent.postMessage({baak: 'close-popup'}, location.origin); } catch (x) { /* ignore */ } }
   });
 }
+// 3.15.0: Enter in a checklist filter box must not submit the form around it (e.g. "Apply on selected hosts")
+document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }));

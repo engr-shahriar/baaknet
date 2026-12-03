@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -200,6 +200,37 @@ DIAG_COMMANDS = {   # on-demand network views for the portal's host page (agent 
     "ifconfig": [["ifconfig", "-a"], ["ip", "addr", "show"]],
     "route": [["route", "-n"], ["ip", "route", "show"], ["netstat", "-rn"]],
 }
+
+
+def net_interfaces():
+    """Network interfaces of the host except loopback (1.13.0): name, state, virtual or not, IPv4 addresses.
+    Reported with every sync; the portal's Hosts list shows the count."""
+    out = []
+    try:
+        names = sorted(os.listdir("/sys/class/net"))
+    except OSError:
+        return out
+    addrs = {}
+    try:
+        ipcmd = shutil.which("ip") or next((p for p in ("/sbin/ip", "/usr/sbin/ip", "/bin/ip") if os.path.exists(p)), None)
+        if ipcmd:
+            for line in run([ipcmd, "-o", "-4", "addr", "show"], check=False).stdout.splitlines():
+                f = line.split()
+                if len(f) >= 4 and f[2] == "inet":
+                    addrs.setdefault(f[1].split("@")[0], []).append(f[3])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for name in names:
+        if name == "lo":
+            continue
+        try:
+            with open("/sys/class/net/%s/operstate" % name) as fh:
+                state = fh.read().strip()
+        except OSError:
+            state = "unknown"
+        out.append({"name": name, "state": state, "ips": addrs.get(name, []),
+                    "virtual": os.path.exists("/sys/devices/virtual/net/%s" % name)})
+    return out
 
 
 COMMAND_MAX_OUTPUT = 512 * 1024
@@ -1099,6 +1130,7 @@ class Agent:
                 "%Y-%m-%d %H:%M:%S UTC") if self.state.get("no_drop_since") else None),
             "last_good_at": self.state.get("last_good_at"),
             "iptables_version": st["iptables_version"], "backend": st["backend"],
+            "interfaces": net_interfaces(),
         }
 
     def start_command(self, item):
