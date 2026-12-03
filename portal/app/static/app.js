@@ -70,7 +70,7 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   const run = () => {
     const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean); let shown = 0;
     rows.forEach(r => { const t = (r.textContent + ' ' + (r.dataset.search || '')).toLowerCase(); const ok = words.every(w => t.includes(w)); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
-    if (count) count.textContent = words.length ? shown + ' / ' + rows.length : rows.length + ' host(s)';
+    if (count) count.textContent = words.length ? shown + ' / ' + rows.length : rows.length + ' ' + (inp.dataset.unit || 'host(s)');
     try { sessionStorage.setItem('filter:' + location.pathname, inp.value); } catch (e) { /* ignore */ }
   };
   try { inp.value = sessionStorage.getItem('filter:' + location.pathname) || ''; } catch (e) { /* ignore */ }

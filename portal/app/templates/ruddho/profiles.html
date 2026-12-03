@@ -14,6 +14,9 @@
 </form></div></div>
 {% endif %}
 {% set bulk_ok = 'ruddho.profiles.delete' in perms and profiles %}
+<div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+  <input class="form-control" data-unit="policy(ies)" data-table-filter="#profTable" placeholder="Search any text: policy name, description, chain, host, source IP, port, reference…" autofocus>
+  <span class="input-group-text small text-secondary" data-filter-count="#profTable"></span></div>
 {% if bulk_ok %}
 <form method="post" action="/ruddho/profiles/bulk" id="profBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
   <span class="text-secondary" data-bulk-count></span>
@@ -23,7 +26,7 @@
 <div class="card"><table class="table mb-0 align-middle" id="profTable" data-sortable{% if bulk_ok %} data-bulk="#profBulk"{% endif %}>
 <thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all"></th>{% endif %}<th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
-<tr class="{{ '' if p.enabled else 'opacity-50' }}">{% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td>{% endif %}<td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
+<tr class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}">{% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td>{% endif %}<td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
 <td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
 <td data-sort="{{ '%05d' % p.assignments|length }}">{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}bg-body-secondary text-body border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
 <td data-sort="{{ '%06d' % p.version }}">v{{ p.version }}</td><td class="small" data-sort="{{ p.updated_at.isoformat() if p.updated_at else '' }}">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>

@@ -855,10 +855,35 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
         "can_acl": "ruddho.profiles.edit_all" in perms,
         "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(),
         "comment": rule_comment, "chain_name": chain_name,
-        "hosts": [h for h in db.scalars(select(Host).order_by(Host.name)) if h.id not in assigned_host_ids],
+        # 3.14.0: hosts this user may apply this policy on (scoped grants / ruddho.apply), for "Apply on hosts"
+        "hosts": [h for h in sorted(acc.visible_hosts(), key=lambda x: x.name.lower())
+                  if h.id not in assigned_host_ids and acc.can_apply(h, p)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "gc": _grant_ctx(db, acc, profile=p),
     })
+
+
+@router.post("/profiles/{pid}/apply")
+async def profile_apply(pid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Apply this policy on ticked hosts from the policy page (3.14.0); same checks as applying from a host page."""
+    data = await form_data(request)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    ids = data.get("host_ids[]", [])
+    ids = [ids] if isinstance(ids, str) else ids
+    done = []
+    for hid in sorted({int(i) for i in ids if str(i).isdigit()}):
+        host = db.get(Host, hid)
+        if host is None or not acc.can_view_host(host):
+            continue
+        if _apply_profiles(db, request, user, host, [p.id], acc):
+            done.append(host.name)
+    db.commit()
+    if done:
+        flash(request, f"'{p.name}' queued for {len(done)} host(s): {', '.join(done)}. The agents apply it on their next poll.")
+    elif not ids:
+        flash(request, "Tick at least one host.", "warning")
+    return back(f"/ruddho/profiles/{pid}")
 
 
 @router.post("/profiles/{pid}/edit")

@@ -73,7 +73,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
   <div class="card-body p-0">
     <table class="table table-sm mb-0 align-middle"><tbody>
     {% for a in host.assignments %}
-      <tr class="{{ '' if a.active else 'opacity-50' }}"><td><a href="/ruddho/profiles/{{ a.profile_id }}" class="fw-semibold">{{ a.profile.name }}</a>
+      <tr class="{{ '' if a.active else 'opacity-50' }}"><td>{% if acc.can_view_profile(a.profile) %}<a href="/ruddho/profiles/{{ a.profile_id }}" class="fw-semibold" title="Open the policy">{{ a.profile.name }}</a>{% else %}<span class="fw-semibold" title="Your role may not open this policy">{{ a.profile.name }}</span>{% endif %}
         {% if not a.profile.enabled %}<span class="badge text-bg-secondary">disabled everywhere</span>{% elif not a.enabled %}<span class="badge text-bg-secondary">disabled on this host</span>{% endif %}
         <div class="small text-secondary">v{{ a.applied_version }} by {{ a.applied_by }} · {{ a.applied_at|ts }}</div>
         {% if a.out_of_date %}<span class="badge text-bg-warning">policy changed: v{{ a.profile.version }} available</span>{% endif %}</td>
@@ -97,7 +97,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
         {% for p in available %}
         <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ p.name|lower }}">
           <input type="checkbox" class="form-check-input mt-1" name="profile_ids[]" value="{{ p.id }}" {% if not p.rules %}disabled{% endif %}>
-          <span><b>{{ p.name }}</b> <span class="badge bg-body-secondary text-body border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span>
+          <span><b>{{ p.name }}</b>{% if acc.can_view_profile(p) %} <a href="/ruddho/profiles/{{ p.id }}" class="small" title="Open the policy" onclick="event.stopPropagation()"><i class="bi bi-box-arrow-up-right"></i></a>{% endif %} <span class="badge bg-body-secondary text-body border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span>
           <span class="small text-secondary">{% for c in p.rules|map(attribute='chain')|unique %}{{ c }} {% endfor %}{% if p.description %}· {{ p.description }}{% endif %}{% if not p.rules %} (empty, add rules first){% endif %}</span></span>
         </label>
         {% endfor %}
