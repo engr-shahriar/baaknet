@@ -38,12 +38,13 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -199,6 +200,33 @@ DIAG_COMMANDS = {   # on-demand network views for the portal's host page (agent 
     "ifconfig": [["ifconfig", "-a"], ["ip", "addr", "show"]],
     "route": [["route", "-n"], ["ip", "route", "show"], ["netstat", "-rn"]],
 }
+
+
+COMMAND_MAX_OUTPUT = 512 * 1024
+COMMAND_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def run_command(command, timeout):
+    """Run a command the portal pushed (Run command on the host page) with /bin/sh as root.
+    Returns (exit code, output with stderr merged). The whole process group is killed on timeout."""
+    env = dict(os.environ, PATH=COMMAND_PATH, LANG="C", LC_ALL="C")
+    p = subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, cwd="/", env=env, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        rc = p.returncode
+        note = ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            p.kill()
+        out, _ = p.communicate()
+        rc, note = -9, "\n# stopped after %d s (timeout)" % timeout
+    text = (out or b"")[:COMMAND_MAX_OUTPUT].decode("utf-8", "replace")
+    if out and len(out) > COMMAND_MAX_OUTPUT:
+        note = "\n# output cut at %d KB" % (COMMAND_MAX_OUTPUT // 1024) + note
+    return rc, text + note
 
 
 def diag_output(name):
@@ -510,6 +538,32 @@ def place_jump(table, parent, name):
         ipt(table, "-A", parent, "-j", name)
 
 
+def order_jumps(table, parent, names):
+    """Make the jumps to the managed chains `names` in parent appear exactly once each and in this order
+    (the order of the policies on the host page), all above the parent's drop point. Rules that are not
+    ours stay where they are; ours come after them. A jump that must move is first added at its new place
+    and only then removed from the old one, so there is no moment without it."""
+    jump = {n: "-A %s -j %s" % (parent, n) for n in names}
+    lines = chain_rules(table).get(parent, [])
+    dp = drop_point(chain_rules(table), parent)
+    seen = [(i, n) for i, l in enumerate(lines, 1) for n in names if l == jump[n]]
+    if [n for _, n in seen] == list(names) and (dp is None or all(i < dp for i, _ in seen)):
+        return False
+    for n in names:
+        dp = drop_point(chain_rules(table), parent)
+        if dp:
+            ipt(table, "-I", parent, str(dp), "-j", n)
+            new = dp
+        else:
+            ipt(table, "-A", parent, "-j", n)
+            new = len(chain_rules(table).get(parent, []))
+        old = [i for i, l in enumerate(chain_rules(table).get(parent, []), 1) if l == jump[n] and i != new]
+        for i in sorted(old, reverse=True):
+            ipt(table, "-D", parent, str(i))
+    log.info("%s/%s: policy jumps put in host page order: %s", table, parent, ", ".join(names))
+    return True
+
+
 def apply_chains(chains):
     """Create/flush+fill managed chains atomically per table, ensure jumps, delete stale chains."""
     filt = parse(iptables_save()).get("filter", {"policies": {}, "rules": []})
@@ -540,8 +594,11 @@ def apply_chains(chains):
     # that ends in DROP such as a hooked ISSABEL_INPUT) - a jump below that would never be hit.
     # Baseline top goes above everything; baseline default DROP stays the very last INPUT rule.
     normal = [c for c in chains if c.get("position") not in ("top", "end")]
-    for c in normal:
-        place_jump(c["table"], c["parent"], c["name"])
+    parents = {}
+    for c in normal:   # chains come in host page order (policy position): B before A means B is jumped to first
+        parents.setdefault((c["table"], c["parent"]), []).append(c["name"])
+    for (table, parent), names in parents.items():
+        order_jumps(table, parent, names)
     for c in chains:
         if c.get("position") == "top" and ipt(c["table"], "-C", c["parent"], "-j", c["name"], check=False).returncode != 0:
             ipt(c["table"], "-I", c["parent"], "1", "-j", c["name"])
@@ -754,6 +811,9 @@ class Agent:
         self.cycle_errors = 0
         self.listing_due = False
         self.diag_due = []
+        self.cmd_lock = threading.Lock()
+        self.cmd_results = []      # finished pushed commands, sent with the next sync
+        self.cmd_running = set()
         if self.state.get("portal_ips"):
             PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
@@ -1041,6 +1101,28 @@ class Agent:
             "iptables_version": st["iptables_version"], "backend": st["backend"],
         }
 
+    def start_command(self, item):
+        cid, command = int(item.get("id") or 0), str(item.get("command") or "")
+        timeout = max(1, min(600, int(item.get("timeout") or 30)))
+        if not cid or cid in self.cmd_running:
+            return
+        if self.conf.get("allow_commands") is False:
+            with self.cmd_lock:
+                self.cmd_results.append({"id": cid, "rc": -1, "output": "# refused: allow_commands is false in %s" % CONF_FILE})
+            return
+        log.info("running command #%d pushed by the portal (timeout %d s)", cid, timeout)
+        self.cmd_running.add(cid)
+
+        def work():
+            try:
+                rc, out = run_command(command, timeout)
+            except Exception as exc:  # noqa: BLE001
+                rc, out = -1, "# could not run the command: %s" % exc
+            with self.cmd_lock:
+                self.cmd_results.append({"id": cid, "rc": rc, "output": out})
+                self.cmd_running.discard(cid)
+        threading.Thread(target=work, name="cmd-%d" % cid, daemon=True).start()
+
     def sync(self, st, timeout=30):
         events = list(self.state["events"])
         payload = {"agent_version": VERSION, "hostname": socket.getfqdn(), "os": os_info(),
@@ -1063,7 +1145,19 @@ class Agent:
                     payload["diag"][name] = diag_output(name)
                 except (OSError, subprocess.SubprocessError) as exc:
                     payload["diag"][name] = "# could not run %s: %s" % (name, exc)
-        resp = self.post("/api/agent/sync", payload, timeout=timeout)
+        with self.cmd_lock:
+            results, self.cmd_results = self.cmd_results, []
+        if results:
+            payload["command_results"] = results
+        try:
+            resp = self.post("/api/agent/sync", payload, timeout=timeout)
+        except Exception:
+            with self.cmd_lock:
+                self.cmd_results = results + self.cmd_results   # send them again next time
+            raise
+        for item in resp.get("run_commands") or []:
+            if isinstance(item, dict):
+                self.start_command(item)
         if listing:
             self.listing_due = False
         if resp.get("want_listing"):
@@ -1162,6 +1256,8 @@ class Agent:
                     poll = max(5, int(self.settings.get("poll_seconds", 15))) * (1 + backoff // 3)
                     urgent = any(e.get("type") in URGENT_EVENTS or e.get("severity") == "critical"
                                  for e in self.state["events"])
+                    with self.cmd_lock:
+                        urgent = urgent or bool(self.cmd_results)   # a pushed command finished: send its output now
                     if (urgent and backoff == 0) or time.time() - self.last_sync >= poll:
                         again = self.sync(st)
                         backoff = 0

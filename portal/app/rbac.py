@@ -25,6 +25,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.apply": ("ruddho", "Apply / remove / push / disable policies on ALL target hosts"),
     "ruddho.access.manage": ("ruddho", "Manage host groups and scoped access grants (who may apply/edit which policies on which hosts)"),
     "ruddho.approvals.manage": ("ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
+    "ruddho.hosts.command": ("ruddho", "Run any shell command as root on the hosts they may manage (Run command on the host page; every command is audited)"),
 }
 
 MODULES: dict[str, dict] = {

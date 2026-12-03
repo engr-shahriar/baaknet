@@ -351,6 +351,21 @@ class HostEvent(Base):
     actor: Mapped[str] = mapped_column(String(255), default="")  # who did it (agent: audit/sudo/logins)
 
 
+class HostCommand(Base):
+    """A shell command a user pushed to a host from its page (3.10.0); the agent runs it as root and sends the output."""
+    __tablename__ = "br_host_commands"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("br_hosts.id", ondelete="CASCADE"), index=True)
+    command: Mapped[str] = mapped_column(Text)
+    timeout: Mapped[int] = mapped_column(Integer, default=30)
+    requested_by: Mapped[str] = mapped_column(String(255), default="")
+    requested_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)   # handed to the agent (never twice)
+    done_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output: Mapped[str] = mapped_column(LongText, default="")
+
+
 class ChangeRequest(Base):
     """Firewall changes on one host by a user whose role needs approval.
 

@@ -23,7 +23,9 @@ from sqlalchemy.orm import Session
 from ...config import config
 from ...core import get_bool, get_int, get_setting, queue_alert, queue_email
 from ...db import get_db
-from ...models import Host, HostEvent, utcnow
+import datetime as dt
+
+from ...models import Host, HostCommand, HostEvent, utcnow
 from .approvals import held_desired
 from .rules import build_desired
 
@@ -183,6 +185,37 @@ def diag_pending(host: Host) -> list[str]:
     return [n for n, at in wanted.items() if n in DIAG_NAMES and (n not in have or have[n].get("at", "") < at)]
 
 
+COMMAND_AGENT_MIN = (1, 12, 0)    # Run command on the host page (3.10.0)
+COMMAND_PICKUP_MINUTES = 10       # a command the agent did not pick up by then is dropped (never runs late)
+COMMAND_MAX_TIMEOUT = 600
+
+
+def agent_supports_commands(host: Host) -> bool:
+    return bool(host.agent_version) and version_tuple(host.agent_version) >= COMMAND_AGENT_MIN
+
+
+def command_state(c: HostCommand) -> str:
+    """waiting | running | done | expired (never picked up) | lost (picked up, no answer)."""
+    now = utcnow()
+    if c.done_at:
+        return "done"
+    if c.sent_at is None:
+        return "expired" if now - c.requested_at > dt.timedelta(minutes=COMMAND_PICKUP_MINUTES) else "waiting"
+    return "lost" if now - c.sent_at > dt.timedelta(seconds=c.timeout + 300) else "running"
+
+
+def _commands_for_agent(db: Session, host: Host) -> list[dict]:
+    if not agent_supports_commands(host):
+        return []
+    since = utcnow() - dt.timedelta(minutes=COMMAND_PICKUP_MINUTES)
+    out = []
+    for c in db.scalars(select(HostCommand).where(HostCommand.host_id == host.id, HostCommand.sent_at.is_(None),
+                                                  HostCommand.requested_at >= since).order_by(HostCommand.id)):
+        c.sent_at = utcnow()
+        out.append({"id": c.id, "command": c.command, "timeout": c.timeout})
+    return out
+
+
 def agent_supports_listing(host: Host) -> bool:
     return bool(host.agent_version) and version_tuple(host.agent_version) >= LISTING_AGENT_MIN
 
@@ -235,6 +268,17 @@ async def sync(request: Request, db: Session = Depends(get_db)):
             if name in DIAG_NAMES and isinstance(text, str):
                 have[name] = {"text": text[:500_000], "at": utcnow().isoformat()}
         host.diag_json = json.dumps(have)
+    for res in (data.get("command_results") or [])[:50]:
+        if not isinstance(res, dict):
+            continue
+        c = db.get(HostCommand, int(res.get("id") or 0))
+        if c is None or c.host_id != host.id or c.done_at:
+            continue
+        c.done_at, c.output = utcnow(), str(res.get("output", ""))[:1_000_000]
+        try:
+            c.exit_code = int(res.get("rc"))
+        except (TypeError, ValueError):
+            c.exit_code = None
 
     mail: list[HostEvent] = []
     if was_offline:
@@ -266,6 +310,10 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     want = diag_pending(host)
     if want:
         resp["want_diag"] = want
+    cmds = _commands_for_agent(db, host)
+    if cmds:
+        resp["run_commands"] = cmds
+        db.commit()   # marked as sent: a command is handed out once, never twice
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)

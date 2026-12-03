@@ -8,6 +8,7 @@
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/listing" target="_blank" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>
     {% for k, v in net_views.items() %}<a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/net/{{ k }}" target="_blank" title="{{ v[2] }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
+    {% if can_command %}<a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/command" target="_blank" title="Run a shell command on the host as root and see its output"><i class="bi bi-terminal"></i> Run command</a>{% endif %}
     {% if can_apply_any and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all Baak Ruddho chains on this host?', 'arrow-repeat') }}{% endif %}
   </div>
 </div>

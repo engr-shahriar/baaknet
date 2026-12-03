@@ -157,7 +157,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "change_req": open_request(db, host),
         "iface_skipped": iface_rules_skipped(host),
         "agent_new": agent_outdated(host),
-        "net_views": NET_VIEWS,
+        "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "remote": _remote_access(user, db, host),
     })
 
@@ -240,6 +240,75 @@ def host_net(hid: int, what: str, request: Request, user: User = Depends(current
         "host": host, "what": what, "views": NET_VIEWS, "text": text, "at": at, "waiting": waiting, "live": live,
         "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
     })
+
+
+# ------------------------------------------------------------------ run a command on the host (3.10.0)
+def _command_host(db: Session, user: User, hid: int) -> Host:
+    """Run command needs the permission ruddho.hosts.command AND manage access to this host."""
+    if "ruddho.hosts.command" not in user_permissions(user):
+        raise PermissionDenied("Running commands on hosts needs the permission ruddho.hosts.command.")
+    return _host(db, hid, Access(user, db), need="manage")
+
+
+def _command_json(c) -> dict:
+    from .agent_api import command_state
+    return {"id": c.id, "state": command_state(c), "command": c.command, "by": c.requested_by,
+            "at": c.requested_at.isoformat(timespec="seconds"), "rc": c.exit_code, "output": c.output,
+            "done_at": c.done_at.isoformat(timespec="seconds") if c.done_at else None}
+
+
+@router.get("/hosts/{hid}/command")
+def host_command_page(hid: int, request: Request, c: int = 0, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    from ...models import HostCommand
+    from .agent_api import agent_supports_commands, command_state
+    host = _command_host(db, user, hid)
+    recent = db.scalars(select(HostCommand).where(HostCommand.host_id == host.id)
+                        .order_by(HostCommand.id.desc()).limit(25)).all()
+    return render(request, "ruddho/command.html", {
+        "host": host, "recent": recent, "state": command_state, "views": NET_VIEWS, "focus": c,
+        "live": agent_supports_commands(host), "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
+        "last": recent[0] if recent else None,
+    })
+
+
+@router.post("/hosts/{hid}/command")
+async def host_command_run(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ...models import HostCommand
+    from .agent_api import COMMAND_MAX_TIMEOUT, agent_supports_commands
+    host = _command_host(db, user, hid)
+    data = await form_data(request)
+    cmd = str(data.get("command", "")).replace("\r\n", "\n").strip()
+    if not cmd:
+        return RedirectResponse(f"/ruddho/hosts/{host.id}/command", 303)
+    if len(cmd) > 8000:
+        raise PermissionDenied("The command is longer than 8,000 characters.")
+    if not agent_supports_commands(host):
+        flash(request, "This host's agent is older than 1.12.0 and cannot run commands yet (it upgrades itself).", "warning")
+        return RedirectResponse(f"/ruddho/hosts/{host.id}/command", 303)
+    try:
+        timeout = max(1, min(COMMAND_MAX_TIMEOUT, int(data.get("timeout") or 30)))
+    except ValueError:
+        timeout = 30
+    c = HostCommand(host_id=host.id, command=cmd, timeout=timeout, requested_by=user.email)
+    db.add(c)
+    db.flush()
+    audit(db, user.email, "ruddho.host.command", host.name, f"#{c.id} (timeout {timeout} s): {cmd[:2000]}",
+          module="ruddho", ip=client_ip(request))
+    db.add(HostEvent(host=host, type="command", severity="info", actor=user.email,
+                     message=f"Command #{c.id} pushed by {user.email}: {cmd[:300]}", details=cmd))
+    db.commit()
+    return RedirectResponse(f"/ruddho/hosts/{host.id}/command?c={c.id}", 303)
+
+
+@router.get("/hosts/{hid}/command-state/{cid}")
+def host_command_state(hid: int, cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ...models import HostCommand
+    host = _command_host(db, user, hid)
+    c = db.get(HostCommand, cid)
+    if c is None or c.host_id != host.id:
+        raise PermissionDenied("Command not found.")
+    return _command_json(c)
 
 
 @router.get("/hosts/{hid}/net-state/{what}")

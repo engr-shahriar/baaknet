@@ -10,7 +10,7 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "3.9.0"
+        self.version = "3.10.0"
         # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo. Administration is always on.
         self.modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
                         if m.strip().lower() in ("ruddho", "sutra", "boraddo")}
