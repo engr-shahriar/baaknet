@@ -83,7 +83,11 @@ public class MainActivity extends Activity {
         setContentView(root);
         setupWebView();
         if (saved != null) web.restoreState(saved);
-        if (!handleIntent(getIntent()) && (saved == null || web.getUrl() == null)) web.loadUrl(server + "/");
+        if (!handleIntent(getIntent()) && !openFromNotification(getIntent()) && (saved == null || web.getUrl() == null)) {
+            web.loadUrl(server + "/");
+        }
+        Push.channels(this);
+        Push.schedule(this);
     }
 
     private int dp(float v) {
@@ -290,7 +294,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (web != null) handleIntent(intent);
+        if (web != null && !handleIntent(intent)) openFromNotification(intent);
+    }
+
+    /** A tapped notification: open its page (portal paths only). */
+    private boolean openFromNotification(Intent intent) {
+        String path = intent == null ? null : intent.getStringExtra("open");
+        if (path == null || !path.startsWith("/") || path.startsWith("//")) return false;
+        intent.removeExtra("open");
+        web.loadUrl(server + path);
+        return true;
     }
 
     // ------------------------------------------------------------------ page <-> app
@@ -304,6 +317,41 @@ public class MainActivity extends Activity {
 
     /** window.BaakSALApp in the portal's pages (see portal static/app.js, login.html, sutra-console.js). */
     private class Bridge {
+        // ---- push notifications (portal 3.6.0, static/app.js)
+        @JavascriptInterface
+        public boolean pushRegistered(String user) {
+            return Push.registered(MainActivity.this) && user != null
+                    && user.equalsIgnoreCase(Tls.prefs(MainActivity.this).getString("push_user", ""))
+                    && server.equals(Tls.prefs(MainActivity.this).getString("push_server", ""));
+        }
+
+        @JavascriptInterface
+        public void pushRegister(String token, String device, String user, String last) {
+            if (!fromServer()) return;
+            long l = 0;
+            try {
+                l = Long.parseLong(last);
+            } catch (Exception ignored) { }
+            Push.register(MainActivity.this, token, device, user, l);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    askNotificationPermission();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String deviceName() {
+            String m = android.os.Build.MODEL, b = android.os.Build.MANUFACTURER;
+            return (m.toLowerCase().startsWith(b.toLowerCase()) ? m : b + " " + m) + " (Android " + android.os.Build.VERSION.RELEASE + ")";
+        }
+
+        @JavascriptInterface
+        public String deviceId() {
+            return Tls.prefs(MainActivity.this).getString("push_device", "");
+        }
+
         @JavascriptInterface
         public String version() {
             return BuildInfo.VERSION;
@@ -383,7 +431,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        final String[] items = {"Reload", "Home (dashboard)", "Change server", "Sign out and clear app data", "About the app"};
+        final String[] items = {"Reload", "Home (dashboard)", "Notifications on this phone…", "Change server", "Sign out and clear app data", "About the app"};
         new AlertDialog.Builder(this)
                 .setTitle("Baak SAL app")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -391,8 +439,9 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface d, int which) {
                         if (which == 0) web.reload();
                         else if (which == 1) web.loadUrl(server + "/");
-                        else if (which == 2) openSetup();
-                        else if (which == 3) clearData();
+                        else if (which == 2) pushSettings();
+                        else if (which == 3) openSetup();
+                        else if (which == 4) clearData();
                         else about();
                     }
                 })
@@ -409,7 +458,57 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void askNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8);
+        }
+    }
+
+    private void pushSettings() {
+        final String[] modes = {"instant", "15min", "off"};
+        String[] labels = {"Instant: checks every 30 s (shows a small silent notification)",
+                "Every 15 minutes: saves battery", "Off"};
+        int cur = java.util.Arrays.asList(modes).indexOf(Push.mode(this));
+        new AlertDialog.Builder(this)
+                .setTitle("Notifications on this phone")
+                .setSingleChoiceItems(labels, cur, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        Push.setMode(MainActivity.this, modes[which]);
+                        d.dismiss();
+                        if (!"off".equals(modes[which])) {
+                            askNotificationPermission();
+                            if ("instant".equals(modes[which])) askBatteryExemption();
+                        }
+                    }
+                })
+                .setNeutralButton("Status", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Notifications")
+                                .setMessage(Push.status(MainActivity.this)
+                                        + "\n\nThe bell's notifications of the signed-in user appear here. Remove a phone under Account on the portal.")
+                                .setPositiveButton("OK", null).show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    /** Instant mode works best when Android does not put the app to sleep. */
+    private void askBatteryExemption() {
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) { }
+    }
+
     private void clearData() {
+        Push.forget(this);
         CookieManager.getInstance().removeAllCookies(null);
         CookieManager.getInstance().flush();
         web.clearCache(true);
@@ -545,6 +644,7 @@ public class MainActivity extends Activity {
         String now = Tls.server(this);
         if (!now.equals(server) && now.length() > 0) {  // changed on the setup screen
             server = now;
+            Push.forget(this);  // notifications came from the old server
             web.loadUrl(server + "/");
         }
     }

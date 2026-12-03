@@ -156,6 +156,16 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
     e.preventDefault();
     fetch(a.href).then(r => r.blob()).then(b => save(b, a.getAttribute('download') || 'download'));
   }, true);
+  // push notifications (3.6.0): register this phone once per signed-in user; the app then checks in the background
+  const me = document.querySelector('meta[name="baak-user"]'), csrf = document.querySelector('meta[name="csrf-token"]');
+  if (APP.pushRegister && me && me.content && csrf && !APP.pushRegistered(me.content)) {
+    const fd = new FormData();
+    fd.append('csrf_token', csrf.content);
+    fd.append('name', APP.deviceName ? APP.deviceName() : 'Android phone');
+    fd.append('device', APP.deviceId ? APP.deviceId() : '');
+    fetch('/api/app/device', { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null)).then(j => { if (j && j.token) APP.pushRegister(j.token, j.device, j.user, String(j.last)); }).catch(() => {});
+  }
   // the app's own menu (reload, change server, ...) next to the bell
   const right = document.querySelector('.nb-right');
   if (right && APP.menu) {

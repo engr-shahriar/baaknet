@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 # Builds and signs the Baak SAL Android app without Gradle or Android Studio (Ubuntu / Debian / Mint):
-#   sudo apt-get install -y openjdk-17-jdk-headless android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner
+#   sudo apt-get install -y default-jdk-headless android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner zip curl
 #   ./build.sh                       # -> build/baaksal-<version>.apk
 # Signing key: KEYSTORE (default ~/.baaksal/baaksal-release.jks), password in KEYSTORE_PASS (default file ~/.baaksal/keystore.pass).
 # Keep the same key for every release, otherwise Android refuses to update the installed app.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 VERSION_CODE="${VERSION_CODE:-$(echo "$VERSION" | awk -F. '{print $1*10000 + $2*100 + $3}')}"
 SDK="${ANDROID_SDK:-/usr/lib/android-sdk}"
-ANDROID_JAR="${ANDROID_JAR:-$SDK/platforms/android-23/android.jar}"
+# Compiles against the Android 14 (API 34) framework from Maven Central (Robolectric's android-all, about 140 MB,
+# downloaded once to ~/.baaksal/): it has the API 34 classes and resources that dl.google.com would give.
+ANDROID_ALL_URL="https://repo1.maven.org/maven2/org/robolectric/android-all/14-robolectric-10818077/android-all-14-robolectric-10818077.jar"
+ANDROID_JAR="${ANDROID_JAR:-$HOME/.baaksal/android-all-14.jar}"
+if [ ! -s "$ANDROID_JAR" ]; then
+  mkdir -p "$(dirname "$ANDROID_JAR")"
+  echo "== downloading the Android 14 framework (once): $ANDROID_ALL_URL"
+  curl -fL --retry 3 -o "$ANDROID_JAR.part" "$ANDROID_ALL_URL" && mv "$ANDROID_JAR.part" "$ANDROID_JAR"
+fi
 BT="$SDK/build-tools/debian"
+JAVA_STUBS="${JAVA_STUBS:-$SDK/platforms/android-23/android.jar}"   # java.* classes (android-all has only android.*)
 AAPT2="$(command -v aapt2 || echo "$BT/aapt2")"
 DX="$(command -v dx || echo "$BT/dx")"
 KEYSTORE="${KEYSTORE:-$HOME/.baaksal/baaksal-release.jks}"
@@ -30,7 +39,7 @@ JAVA
 
 echo "== java"
 find src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
+javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR:$JAVA_STUBS" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
 echo "== dex"

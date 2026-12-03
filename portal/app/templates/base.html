@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}">
+  {% if user %}<meta name="baak-user" content="{{ user.email }}">{% endif %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   {% block head %}{% endblock %}
   <script>/* follow the OS light/dark setting when the user picked "system" */

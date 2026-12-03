@@ -19,5 +19,15 @@
   <button class="btn btn-baak">Save password</button>
 </form></div></div></div>
 {% endif %}
+{% set phones = app_devices_for(user) %}
+<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-phone"></i> Phones with the Baak SAL app</div><div class="card-body">
+  {% if phones %}
+  <p class="small text-secondary mb-2">These phones show your bell notifications as Android notifications. Remove a lost or old phone here.</p>
+  <table class="table table-sm small mb-0"><thead><tr><th>Phone</th><th>Added</th><th>Last check</th><th></th></tr></thead><tbody>
+  {% for d in phones|reverse %}<tr><td>{{ d.name }}</td><td>{{ d.created_s }}</td><td>{{ d.seen_s }}{% if d.ip %} <span class="text-secondary">({{ d.ip }})</span>{% endif %}</td>
+    <td class="text-end"><form method="post" action="/account/app-devices/remove" class="d-inline" onsubmit="return confirm('Remove this phone? It gets no more notifications.')">{{ csrf_field() }}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-outline-danger btn-sm" type="submit"><i class="bi bi-trash"></i></button></form></td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="small text-secondary mb-0">None yet. Sign in with the Baak SAL Android app (README §21) to get your notifications on the phone.</p>{% endif %}
+</div></div></div>
 </div>
 {% endblock %}

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, backup_routes, core_routes
+from . import app_api, auth, backup_routes, core_routes
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
@@ -28,6 +28,7 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 app.include_router(auth.router)
 app.include_router(core_routes.router)
 app.include_router(backup_routes.router)
+app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
 # ---- Module 1: Baak Ruddho (installed when BAAKNET_MODULES contains "ruddho")
 if "ruddho" in config.modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
