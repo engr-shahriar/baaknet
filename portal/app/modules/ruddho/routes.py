@@ -89,7 +89,59 @@ def hosts(request: Request, user: User = Depends(current_user), db: Session = De
     acc = Access(user, db)
     if not acc.can_see_module():
         raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
-    return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc})
+    return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc,
+                                                 "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all()})
+
+
+def _bulk_ids(data: dict) -> list[int]:
+    ids = data.get("ids", [])
+    ids = [ids] if isinstance(ids, str) else ids
+    return sorted({int(i) for i in ids if str(i).isdigit()})
+
+
+@router.post("/hosts/bulk")
+async def hosts_bulk(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Several hosts at once from the Hosts list (3.12.0): delete, add to / remove from a host group."""
+    data = await form_data(request)
+    acc = Access(user, db)
+    perms = user_permissions(user)
+    action = data.get("action", "")
+    visible = {h.id: h for h in acc.visible_hosts()}
+    hosts = [visible[i] for i in _bulk_ids(data) if i in visible]
+    if not hosts:
+        flash(request, "Tick at least one host.", "warning")
+        return back("/ruddho/hosts")
+    names = ", ".join(h.name for h in hosts)
+    if action == "delete":
+        if "ruddho.hosts.manage" not in perms:
+            raise PermissionDenied("Deleting hosts needs ruddho.hosts.manage.")
+        for h in hosts:
+            log(db, request, user, "host.delete", h.name, "bulk")
+            db.delete(h)
+        db.commit()
+        flash(request, f"{len(hosts)} host(s) deleted: {names}. Uninstall the agent on each with: "
+                       "sudo /opt/baakruddho/uninstall.sh")
+    elif action in ("group_add", "group_remove"):
+        if "ruddho.access.manage" not in perms:
+            raise PermissionDenied("Changing host groups needs ruddho.access.manage.")
+        g = db.get(HostGroup, int(data.get("group_id") or 0)) if str(data.get("group_id", "")).isdigit() else None
+        if g is None:
+            flash(request, "Choose a host group.", "warning")
+            return back("/ruddho/hosts")
+        n = 0
+        for h in hosts:
+            if action == "group_add" and g not in h.groups:
+                h.groups.append(g)
+                n += 1
+            elif action == "group_remove" and g in h.groups:
+                h.groups.remove(g)
+                n += 1
+        log(db, request, user, "group.members", g.name, f"bulk {'add' if action == 'group_add' else 'remove'}: {names}")
+        db.commit()
+        flash(request, f"{n} host(s) {'added to' if action == 'group_add' else 'removed from'} group {g.name}.")
+    else:
+        flash(request, "Choose an action.", "warning")
+    return back("/ruddho/hosts")
 
 
 @router.post("/hosts")
@@ -869,6 +921,36 @@ async def profile_toggle(pid: int, request: Request, user: User = Depends(curren
           + ("Chains are re-created" if p.enabled else "Its chains are removed (rules and assignments are kept)")
           + " on the next agent poll.")
     return back(f"/ruddho/profiles/{pid}")
+
+
+@router.post("/profiles/bulk")
+async def profiles_bulk(request: Request, user: User = Depends(require("ruddho.profiles.delete")),
+                        db: Session = Depends(get_db)):
+    """Delete several policies at once from the Policies list (3.12.0); same rules as the single delete."""
+    data = await form_data(request)
+    if data.get("action") != "delete":
+        return back("/ruddho/profiles")
+    acc = Access(user, db)
+    done, held = [], []
+    for pid in _bulk_ids(data):
+        p = db.get(Profile, pid)
+        if p is None or not acc.can_view_profile(p):
+            continue
+        if needs_approval(user) and p.assignments:
+            held.append(p.name)
+            continue
+        for a in list(p.assignments):
+            bump_host(a.host, user, f"delete policy {p.name}")
+        log(db, request, user, "profile.delete", p.name, f"bulk, removed from {len(p.assignments)} host(s)")
+        done.append(p.name)
+        db.delete(p)
+    db.commit()
+    if done:
+        flash(request, f"{len(done)} policy(ies) deleted and removed from their hosts: {', '.join(done)}.")
+    if held:
+        flash(request, "Not deleted (your role needs approval for firewall changes; remove them from their hosts "
+                       f"first): {', '.join(held)}.", "warning")
+    return back("/ruddho/profiles")
 
 
 @router.post("/profiles/{pid}/delete")

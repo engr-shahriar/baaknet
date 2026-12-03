@@ -228,6 +228,68 @@ async def host_delete(hid: int, request: Request, user: User = Depends(require("
     return back("/sutra/hosts")
 
 
+@router.post("/hosts/bulk")
+async def hosts_bulk(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Several hosts at once from the Hosts list (3.12.0): delete, add to / remove from a group, default protocol."""
+    data = await form_data(request)
+    acc = _acc(user, db)
+    action = data.get("action", "")
+    raw = data.get("ids", [])
+    raw = [raw] if isinstance(raw, str) else raw
+    want = {int(i) for i in raw if str(i).isdigit()}
+    hosts = [h for h in acc.visible_hosts() if h.id in want]
+    if not hosts:
+        flash(request, "Tick at least one host.", "warning")
+        return back("/sutra/hosts")
+    names = ", ".join(h.name for h in hosts)
+    if action in ("delete", "protocol") and "sutra.hosts.manage" not in acc.perms:
+        raise PermissionDenied("This needs the permission sutra.hosts.manage.")
+    if action in ("group_add", "group_remove") and "sutra.access.manage" not in acc.perms:
+        raise PermissionDenied("Changing host groups needs the permission sutra.access.manage.")
+    if action == "delete":
+        for h in hosts:
+            for g in db.scalars(select(SutraGrant).where(SutraGrant.host_scope == "host", SutraGrant.host_ref == h.id)):
+                db.delete(g)
+            log_action(db, request, user, "sutra.host.delete", h.name, "bulk")
+            db.delete(h)
+        db.commit()
+        flash(request, f"{len(hosts)} host(s) deleted (their session history is kept): {names}.")
+    elif action in ("group_add", "group_remove"):
+        gid = str(data.get("group_id", ""))
+        g = db.get(SutraHostGroup, int(gid)) if gid.isdigit() else None
+        if g is None:
+            flash(request, "Choose a host group.", "warning")
+            return back("/sutra/hosts")
+        n = 0
+        for h in hosts:
+            if action == "group_add" and g not in h.groups:
+                h.groups.append(g)
+                n += 1
+            elif action == "group_remove" and g in h.groups:
+                h.groups.remove(g)
+                n += 1
+        log_action(db, request, user, "sutra.group.members", g.name, f"bulk {action.split('_')[1]}: {names}")
+        db.commit()
+        flash(request, f"{n} host(s) {'added to' if action == 'group_add' else 'removed from'} group {g.name}.")
+    elif action == "protocol":
+        proto = data.get("protocol", "")
+        if proto not in ("ssh", "rdp", "vnc", "winbox"):
+            flash(request, "Choose a protocol.", "warning")
+            return back("/sutra/hosts")
+        ok = [h for h in hosts if proto != "winbox" or h.winbox_port]
+        for h in ok:
+            h.protocol = proto
+        log_action(db, request, user, "sutra.host.edit", f"{len(ok)} host(s)", f"bulk default protocol {proto}: "
+                   + ", ".join(h.name for h in ok))
+        db.commit()
+        skipped = len(hosts) - len(ok)
+        flash(request, f"Default protocol {proto.upper()} set on {len(ok)} host(s)."
+              + (f" {skipped} skipped: no WinBox port set." if skipped else ""))
+    else:
+        flash(request, "Choose an action.", "warning")
+    return back("/sutra/hosts")
+
+
 # ---- CSV
 @router.get("/export/{kind}.csv")
 def export(kind: str, user: User = Depends(current_user), db: Session = Depends(get_db)):

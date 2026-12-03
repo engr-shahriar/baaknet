@@ -225,3 +225,33 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
     } catch (e) { /* ignore */ }
   });
 })();
+
+// Bulk selection (3.12.0): <table data-bulk="#formId"> with <input type="checkbox" class="bulk-sel" value="<id>"> in
+// each row and <input type="checkbox" class="bulk-all"> in the header. The form gets one hidden "ids" input per
+// ticked row when it is sent; [data-bulk-count] shows how many are ticked; the submit button is enabled only then.
+// An <option data-confirm="… {n} …"> of the form's "action" select asks before sending.
+document.querySelectorAll('table[data-bulk]').forEach(table => {
+  const form = document.querySelector(table.dataset.bulk); if (!form) return;
+  const boxes = () => [...table.querySelectorAll('input.bulk-sel')];
+  const visible = b => b.closest('tr').style.display !== 'none';
+  const all = table.querySelector('input.bulk-all');
+  function refresh() {
+    const n = boxes().filter(b => b.checked).length;
+    form.querySelectorAll('[data-bulk-count]').forEach(el => { el.textContent = n ? n + ' selected' : 'Tick rows to act on several at once'; });
+    form.querySelectorAll('button[type=submit], button:not([type])').forEach(b => { b.disabled = !n; });
+    if (all) { const v = boxes().filter(visible); all.checked = v.length > 0 && v.every(b => b.checked); all.indeterminate = !all.checked && v.some(b => b.checked); }
+    const act = form.querySelector('select[name=action]');
+    if (act) form.querySelectorAll('[data-bulk-for]').forEach(el => { el.classList.toggle('d-none', !el.dataset.bulkFor.split(' ').includes(act.value)); });
+  }
+  table.addEventListener('change', e => { if (e.target.classList.contains('bulk-sel')) refresh(); });
+  if (all) all.addEventListener('change', () => { boxes().filter(visible).forEach(b => { b.checked = all.checked; }); refresh(); });
+  form.addEventListener('change', refresh);
+  form.addEventListener('submit', e => {
+    const sel = boxes().filter(b => b.checked);
+    const opt = form.querySelector('select[name=action]'), o = opt && opt.selectedOptions[0];
+    if (!sel.length || (o && o.dataset.confirm && !confirm(o.dataset.confirm.replace('{n}', sel.length)))) { e.preventDefault(); return; }
+    form.querySelectorAll('input[name=ids]').forEach(x => x.remove());
+    sel.forEach(b => { const i = document.createElement('input'); i.type = 'hidden'; i.name = 'ids'; i.value = b.value; form.appendChild(i); });
+  });
+  refresh();
+});
