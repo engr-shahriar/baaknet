@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_subject_picker.html" import subject_picker %}
 {% block content %}
 <h1 class="h4">Settings</h1>
 <form method="post" action="/admin/settings">{{ csrf_field() }}
@@ -43,6 +44,58 @@
 {% endfor %}
 <button class="btn btn-baak">Save settings</button>
 </form>
+{% set sev_cls = {'critical': 'danger', 'warning': 'warning', 'approval': 'primary', 'info': 'info', 'success': 'success'} %}
+<div class="card mt-4" id="notifyRules"><div class="card-header"><i class="bi bi-bell"></i> Notification rules <span class="small text-secondary">who gets which host notifications, by severity and host / host group</span></div>
+<div class="card-body small text-secondary pb-0">Each rule adds people to Baak Ruddho host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
+  They come on top of <i>Extra notification emails</i> and the <code>alerts.receive</code> switches above (turn those off to rely on the rules only). A person matched by several rules gets one notification.</div>
+<div class="table-responsive"><table data-columns="admin-notify-rules" data-sortable class="table table-sm mb-0 align-middle mt-2">
+<thead><tr><th>Who</th><th>Severities</th><th>Hosts</th><th>Channel</th><th></th></tr></thead><tbody>
+{% for r in rules %}<tr class="{{ '' if r.enabled else 'opacity-50' }}">
+  <td><span class="badge bg-body-secondary text-body border">{{ {'role': 'Role', 'group': 'User group', 'email': 'User', 'domain': 'Domain'}.get(r.subject_kind, r.subject_kind) }}</span> {{ r.subject_value }}</td>
+  <td>{% for x in r.severities.split(',') %}<span class="badge text-bg-{{ sev_cls.get(x, 'secondary') }}">{{ x }}</span> {% endfor %}</td>
+  <td class="small">{% if r.host_scope == 'groups' %}groups: {% for i in r.ids('group_ids') %}{{ host_groups[i].name if i in host_groups else '#' ~ i ~ ' (deleted)' }}{{ ', ' if not loop.last }}{% endfor %}
+    {% elif r.host_scope == 'hosts' %}hosts: {% for i in r.ids('host_ids') %}{{ hosts_by_id[i].name if i in hosts_by_id else '#' ~ i ~ ' (deleted)' }}{{ ', ' if not loop.last }}{% endfor %}{% else %}all hosts{% endif %}</td>
+  <td>{{ channels[r.channel] }}</td>
+  <td class="text-end text-nowrap"><form method="post" action="/admin/settings/notify-rules" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ r.id }}">
+    <button name="action" value="toggle" class="btn btn-sm btn-outline-secondary">{{ 'Pause' if r.enabled else 'Resume' }}</button>
+    <button name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this rule?')"><i class="bi bi-trash"></i></button></form></td></tr>
+{% else %}<tr><td colspan="5" class="text-secondary small p-3">No rule yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/admin/settings/notify-rules" class="card-body border-top row g-2 align-items-start">{{ csrf_field() }}
+  <div class="col-lg-3"><label class="form-label small mb-1">Who</label>{{ subject_picker() }}</div>
+  <div class="col-lg-3"><label class="form-label small mb-1">Severities</label><div class="d-flex flex-wrap gap-2">{% for x in rule_sevs %}
+    <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="severities[]" value="{{ x }}" {% if x in ['critical', 'warning'] %}checked{% endif %}> <span class="badge text-bg-{{ sev_cls[x] }}">{{ x }}</span></label>{% endfor %}</div></div>
+  <div class="col-lg-4"><label class="form-label small mb-1">Hosts</label>
+    <select name="host_scope" class="form-select form-select-sm mb-1" id="ruleScope"><option value="all">All hosts</option>{% if host_groups %}<option value="groups">Hosts in these host groups…</option>{% endif %}{% if hosts_by_id %}<option value="hosts">These hosts…</option>{% endif %}</select>
+    <div class="apply-list border rounded d-none" id="ruleGroups" style="max-height:10em">{% for g in host_groups.values() %}<label class="apply-item d-flex gap-2 px-2 py-1 border-bottom small" data-name="{{ g.name|lower }}"><input type="checkbox" class="form-check-input" name="group_ids[]" value="{{ g.id }}">{{ g.name }}</label>{% endfor %}</div>
+    <div class="d-none" id="ruleHostsBox"><input class="form-control form-control-sm mb-1" placeholder="filter..." data-filter="#ruleHosts">
+    <div class="apply-list border rounded" id="ruleHosts" style="max-height:10em">{% for h in hosts_by_id.values() %}<label class="apply-item d-flex gap-2 px-2 py-1 border-bottom small" data-name="{{ (h.name ~ ' ' ~ h.ip)|lower }}"><input type="checkbox" class="form-check-input" name="host_ids[]" value="{{ h.id }}">{{ h.name }} <code>{{ h.ip }}</code></label>{% endfor %}</div></div></div>
+  <div class="col-lg-2"><label class="form-label small mb-1">Channel</label><select name="channel" class="form-select form-select-sm mb-2">{% for k, v in channels.items() %}<option value="{{ k }}" {% if k == 'both' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+    <button class="btn btn-baak btn-sm w-100"><i class="bi bi-plus-lg"></i> Add rule</button></div>
+</form></div>
+<script>(function () { const s = document.getElementById('ruleScope'); if (!s) return;
+  const f = () => { document.getElementById('ruleGroups').classList.toggle('d-none', s.value !== 'groups'); document.getElementById('ruleHostsBox').classList.toggle('d-none', s.value !== 'hosts'); };
+  s.addEventListener('change', f); f(); })();</script>
+
+<div class="card mt-4" id="sendMessage"><div class="card-header"><i class="bi bi-megaphone"></i> Send a message <span class="small text-secondary">to users, user groups or roles, as a bell notification, an email or both</span></div>
+<form method="post" action="/admin/settings/message" class="card-body row g-2">{{ csrf_field() }}
+  <div class="col-lg-4"><label class="form-label small mb-1">To <span class="text-secondary">(Ctrl+click for several)</span></label>
+    <select name="to[]" class="form-select form-select-sm" multiple size="9" required>
+      {% if msg_choices.roles %}<optgroup label="Roles">{% for r in msg_choices.roles %}<option value="role:{{ r.name }}">Role: {{ r.name }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if msg_choices.groups %}<optgroup label="User groups">{% for g in msg_choices.groups %}<option value="group:{{ g.name }}">User group: {{ g.name }} ({{ g.members|length }})</option>{% endfor %}</optgroup>{% endif %}
+      <optgroup label="Users">{% for u in msg_choices.users %}<option value="email:{{ u.email }}">{{ u.name or u.email }}{% if u.name and u.name != u.email %} · {{ u.email }}{% endif %}</option>{% endfor %}</optgroup>
+    </select></div>
+  <div class="col-lg-8 row g-2 m-0 p-0">
+    <div class="col-md-8"><label class="form-label small mb-1">Title</label><input name="title" class="form-control form-control-sm" required maxlength="200" placeholder="e.g. Maintenance tonight 23:00"></div>
+    <div class="col-md-2"><label class="form-label small mb-1">Severity</label><select name="severity" class="form-select form-select-sm">{% for x in rule_sevs %}<option value="{{ x }}" {% if x == 'info' %}selected{% endif %}>{{ x }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label small mb-1">Send as</label><select name="channel" class="form-select form-select-sm">{% for k, v in channels.items() %}<option value="{{ k }}" {% if k == 'both' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="col-12"><label class="form-label small mb-1">Text</label><textarea name="body" rows="4" class="form-control form-control-sm" maxlength="20000"></textarea></div>
+    <div class="col-md-8"><input name="link" class="form-control form-control-sm" maxlength="255" placeholder="optional link, e.g. /ruddho/hosts/12 or https://…"></div>
+    <div class="col-md-4"><button class="btn btn-baak btn-sm w-100" onclick="return confirm('Send this message now?')"><i class="bi bi-send"></i> Send</button></div>
+    <div class="col-12 form-text">Goes to every active user who matches (a role also reaches users who get it through a user group). Your name is added at the end. Logged in the audit log.</div>
+  </div>
+</form></div>
+
 <div class="card mt-4"><div class="card-header d-flex justify-content-between align-items-center"><span>Email delivery</span>
 <span>{{ post_button('/admin/settings/retry-failed', 'Retry failed', 'btn-outline-secondary btn-sm', None, 'arrow-repeat') }}
 {{ post_button('/admin/settings/test-email', 'Send test email', 'btn-outline-primary btn-sm', None, 'envelope') }}</span></div>

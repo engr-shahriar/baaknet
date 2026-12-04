@@ -86,6 +86,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
     if "users" in sections:
         out["users"] = [{
             "email": u.email, "name": u.name, "role": u.role.name if u.role else None,
+            "extra_roles": [r.name for r in u.extra_roles],
             "superadmin_granted": bool(u.superadmin_granted), "is_active": bool(u.is_active),
             "theme": u.theme, "dashboard_json": u.dashboard_json or "", "prefs_json": u.prefs_json or "", "created_by": u.created_by,
             "created_at": _ts(u.created_at), **({"password_hash": u.password_hash} if secrets else {}),
@@ -331,6 +332,8 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
             usr.role_id = rmap[r["role"]].id if r.get("role") in rmap else None
             if r.get("role") and r["role"] not in rmap:
                 rep.warn(f"user {email}: role '{r['role']}' not found, left without role")
+            if "extra_roles" in r:
+                usr.extra_roles = [rmap[n] for n in r.get("extra_roles") or [] if n in rmap]
             if usr.id != actor.id:
                 usr.superadmin_granted = bool(r.get("superadmin_granted"))
                 usr.is_superadmin = usr.is_superadmin or usr.superadmin_granted

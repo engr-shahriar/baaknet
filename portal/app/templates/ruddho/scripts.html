@@ -4,7 +4,7 @@
   <h1 class="h4 mb-0"><i class="bi bi-file-earmark-play"></i> Preset scripts</h1>
   {% if can_manage and not edit %}<a class="btn btn-baak" href="/ruddho/scripts?new=1"><i class="bi bi-plus-lg"></i> New script</a>{% endif %}
 </div>
-<p class="small text-secondary">Scripts written once here and run on a host from its page (<i>Run preset script</i>), as root, by users whose role has
+<p class="small text-secondary">Scripts written once here and run on a host from its page (<i>Run preset script</i>) or on many hosts and host groups at once below, as root, by users whose role has
   <code>ruddho.scripts.run</code> on hosts they may manage. The output shows in the popup. Plain shell lines run with <code>/bin/sh</code>; a script that
   starts with <code>#!</code> (e.g. <code>#!/bin/bash</code>, <code>#!/usr/bin/env python3</code>) runs with that interpreter. Not interactive (no input).</p>
 {% if edit %}
@@ -23,6 +23,38 @@
   <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
 </div></form>
 {% endif %}
+{% if run_hosts is defined and scripts %}
+<form method="post" action="/ruddho/scripts/run" class="card mb-3" id="runForm">{{ csrf_field() }}
+<div class="card-header d-flex justify-content-between align-items-center"><span><i class="bi bi-collection-play"></i> Run scripts on several hosts</span>
+  <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#runBody">Choose…</button></div>
+<div class="collapse" id="runBody"><div class="card-body row g-3">
+  <div class="col-lg-4"><div class="d-flex justify-content-between small mb-1"><b>1. Scripts</b><a href="#" data-check-all="#runScripts">select all</a></div>
+    <div class="apply-list border rounded" id="runScripts">{% for sc in scripts %}
+      <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ sc.name|lower }}"><input type="checkbox" class="form-check-input mt-1" name="script_ids[]" value="{{ sc.id }}">
+        <span><b>{{ sc.name }}</b> <span class="small text-secondary">{{ sc.description }} · {{ sc.timeout }} s</span></span></label>{% endfor %}</div>
+    <div class="form-text">Several scripts run one after the other on each host, in this order.</div></div>
+  <div class="col-lg-4"><div class="d-flex justify-content-between small mb-1"><b>2. Host groups</b>{% if run_groups %}<a href="#" data-check-all="#runGroups">select all</a>{% endif %}</div>
+    <div class="apply-list border rounded" id="runGroups">{% for g in run_groups %}
+      <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ g.name|lower }}"><input type="checkbox" class="form-check-input mt-1" name="group_ids[]" value="{{ g.id }}">
+        <span><b>{{ g.name }}</b> <span class="small text-secondary">{{ g.hosts|length }} host(s)</span></span></label>
+    {% else %}<div class="small text-secondary p-2">No host group with hosts you may manage.</div>{% endfor %}</div>
+    <div class="form-text">Every host of a ticked group you may manage.</div></div>
+  <div class="col-lg-4"><div class="d-flex justify-content-between small mb-1"><b>…and / or hosts</b><span><a href="#" data-check-all="#runHosts">select all</a> · <input class="form-control form-control-sm d-inline-block" style="width:8em" placeholder="filter..." data-filter="#runHosts"></span></div>
+    <div class="apply-list border rounded" id="runHosts">{% for h in run_hosts %}{% set ok = cmd_ok(h) %}
+      <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ (h.name ~ ' ' ~ h.ip ~ ' ' ~ h.groups|map(attribute='name')|join(' '))|lower }}"><input type="checkbox" class="form-check-input mt-1" name="host_ids[]" value="{{ h.id }}" {% if not ok %}disabled{% endif %}>
+        <span><b>{{ h.name }}</b> <code class="small">{{ h.ip }}</code> <span class="badge text-bg-{{ {'online':'success','offline':'danger'}.get(h.status,'secondary') }}">{{ h.status }}</span>{% if not ok %} <span class="small text-secondary">(agent {{ h.agent_version or 'not enrolled' }}: needs 1.12.0+)</span>{% endif %}</span></label>
+    {% else %}<div class="small text-secondary p-2">No host you may manage.</div>{% endfor %}</div></div>
+  <div class="col-12"><b class="small">3. Results</b>
+    <div class="d-flex flex-wrap gap-3 align-items-center mt-1">
+      <div class="form-check mb-0"><input class="form-check-input" type="checkbox" name="email_me" id="emailMe"{% if user.email.endswith('@local') %} disabled{% endif %}><label class="form-check-label small" for="emailMe">Email the results to me ({{ user.email }})</label></div>
+      <input name="email_also" class="form-control form-control-sm" style="max-width:24em" placeholder="also to (emails, comma between)">
+      <select name="email_split" class="form-select form-select-sm w-auto"><option value="all">one email, a section per host</option><option value="host">one email per host</option></select>
+    </div>
+    <div class="form-text">The results page opens right away and fills in as the agents answer (within a poll interval). Emails go when every host has answered or timed out; each host's output is headed with its name and IP.</div></div>
+</div>
+<div class="card-footer d-flex justify-content-end"><button class="btn btn-baak btn-sm"><i class="bi bi-play-fill"></i> Run on the selected hosts</button></div></div>
+</form>
+{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="ruddho-scripts" class="table mb-0 align-middle" id="scriptTable" data-sortable>
 <thead><tr><th>Script</th><th>Stop after</th><th>Lines</th><th>Updated</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
 {% for sc in scripts %}
@@ -33,4 +65,12 @@
   {% if can_manage %}<td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="/ruddho/scripts?edit={{ sc.id }}"><i class="bi bi-pencil"></i> Edit</a></td>{% endif %}</tr>
 {% else %}<tr><td colspan="5" class="text-center text-secondary py-4">No preset script yet.{% if can_manage %} <a href="/ruddho/scripts?new=1">Add one</a>.{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
+{% if runs %}
+<div class="card mt-3"><div class="card-header"><i class="bi bi-clock-history"></i> Recent runs on several hosts</div>
+<div class="table-responsive"><table data-columns="ruddho-script-runs" data-sortable class="table table-sm mb-0 align-middle">
+<thead><tr><th>#</th><th>Scripts</th><th>Hosts</th><th>By</th><th>Started</th><th>Email</th></tr></thead><tbody>
+{% for r in runs %}<tr><td data-sort="{{ '%06d' % r.id }}"><a href="/ruddho/scripts/runs/{{ r.id }}">#{{ r.id }}</a></td><td>{{ r.scripts }}</td><td>{{ r.host_count }}</td><td class="small">{{ r.created_by }}</td>
+  <td class="small" data-sort="{{ r.created_at.isoformat() }}">{{ r.created_at|ts }}</td><td class="small">{% if r.email_to %}{{ 'sent' if r.finished_at else 'when done' }}{% else %}-{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endif %}
 {% endblock %}

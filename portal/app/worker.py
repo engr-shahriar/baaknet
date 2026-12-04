@@ -204,6 +204,8 @@ def main() -> None:
                     check_offline(db)
                     auto_push(db)
                     auto_submit(db)
+                    from .modules.ruddho.scriptruns import finish_runs
+                    finish_runs(db)
                 if "sutra" in config.modules:
                     rotate_sutra_logs(db)
                 if "boraddo" in config.modules:

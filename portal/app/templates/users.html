@@ -11,22 +11,34 @@
   <div class="col-md-3"><label class="form-label small">Email (login name)</label><input name="email" type="email" class="form-control" required></div>
   <div class="col-md-2"><label class="form-label small">Full name</label><input name="name" class="form-control"></div>
   <div class="col-md-2"><label class="form-label small">Password (min 10)</label><input name="password" type="password" class="form-control" minlength="10" autocomplete="new-password" required></div>
-  <div class="col-md-2"><label class="form-label small">Role</label>
-    <select name="role_id" class="form-select"><option value="">(no role)</option>{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label class="form-label small">Roles <span class="text-secondary">(Ctrl+click for several)</span></label>
+    <select name="role_ids[]" class="form-select" multiple size="3">{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
   <div class="col-md-1">{% if user.is_superadmin %}<div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="superadmin" id="newSuper"><label class="form-check-label small" for="newSuper">Superadmin</label></div>{% endif %}</div>
   <div class="col-md-2"><button class="btn btn-baak w-100">Create</button></div>
 </form></div></div>
 
 <div class="card"><div class="table-responsive"><table data-columns="admin-users" data-sortable class="table mb-0 align-middle">
-<thead><tr><th>User</th><th>Sign-in</th><th>Last login</th><th>Role</th><th>User groups</th><th>Active</th><th></th></tr></thead><tbody>
+<thead><tr><th>User</th><th>Sign-in</th><th>Last login</th><th>Roles</th><th>User groups</th><th>Active</th><th></th></tr></thead><tbody>
 {% for u in users %}
 <tr>
   <td><div class="fw-semibold">{{ u.name }}</div><div class="small text-secondary">{{ u.email }}{% if u.is_superadmin or u.superadmin_granted %} <span class="badge text-bg-warning">superadmin</span>{% endif %}</div></td>
   <td class="small">{% if u.email.endswith('@local') %}break-glass (.env){% else %}{% if u.password_hash %}<span class="badge bg-body-secondary text-body border">password</span>{% endif %} <span class="badge bg-body-secondary text-body border">google</span>{% endif %}</td>
   <td class="small">{{ u.last_login|ts }}</td>
-  <td><select form="u{{ u.id }}" name="role_id" class="form-select form-select-sm" {% if u.is_superadmin %}disabled{% endif %}><option value="">(no role)</option>
-    {% for r in roles %}<option value="{{ r.id }}" {% if u.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></td>
-  <td class="small">{% for g in u.groups %}<a href="/admin/groups" class="badge bg-body-secondary text-body border text-decoration-none" title="{{ 'adds role ' ~ g.role.name if g.role else 'no role' }}">{{ g.name }}{% if g.role %} <i class="bi bi-plus"></i>{{ g.role.name }}{% endif %}</a> {% else %}<span class="text-secondary">-</span>{% endfor %}</td>
+  {% set mine = u.own_roles %}
+  <td data-sort="{{ mine|map(attribute='name')|join(', ') }}" data-facet="{{ mine|map(attribute='name')|join('|') }}">
+    <div class="dropdown"><button class="btn btn-sm btn-outline-secondary dropdown-toggle text-start text-wrap" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" {% if u.is_superadmin %}disabled title="Superadmins hold every permission"{% endif %}>{{ mine|map(attribute='name')|join(', ') or '(no role)' }}</button>
+      <div class="dropdown-menu p-2 small" style="max-height:50vh;overflow:auto;min-width:14em">
+        <input type="hidden" form="u{{ u.id }}" name="roles_sent" value="1">
+        {% for r in roles %}<label class="d-flex gap-2 align-items-center py-1"><input type="checkbox" class="form-check-input mt-0" form="u{{ u.id }}" name="role_ids[]" value="{{ r.id }}" {% if r in mine %}checked{% endif %}>{{ r.name }}</label>{% endfor %}
+        <div class="form-text">Permissions of all ticked roles add up. Press Save.</div></div></div>
+    {% set via = u.roles|reject('in', mine)|list %}{% if via %}<div class="small text-secondary mt-1">+ via groups: {{ via|map(attribute='name')|join(', ') }}</div>{% endif %}</td>
+  <td class="small" data-sort="{{ u.groups|map(attribute='name')|join(', ') }}" data-facet="{{ u.groups|map(attribute='name')|join('|') }}">
+    {% if groups %}<div class="dropdown"><button class="btn btn-sm btn-outline-secondary dropdown-toggle text-start text-wrap" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">{{ u.groups|map(attribute='name')|join(', ') or '(none)' }}</button>
+      <div class="dropdown-menu p-2 small" style="max-height:50vh;overflow:auto;min-width:14em">
+        <input type="hidden" form="u{{ u.id }}" name="groups_sent" value="1">
+        {% for g in groups %}<label class="d-flex gap-2 align-items-center py-1"><input type="checkbox" class="form-check-input mt-0" form="u{{ u.id }}" name="group_ids[]" value="{{ g.id }}" {% if g in u.groups %}checked{% endif %}>{{ g.name }}{% if g.role %} <span class="text-secondary">+{{ g.role.name }}</span>{% endif %}</label>{% endfor %}
+        <div class="form-text">A user can be in several groups. Press Save.</div></div></div>
+    {% else %}<span class="text-secondary">-</span> <a href="/admin/groups" class="small">add groups</a>{% endif %}</td>
   <td><input form="u{{ u.id }}" type="checkbox" class="form-check-input" name="is_active" {% if u.is_active %}checked{% endif %}></td>
   <td class="text-end text-nowrap">
     <form id="u{{ u.id }}" method="post" action="/admin/users/{{ u.id }}/update" class="d-inline">{{ csrf_field() }}<button class="btn btn-sm btn-outline-primary">Save</button></form>

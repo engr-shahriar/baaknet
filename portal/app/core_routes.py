@@ -149,6 +149,7 @@ def users_page(request: Request, user: User = Depends(require("users.manage")), 
     return render(request, "users.html", {
         "users": db.scalars(select(User).order_by(User.email)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(),
     })
 
 
@@ -174,9 +175,9 @@ async def user_create(request: Request, user: User = Depends(require("users.mana
         return back("/admin/users")
     new = User(email=email, name=data.get("name", "").strip() or email, is_active=True,
                is_superadmin=make_super, superadmin_granted=make_super, created_by=user.email,
-               password_hash=hash_password(data["password"]),
-               role_id=int(data["role_id"]) if data.get("role_id") else None)
+               password_hash=hash_password(data["password"]))
     db.add(new)
+    _set_roles(db, new, data)
     audit(db, user.email, "user.create_local", email, f"superadmin={make_super}", ip=client_ip(request))
     db.commit()
     flash(request, f"Local account {email} created. It signs in with email + password on the login page.")
@@ -358,6 +359,17 @@ async def account_columns(request: Request, user: User = Depends(current_user), 
     return JSONResponse({"ok": True})
 
 
+def _set_roles(db: Session, target: User, data: dict) -> None:
+    ids = data.get("role_ids[]", [])
+    ids = {int(x) for x in ([ids] if isinstance(ids, str) else ids) if str(x).isdigit()}
+    roles = [r for r in db.scalars(select(Role).order_by(Role.name)) if r.id in ids]
+    keep = target.role if target.role and target.role.id in ids else None   # the first role stays first
+    first = keep or (roles[0] if roles else None)
+    target.role_id = first.id if first else None
+    target.role = first
+    target.extra_roles = [r for r in roles if first is None or r.id != first.id]
+
+
 @router.post("/admin/users/{uid:int}/update")
 async def user_update(uid: int, request: Request, user: User = Depends(require("users.manage")),
                       db: Session = Depends(get_db)):
@@ -368,13 +380,21 @@ async def user_update(uid: int, request: Request, user: User = Depends(require("
     if target.is_superadmin and not user.is_superadmin:
         flash(request, "Only a superadmin can change a superadmin.", "danger")
         return back("/admin/users")
-    target.role_id = int(data["role_id"]) if data.get("role_id") else None
+    if "roles_sent" in data:   # 3.19.0: several roles (ticks) + user groups on the Users page
+        _set_roles(db, target, data)
+        if "groups_sent" in data:
+            gids = data.get("group_ids[]", [])
+            gids = {int(x) for x in ([gids] if isinstance(gids, str) else gids) if str(x).isdigit()}
+            target.groups = [g for g in db.scalars(select(UserGroup).order_by(UserGroup.name)) if g.id in gids]
+    else:
+        target.role_id = int(data["role_id"]) if data.get("role_id") else None
     target.is_active = data.get("is_active") == "on"
     if target.id == user.id and not target.is_active:
         target.is_active = True
         flash(request, "You cannot deactivate yourself.", "warning")
     audit(db, user.email, "user.update", target.email,
-          f"role={target.role.name if target.role else '-'} active={target.is_active}", ip=client_ip(request))
+          f"roles={', '.join(r.name for r in target.own_roles) or '-'} groups={', '.join(g.name for g in target.groups) or '-'} "
+          f"active={target.is_active}", ip=client_ip(request))
     db.commit()
     flash(request, f"Updated {target.email}.")
     return back("/admin/users")
@@ -482,7 +502,10 @@ async def group_delete(gid: int, request: Request, user: User = Depends(require(
 @router.get("/admin/roles")
 def roles_page(request: Request, user: User = Depends(require("roles.manage")), db: Session = Depends(get_db)):
     roles = db.scalars(select(Role).order_by(Role.name)).all()
-    usage = dict(db.execute(select(User.role_id, func.count()).group_by(User.role_id)).all())
+    usage: dict = {}
+    for u in db.scalars(select(User)):   # 3.19.0: a user can have several roles
+        for r in u.own_roles:
+            usage[r.id] = usage.get(r.id, 0) + 1
     return render(request, "roles.html", {"roles": roles, "usage": usage})
 
 
@@ -576,6 +599,7 @@ SETTINGS_FORM = [
     ("Notifications", [
         ("notify_emails", "Extra notification emails (comma separated)", "text"),
         ("notify_admins", "Also email every user whose role has 'alerts.receive'", "bool"),
+        ("notify_admins_bell", "Bell notification for every user whose role has 'alerts.receive' (host alerts)", "bool"),
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
         ("notify_portal_changes", "Email every change made in the portal (apply, remove, disable, push, baseline) to the alert recipients", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
@@ -653,8 +677,113 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
         sync_skipped = []
     return render(request, "settings.html", {
         "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
-        "recipients": alert_recipients(db), "outbox": outbox,
+        "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
     })
+
+
+# ------------------------------------------------- notification rules + messages (3.19.0)
+RULE_SEVERITIES = ("critical", "warning", "approval", "info", "success")
+CHANNELS = {"bell": "Bell", "email": "Email", "both": "Bell + email"}
+
+
+def _notify_ctx(db: Session) -> dict:
+    from .models import NotifyRule
+    ctx = {"rules": db.scalars(select(NotifyRule).order_by(NotifyRule.id)).all(), "rule_sevs": RULE_SEVERITIES,
+           "channels": CHANNELS, "host_groups": {}, "hosts_by_id": {}, "msg_choices": None}
+    if module_enabled("ruddho"):
+        from .models import HostGroup
+        ctx["host_groups"] = {g.id: g for g in db.scalars(select(HostGroup).order_by(HostGroup.name))}
+        ctx["hosts_by_id"] = {h.id: h for h in db.scalars(select(Host).order_by(Host.name))}
+    users = [u for u in db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email))]
+    ctx["msg_choices"] = {"roles": db.scalars(select(Role).order_by(Role.name)).all(),
+                          "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(), "users": users}
+    return ctx
+
+
+def _id_list(data: dict, key: str) -> list[int]:
+    v = data.get(key, [])
+    return sorted({int(x) for x in ([v] if isinstance(v, str) else v) if str(x).isdigit()})
+
+
+@router.post("/admin/settings/notify-rules")
+async def notify_rule_save(request: Request, user: User = Depends(require("settings.manage")),
+                           db: Session = Depends(get_db)):
+    from .core import parse_subject
+    from .models import NotifyRule
+    data = await form_data(request)
+    rid = str(data.get("id", ""))
+    if rid.isdigit() and data.get("action") in ("delete", "toggle"):
+        r = db.get(NotifyRule, int(rid))
+        if r is not None:
+            if data["action"] == "delete":
+                db.delete(r)
+            else:
+                r.enabled = not r.enabled
+            audit(db, user.email, f"notify_rule.{data['action']}", f"{r.subject_kind}:{r.subject_value}", ip=client_ip(request))
+            db.commit()
+        return back("/admin/settings#notifyRules")
+    kind, value = parse_subject(data)
+    sevs = [x for x in RULE_SEVERITIES if x in (data.get("severities[]") if isinstance(data.get("severities[]"), list)
+                                                 else [data.get("severities[]", "")])]
+    scope = data.get("host_scope", "all") if data.get("host_scope") in ("all", "groups", "hosts") else "all"
+    gids, hids = _id_list(data, "group_ids[]"), _id_list(data, "host_ids[]")
+    channel = data.get("channel") if data.get("channel") in CHANNELS else "both"
+    if not kind or not sevs:
+        flash(request, "Choose who and at least one severity.", "danger")
+        return back("/admin/settings#notifyRules")
+    if (scope == "groups" and not gids) or (scope == "hosts" and not hids):
+        flash(request, "Tick the host groups / hosts for this rule, or choose 'all hosts'.", "danger")
+        return back("/admin/settings#notifyRules")
+    r = NotifyRule(subject_kind=kind, subject_value=value, severities=",".join(sevs), host_scope=scope,
+                   group_ids=",".join(map(str, gids)) if scope == "groups" else "",
+                   host_ids=",".join(map(str, hids)) if scope == "hosts" else "", channel=channel,
+                   created_by=user.email)
+    db.add(r)
+    audit(db, user.email, "notify_rule.add", f"{kind}:{value}", f"{r.severities} · {scope} · {channel}", ip=client_ip(request))
+    db.commit()
+    flash(request, f"Notification rule added for {kind} {value}.")
+    return back("/admin/settings#notifyRules")
+
+
+@router.post("/admin/settings/message")
+async def send_message(request: Request, user: User = Depends(require("settings.manage")),
+                       db: Session = Depends(get_db)):
+    """Send a text to users / user groups / roles as a bell notification, an email, or both."""
+    from .core import notify, queue_email, subject_matches_user
+    data = await form_data(request)
+    title = str(data.get("title", "")).strip()[:200]
+    body = str(data.get("body", "")).replace("\r\n", "\n").strip()[:20000]
+    sev = data.get("severity") if data.get("severity") in RULE_SEVERITIES else "info"
+    channel = data.get("channel") if data.get("channel") in CHANNELS else "both"
+    picks = data.get("to[]", [])
+    picks = [picks] if isinstance(picks, str) else picks
+    subjects = [p.split(":", 1) for p in picks if ":" in p and p.split(":", 1)[0] in ("role", "group", "email")]
+    if not title or not subjects:
+        flash(request, "Write a title and choose at least one user, user group or role.", "danger")
+        return back("/admin/settings#sendMessage")
+    users = [u for u in db.scalars(select(User).where(User.is_active.is_(True)))
+             if any(subject_matches_user(k, v, u) for k, v in subjects)]
+    if not users:
+        flash(request, "Nobody active matches those choices.", "warning")
+        return back("/admin/settings#sendMessage")
+    n_bell = n_mail = 0
+    text = body + f"\n\n— {user.name or user.email} ({user.email}) via {config.app_name}"
+    if channel in ("bell", "both"):
+        link = str(data.get("link", "")).strip()[:255]
+        if not (link.startswith("/") and not link.startswith("//")) and not link.startswith("https://"):
+            link = "/notifications"
+        n_bell = notify(db, [u.email for u in users], sev, title, text, link)
+    if channel in ("email", "both"):
+        to = sorted({u.email.lower() for u in users if "@" in u.email and not u.email.endswith("@local")})
+        for i in range(0, len(to), 50):   # at most 50 addresses per email
+            queue_email(db, title, text, to=to[i:i + 50])
+        n_mail = len(to)
+    audit(db, user.email, "message.send", ", ".join(picks)[:255], f"[{sev}/{channel}] {title}: {body[:1500]}",
+          ip=client_ip(request))
+    db.commit()
+    flash(request, f"Message sent: {n_bell} bell notification(s), {n_mail} email address(es)"
+                   + (" (emails go out within a minute)" if n_mail else "") + ".")
+    return back("/admin/settings#sendMessage")
 
 
 @router.post("/admin/settings")

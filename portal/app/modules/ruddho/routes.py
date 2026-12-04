@@ -347,9 +347,11 @@ def _command_host(db: Session, user: User, hid: int, perm: str = "ruddho.hosts.c
     return _host(db, hid, Access(user, db), need="manage")
 
 
-def _queue_command(db: Session, request: Request, user: User, host: Host, cmd: str, timeout: int, script: str = ""):
+def _queue_command(db: Session, request: Request, user: User, host: Host, cmd: str, timeout: int, script: str = "",
+                   run_id: int | None = None, commit: bool = True):
     from ...models import HostCommand
-    c = HostCommand(host_id=host.id, command=cmd, timeout=timeout, requested_by=user.email, script_name=script)
+    c = HostCommand(host_id=host.id, command=cmd, timeout=timeout, requested_by=user.email, script_name=script,
+                    run_id=run_id)
     db.add(c)
     db.flush()
     what = f"script '{script}'" if script else "command"
@@ -357,8 +359,10 @@ def _queue_command(db: Session, request: Request, user: User, host: Host, cmd: s
           f"#{c.id} {what} (timeout {timeout} s): {cmd[:2000]}", module="ruddho", ip=client_ip(request))
     db.add(HostEvent(host=host, type="script" if script else "command", severity="info", actor=user.email,
                      message=f"{'Script ' + repr(script) if script else 'Command'} #{c.id} pushed by {user.email}"
-                             + ("" if script else f": {cmd[:300]}"), details=cmd))
-    db.commit()
+                             + (f" (run #{run_id})" if run_id else "") + ("" if script else f": {cmd[:300]}"),
+                     details=cmd))
+    if commit:
+        db.commit()
     return c
 
 
@@ -464,7 +468,22 @@ def scripts_page(request: Request, edit: int = 0, new: int = 0, user: User = Dep
         raise PermissionDenied("Missing permission: ruddho.scripts.manage or ruddho.scripts.run")
     can = "ruddho.scripts.manage" in perms
     cur = db.get(RuddhoScript, edit) if edit and can else None
+    run_ctx = {}
+    if "ruddho.scripts.run" in perms and not cur and not new:
+        from ...models import ScriptRun
+        from .agent_api import agent_supports_commands
+        acc = Access(user, db)
+        hosts = [h for h in acc.visible_hosts() if acc.can_manage_host(h)]
+        ok_ids = {h.id for h in hosts}
+        q = select(ScriptRun).order_by(ScriptRun.id.desc()).limit(15)
+        if "ruddho.scripts.manage" not in perms:
+            q = q.where(ScriptRun.created_by == user.email)
+        run_ctx = {"run_hosts": hosts, "cmd_ok": agent_supports_commands,
+                   "run_groups": [g for g in db.scalars(select(HostGroup).order_by(HostGroup.name))
+                                  if any(h.id in ok_ids for h in g.hosts)],
+                   "runs": db.scalars(q).all()}
     return render(request, "ruddho/scripts.html", {
+        **run_ctx,
         "scripts": db.scalars(select(RuddhoScript).order_by(RuddhoScript.name)).all(), "can_manage": can,
         "edit": cur if cur else ({"id": 0, "name": "", "description": "", "body": "", "timeout": 60} if new and can else None),
         "timeouts": SCRIPT_TIMEOUTS,
@@ -518,6 +537,103 @@ async def script_save(request: Request, user: User = Depends(require("ruddho.scr
     db.commit()
     flash(request, f"Script '{name}' saved.")
     return back("/ruddho/scripts")
+
+
+# ------------------------------------------------------------------ run scripts on several hosts (3.19.0)
+EMAIL_ADDR_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
+
+
+def _ids(data: dict, key: str) -> set[int]:
+    v = data.get(key, [])
+    v = [v] if isinstance(v, str) else v
+    return {int(x) for x in v if str(x).isdigit()}
+
+
+@router.post("/scripts/run")
+async def scripts_run(request: Request, user: User = Depends(require("ruddho.scripts.run")), db: Session = Depends(get_db)):
+    """Queue the ticked scripts on the ticked hosts and every host of the ticked host groups. Each host needs
+    manage access for this user (same rule as Run preset script on a host page)."""
+    from ...models import RuddhoScript, ScriptRun
+    from .agent_api import agent_supports_commands
+    data = await form_data(request)
+    acc = Access(user, db)
+    scripts = [sc for sc in db.scalars(select(RuddhoScript).order_by(RuddhoScript.name))
+               if sc.id in _ids(data, "script_ids[]")]
+    host_ids = _ids(data, "host_ids[]")
+    groups = [g for g in db.scalars(select(HostGroup)) if g.id in _ids(data, "group_ids[]")]
+    for g in groups:
+        host_ids |= {h.id for h in g.hosts}
+    hosts = [h for h in (db.get(Host, i) for i in sorted(host_ids)) if h is not None and acc.can_view_host(h)
+             and acc.can_manage_host(h)]
+    if not scripts or not hosts:
+        flash(request, "Tick at least one script and one host or host group (hosts you may manage).", "warning")
+        return back("/ruddho/scripts")
+    if len(scripts) * len(hosts) > 2000:
+        flash(request, "That is more than 2,000 script runs at once: pick fewer hosts or scripts.", "danger")
+        return back("/ruddho/scripts")
+    to = []
+    if data.get("email_me") == "on" and "@" in user.email and not user.email.endswith("@local"):
+        to.append(user.email.lower())
+    for a in re.split(r"[,;\s]+", str(data.get("email_also", ""))):
+        if a and EMAIL_ADDR_RE.match(a) and a.lower() not in to:
+            to.append(a.lower())
+    to = to[:10]
+    skipped = [h.name for h in hosts if not agent_supports_commands(h)]
+    hosts = [h for h in hosts if agent_supports_commands(h)]
+    if not hosts:
+        flash(request, "None of those hosts has an agent that can run scripts (agent 1.12.0 or newer, enrolled).", "warning")
+        return back("/ruddho/scripts")
+    run = ScriptRun(scripts=", ".join(sc.name for sc in scripts)[:1024], host_count=len(hosts),
+                    targets="; ".join(filter(None, ["groups: " + ", ".join(g.name for g in groups) if groups else "",
+                                                    f"{len(_ids(data, 'host_ids[]'))} host(s) ticked"])),
+                    created_by=user.email, email_to=",".join(to), per_host=data.get("email_split") == "host")
+    if run.per_host:
+        run.targets += " · one email per host"
+    db.add(run)
+    db.flush()
+    for h in hosts:
+        for sc in scripts:
+            _queue_command(db, request, user, h, script_command(sc.body), sc.timeout, sc.name, run_id=run.id, commit=False)
+    log(db, request, user, "script.run_many", f"run #{run.id}",
+        f"{run.scripts} on {len(hosts)} host(s): {', '.join(h.name for h in hosts)[:1500]}"
+        + (f"; results by email to {', '.join(to)}" if to else ""))
+    db.commit()
+    msg = f"Run #{run.id}: {len(scripts)} script(s) queued on {len(hosts)} host(s); agents pick them up on their next poll."
+    if skipped:
+        msg += f" Skipped (agent too old or not enrolled): {', '.join(skipped[:20])}."
+    if to:
+        msg += f" The results are emailed to {', '.join(to)} when every host has answered."
+    flash(request, msg, "warning" if skipped else "success")
+    return back(f"/ruddho/scripts/runs/{run.id}")
+
+
+def _run_for(db: Session, user: User, rid: int):
+    from ...models import ScriptRun
+    run = db.get(ScriptRun, rid)
+    perms = user_permissions(user)
+    if run is None or not ({"ruddho.scripts.run", "ruddho.scripts.manage"} & perms) or (
+            run.created_by != user.email and "ruddho.scripts.manage" not in perms):
+        raise PermissionDenied("Script run not found.")
+    return run
+
+
+def run_commands(db: Session, run_id: int) -> list:
+    from ...models import HostCommand
+    return db.scalars(select(HostCommand).where(HostCommand.run_id == run_id).order_by(HostCommand.id)).all()
+
+
+@router.get("/scripts/runs/{rid}")
+def script_run_page(rid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .agent_api import command_state
+    run = _run_for(db, user, rid)
+    acc = Access(user, db)
+    cmds = [c for c in run_commands(db, rid) if acc.can_view_host(c.host)]
+    states = {c.id: command_state(c) for c in cmds}
+    return render(request, "ruddho/script_run.html", {
+        "run": run, "cmds": cmds, "states": states,
+        "open": sum(1 for v in states.values() if v in ("waiting", "running")),
+        "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
+    })
 
 
 @router.get("/hosts/{hid}/command-state/{cid}")

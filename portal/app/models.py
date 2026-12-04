@@ -70,11 +70,16 @@ class User(Base):
     # user groups (v1.10): a group can carry a role; members get its permissions too
     groups: Mapped[list["UserGroup"]] = relationship(secondary="user_group_members", back_populates="members",
                                                      lazy="selectin", order_by="UserGroup.name")
+    # 3.19.0: more roles besides role_id (a user may have several roles; permissions add up)
+    extra_roles: Mapped[list[Role]] = relationship(secondary="user_roles", lazy="selectin", order_by="Role.name")
 
     @property
     def roles(self) -> list[Role]:
-        """Own role first, then the roles of the user's groups (no duplicates)."""
+        """Own role(s) first, then the roles of the user's groups (no duplicates)."""
         out = [self.role] if self.role else []
+        for r in self.extra_roles:
+            if all(r.id != x.id for x in out):
+                out.append(r)
         for g in self.groups:
             if g.role is not None and all(g.role.id != r.id for r in out):
                 out.append(g.role)
@@ -93,6 +98,22 @@ class User(Base):
         """Email without domain, used in iptables comments."""
         return self.email.split("@", 1)[0]
 
+
+user_roles = Table(
+    "user_roles", Base.metadata,
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+@property
+def _own_roles(self) -> list[Role]:
+    """Roles given to the user directly (role_id + extra roles), not through groups."""
+    out = [self.role] if self.role else []
+    return out + [r for r in self.extra_roles if all(r.id != x.id for x in out)]
+
+
+User.own_roles = _own_roles
 
 user_group_members = Table(
     "user_group_members", Base.metadata,
@@ -157,6 +178,27 @@ class Notification(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     link: Mapped[str] = mapped_column(String(255), default="")
     read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class NotifyRule(Base):
+    """Who gets which host notifications (3.19.0): a user / role / user group / email, the severities, the hosts
+    (all, some host groups, or some hosts) and the channel (bell, email or both). Adds to the older settings
+    (extra emails + alerts.receive holders)."""
+    __tablename__ = "notify_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String(16))       # role | group | email | domain
+    subject_value: Mapped[str] = mapped_column(String(255))
+    severities: Mapped[str] = mapped_column(String(128), default="critical,warning")
+    host_scope: Mapped[str] = mapped_column(String(8), default="all")   # all | groups | hosts
+    group_ids: Mapped[str] = mapped_column(Text, default="")    # host group ids, "," between
+    host_ids: Mapped[str] = mapped_column(Text, default="")
+    channel: Mapped[str] = mapped_column(String(8), default="both")     # bell | email | both
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+    def ids(self, field: str) -> set[int]:
+        return {int(x) for x in (getattr(self, field) or "").split(",") if x.strip().isdigit()}
 
 
 class EmailOutbox(Base):
@@ -365,6 +407,23 @@ class HostCommand(Base):
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output: Mapped[str] = mapped_column(LongText, default="")
     script_name: Mapped[str] = mapped_column(String(64), default="")   # 3.13.0: run from a preset script
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)   # 3.19.0: ScriptRun.id
+    host: Mapped["Host"] = relationship(lazy="joined")
+
+
+class ScriptRun(Base):
+    """Preset scripts run on several hosts at once from the Preset scripts page (3.19.0). Each host x script is a
+    HostCommand with run_id = this id; when every one has finished (or timed out) the results can be emailed."""
+    __tablename__ = "br_script_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scripts: Mapped[str] = mapped_column(String(1024), default="")       # names, ", " between
+    targets: Mapped[str] = mapped_column(Text, default="")               # what was picked (hosts / host groups)
+    host_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    email_to: Mapped[str] = mapped_column(String(1024), default="")      # empty = no email
+    per_host: Mapped[bool] = mapped_column(Boolean, default=False)       # one email per host instead of one for all
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class RuddhoScript(Base):

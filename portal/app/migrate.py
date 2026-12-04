@@ -11,6 +11,7 @@ ADDED_COLUMNS = {
     # table: {column: DDL type + default}
     "br_host_commands": {
         "script_name": "VARCHAR(64) NOT NULL DEFAULT ''",
+        "run_id": "INTEGER NULL",   # 3.19.0: part of a run on several hosts (br_script_runs)
     },
     "users": {
         "superadmin_granted": "BOOLEAN NOT NULL DEFAULT 0",

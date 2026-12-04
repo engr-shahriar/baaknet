@@ -17,6 +17,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "default_role": "Viewer",
     "notify_emails": "",                 # comma separated extra recipients
     "notify_admins": "true",             # users holding alerts.receive
+    "notify_admins_bell": "true",        # 3.19.0: bell for every alerts.receive holder (else only the rules)
     "notify_on_apply": "true",
     "notify_any_change": "true",         # any iptables change outside the portal
     "email_subject_template": "[{app}] {severity}: {host}",  # one mail thread per host + severity
@@ -211,6 +212,35 @@ def notify(db: Session, emails, severity: str, title: str, body: str = "", link:
                                 module=module[:16]))
             n += 1
     return n
+
+
+def rule_targets(db: Session, host, severity: str) -> tuple[set[str], set[str]]:
+    """3.19.0 notification rules: (emails for the bell, emails for email) for a host notification of this severity.
+    host None = a notification about no particular host (only rules for all hosts match)."""
+    from .models import NotifyRule
+    sev = (severity or "info").lower()
+    rules = []
+    for r in db.scalars(select(NotifyRule).where(NotifyRule.enabled.is_(True))):
+        if sev not in {x.strip() for x in (r.severities or "").split(",")}:
+            continue
+        if r.host_scope == "hosts" and (host is None or host.id not in r.ids("host_ids")):
+            continue
+        if r.host_scope == "groups" and (host is None or not ({g.id for g in host.groups} & r.ids("group_ids"))):
+            continue
+        rules.append(r)
+    bell, mail = set(), set()
+    if not rules:
+        return bell, mail
+    users = db.scalars(select(User).where(User.is_active.is_(True))).all()
+    for r in rules:
+        hit = [u.email.lower() for u in users if subject_matches_user(r.subject_kind, r.subject_value, u)]
+        if r.subject_kind == "email" and not hit:
+            hit = [r.subject_value.lower()]   # an address that is not a portal user: email only
+        if r.channel in ("bell", "both"):
+            bell.update(hit)
+        if r.channel in ("email", "both"):
+            mail.update(e for e in hit if "@" in e and not e.endswith("@local"))
+    return bell, mail
 
 
 def users_with(db: Session, perm: str) -> list[str]:
@@ -444,7 +474,8 @@ ACTION_HINTS = {
 
 
 def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str = "-", action: str = "",
-                    events: str = "", to: list[str] | None = None, link: str = "", desired: dict | None = None) -> None:
+                    events: str = "", to: list[str] | None = None, link: str = "", desired: dict | None = None,
+                    skip_bell=None) -> None:
     """Every host-related email (alerts, changes, approvals) uses the same template and subject, so mail
     clients thread them per host: EVENT / WHO / ACTION / LINK on top, then details, then the change and
     the current vs requested managed rules."""
@@ -463,7 +494,16 @@ def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str 
     subject = fill_template(get_setting(db, "email_subject_template") or SETTING_DEFAULTS["email_subject_template"],
                             **values)
     body = fill_template(get_setting(db, "email_body_template") or SETTING_DEFAULTS["email_body_template"], **values)
-    queue_email(db, " ".join(subject.split())[:200], body, to=to, prefix=False)
+    # 3.19.0: notification rules add people (by severity / host / host group, bell and / or email)
+    try:
+        r_bell, r_mail = rule_targets(db, host, severity)
+    except Exception:  # noqa: BLE001 - never lose the main email because of a rule
+        r_bell, r_mail = set(), set()
+    mail = sorted({e.lower() for e in (to if to is not None else alert_recipients(db))} | r_mail)
+    queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False)
+    bell = r_bell - {e.lower() for e in (skip_bell or [])} - {e.lower() for e in (to or [])}
+    if bell:
+        notify(db, bell, severity, f"{host.name}: {title}", events[:1000], f"/ruddho/hosts/{host.id}", module="ruddho")
 
 
 def fill_template(template: str, **values) -> str:
@@ -499,7 +539,8 @@ def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
         blocks.append(extra)
     action = next((ACTION_HINTS[e.type] for e in sorted(events, key=lambda e: -sev_rank.get(e.severity, 0))
                    if e.type in ACTION_HINTS), "")
+    holders = users_with(db, "alerts.receive") if get_bool(db, "notify_admins_bell") else []
     queue_host_mail(db, host, worst, title, actor=actors[-1] if actors else "-", action=action,
-                    events="\n".join(blocks))
-    notify_perm(db, "alerts.receive", worst, f"{host.name}: {title}", "\n".join(blocks)[:1000],
-                f"/ruddho/hosts/{host.id}", module="ruddho")
+                    events="\n".join(blocks), skip_bell=holders)
+    notify(db, holders, worst, f"{host.name}: {title}", "\n".join(blocks)[:1000],
+           f"/ruddho/hosts/{host.id}", module="ruddho")

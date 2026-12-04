@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+{% set badge = {'running': 'text-bg-info', 'waiting': 'text-bg-secondary', 'expired': 'text-bg-warning', 'lost': 'text-bg-warning'} %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+  <div><a href="/ruddho/scripts" class="small">&larr; Preset scripts</a>
+  <h1 class="h4 mb-0"><i class="bi bi-collection-play"></i> Script run #{{ run.id }} <span class="text-secondary h6">{{ run.scripts }} on {{ run.host_count }} host(s)</span></h1>
+  <div class="small text-secondary">by {{ run.created_by }} · {{ run.created_at|ts }}{% if run.targets %} · {{ run.targets }}{% endif %}
+    · {% if run.email_to %}results by email to {{ run.email_to.replace(',', ', ') }}{% if run.finished_at %} (sent {{ run.finished_at|ts }}){% else %} when all hosts have answered{% endif %}{% else %}no email{% endif %}</div></div>
+  <div class="d-flex gap-2 align-items-center">
+    {% set c_done = states.values()|select('equalto', 'done')|list|length %}
+    <span class="badge text-bg-success">{{ c_done }} done</span>{% if open %}<span class="badge text-bg-info"><span class="spinner-border spinner-border-sm"></span> {{ open }} waiting / running</span>{% endif %}
+    {% set c_bad = states.values()|select('in', ['expired', 'lost'])|list|length %}{% if c_bad %}<span class="badge text-bg-warning">{{ c_bad }} no answer</span>{% endif %}
+    <input class="form-control form-control-sm" style="width:14em" placeholder="filter: host, script, text" data-table-filter="#runTable" data-unit="result(s)">
+  </div>
+</div>
+<div class="card"><div class="table-responsive"><table data-columns="ruddho-script-run" data-sortable class="table table-sm mb-0 align-middle" id="runTable">
+<thead><tr><th>Host</th><th>Script</th><th>State</th><th>Exit code</th><th>Finished</th><th>Output</th></tr></thead><tbody>
+{% for c in cmds %}{% set st = states[c.id] %}
+<tr><td data-sort="{{ c.host.name }}"><a href="/ruddho/hosts/{{ c.host_id }}" class="fw-semibold">{{ c.host.name }}</a><div class="small text-secondary"><code>{{ c.host.ip }}</code></div></td>
+  <td>{{ c.script_name }}</td>
+  <td><span class="badge {{ ('text-bg-success' if c.exit_code == 0 else 'text-bg-danger') if st == 'done' else badge[st] }}">{{ st }}</span></td>
+  <td>{{ c.exit_code if c.exit_code is not none else '' }}</td>
+  <td class="small" data-sort="{{ c.done_at.isoformat() if c.done_at else '' }}">{{ c.done_at|ts if c.done_at else '' }}</td>
+  <td style="min-width:40%">{% if c.output %}<details {% if cmds|length <= 3 %}open{% endif %}><summary class="small text-secondary">{{ c.output.count('\n') + 1 }} line(s)</summary>
+    <pre class="mb-0 p-2 bg-body-tertiary border rounded small" style="max-height:40vh;overflow:auto;white-space:pre-wrap">{{ c.output }}</pre></details>{% elif st in ['waiting', 'running'] %}<span class="small text-secondary">…</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="text-secondary p-3">No host of this run is visible to you.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% if open %}<script>setTimeout(() => location.reload(), {{ poll * 1000 }});</script>{% endif %}
+{% endblock %}
