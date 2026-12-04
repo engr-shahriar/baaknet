@@ -59,8 +59,9 @@ BIND="0.0.0.0"
 NON_INTERACTIVE=0
 SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
-MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo (asked on every run when not given)
-WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (asked with Baakkalap when not given)
+MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo (default: all; switch them on/off in the portal)
+WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (default: yes; switch it on/off in the portal)
+CHOOSE_MODULES=0     # --choose-modules: ask which modules to install (the old questions)
 
 usage() {
 cat <<EOF
@@ -79,7 +80,9 @@ Baak SAL installer
   --bind IP                Address to publish the port on (default 0.0.0.0)
   --install-dir DIR        Where the stack lives (default /opt/baaknet)
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
-  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo (asked on every run when not given)
+  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo to install (default: all). Since 3.20.0
+                           installed modules are switched on / off in the portal: Settings -> Modules
+  --choose-modules         ask which modules (and the WinBox gateway) to install, as before 3.20.0
                              ruddho  = Baak Ruddho  (Securing Remote Host, iptables manager)
                              sutra   = Baakkalap    (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
                              boraddo = Baak Boraddo (Search, Book, Allot: number pool booking)
@@ -113,6 +116,7 @@ while [ $# -gt 0 ]; do
     --smtp-from) SMTP_FROM="$2"; shift 2;;
     --smtp-tls) SMTP_TLS="$2"; shift 2;;
     --modules) MODULES_ARG="$2"; shift 2;;
+    --choose-modules) CHOOSE_MODULES=1; shift;;
     --winbox) WINBOX_ARG="$2"; shift 2;;
     --skip-firewall) SKIP_FIREWALL=1; shift;;
     -y|--yes) NON_INTERACTIVE=1; shift;;
@@ -357,8 +361,14 @@ CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo}"
 if [ -n "$MODULES_ARG" ]; then
   MODULES="$(normalize_modules "$MODULES_ARG")"
   [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | none | ruddho,sutra,boraddo or a part of it)"
-elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
-  MODULES="$CURRENT_MODULES"
+elif [ "$CHOOSE_MODULES" != 1 ] || [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
+  # 3.20.0: no question. Every module is installed; a superadmin switches them on / off in the portal
+  # (Administration -> Settings -> Modules). Modules this server did not run before start switched off there.
+  MODULES="ruddho,sutra,boraddo"
+  if [ "$UPGRADE" = 1 ] && [ "$CURRENT_MODULES" != "$MODULES" ] && ! grep -q "^BAAKNET_MODULES_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null; then
+    MODULES_INITIAL="$CURRENT_MODULES"
+  fi
+  ok "all modules installed; switch them on or off in the portal: Administration -> Settings -> Modules (or rerun with --choose-modules)"
 else
   echo "  Which modules should this server run? Administration (users, roles, settings, backup, audit) is always installed."
   echo "    1) Baak Ruddho   - Securing Remote Host (centralized iptables manager with agents)"
@@ -379,7 +389,10 @@ fi
 WINBOX="false"
 if [[ ",$MODULES," == *,sutra,* ]]; then
   case "${BAAKNET_WINBOX:-true}" in true|1|yes) WB_DEF="y";; *) WB_DEF="n";; esac
-  if [ -n "$WINBOX_ARG" ]; then
+  if [ -z "$WINBOX_ARG" ] && [ "$CHOOSE_MODULES" != 1 ]; then
+    WINBOX="true"   # 3.20.0: installed; switched on / off in the portal (Settings -> Modules)
+    case "${BAAKNET_WINBOX:-true}" in true|1|yes) ;; *) [ "$UPGRADE" = 1 ] && ! grep -q "^BAAKNET_WINBOX_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null && WINBOX_INITIAL="false";; esac
+  elif [ -n "$WINBOX_ARG" ]; then
     case "$(echo "$WINBOX_ARG" | tr 'A-Z' 'a-z')" in y|yes|true|1|on) WINBOX="true";; n|no|false|0|off) WINBOX="false";;
       *) die "Invalid --winbox '$WINBOX_ARG' (yes | no)";; esac
   elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
@@ -485,6 +498,8 @@ fi
 APP_VERSION="$(sed -n 's/^ *self.version = "\(.*\)"/\1/p' "$SRC_DIR/portal/app/config.py" | head -1)"
 set_env BAAKNET_VERSION "${APP_VERSION:-1.0.0}"   # also the image tag: docker compose images shows it
 set_env BAAKNET_MODULES "$MODULES"
+if [ -n "${MODULES_INITIAL+x}" ]; then set_env BAAKNET_MODULES_INITIAL "${MODULES_INITIAL:-none}"; fi
+if [ -n "${WINBOX_INITIAL:-}" ]; then set_env BAAKNET_WINBOX_INITIAL "$WINBOX_INITIAL"; fi
 set_env COMPOSE_PROFILES "$COMPOSE_PROFILES"
 set_env BAAKNET_WINBOX "$WINBOX"
 if [ "$WINBOX" = "true" ] && ! grep -q "^BAAKNET_WINBOX_TOKEN=." "$INSTALL_DIR/.env"; then

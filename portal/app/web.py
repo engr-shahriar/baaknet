@@ -138,8 +138,9 @@ def render(request: Request, name: str, ctx: dict | None = None, status_code: in
         request=request,
         user=user,
         perms=perms,
-        nav=[n for n in NAV if (not n.get("perm") and not n.get("perm_any")) or n.get("perm") in navp
-             or any(p in navp for p in n.get("perm_any", []))],
+        nav=[n for n in NAV if (n.get("section", "admin") == "admin" or n["section"] in config.modules)
+             and ((not n.get("perm") and not n.get("perm_any")) or n.get("perm") in navp
+                  or any(p in navp for p in n.get("perm_any", [])))],
         csrf=csrf_token(request),
         col_prefs=_col_prefs(user),
         flashes=request.session.pop("flash", []),

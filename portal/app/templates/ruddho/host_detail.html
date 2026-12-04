@@ -64,6 +64,23 @@ The agent keeps the last approved rules until it is approved. The policy list be
       <dt class="col-5">INPUT has DROP</dt><dd class="col-7">{% if status.has_input_drop %}<span class="text-success">yes</span>{% if status.drop_chain %} <span class="text-secondary">(in <code>{{ status.drop_chain }}</code>)</span>{% endif %}{% else %}<span class="text-danger fw-semibold">NO{% if status.no_drop_since %} since {{ status.no_drop_since }}{% endif %}</span>{% endif %}</dd>
       <dt class="col-5">Managed chains</dt><dd class="col-7">{% if status.managed_ok %}<span class="text-success">intact</span>{% else %}<span class="text-danger fw-semibold">modified outside portal</span>{% endif %}</dd>
       <dt class="col-5">Total rules</dt><dd class="col-7">{{ status.total_rules }}</dd>
+      {# 3.20.0 (agent 1.13.0 interfaces, 1.14.0 CPU / memory / storage) #}
+      {% macro pct(used, total) %}{% if total %}{% set p = (100.0 * used / total) %}<span class="{{ 'text-danger fw-semibold' if p >= 90 else ('text-warning-emphasis fw-semibold' if p >= 80 else 'text-secondary') }}">({{ '%.1f' % p }} %)</span>{% endif %}{% endmacro %}
+      {% if status.interfaces is defined %}
+      <dt class="col-5">Interfaces</dt><dd class="col-7"><span class="fw-semibold">{{ status.interfaces|length }}</span> <span class="text-secondary">(loopback not counted)</span>
+        {% for i in status.interfaces %}<div class="text-nowrap{{ ' text-secondary' if i.state not in ['up', 'unknown'] }}"><code>{{ i.name }}</code>{% if i.state not in ['up', 'unknown'] %} ({{ i.state }}){% endif %}{% if i.virtual %} <span class="badge bg-body-secondary text-body border" title="virtual interface (bridge, VLAN, tunnel, docker …)">virtual</span>{% endif %}
+          {% for ip in i.ips %}<code class="ms-1">{{ ip }}</code>{% else %}<span class="text-secondary ms-1">no IPv4</span>{% endfor %}</div>{% endfor %}</dd>
+      {% endif %}
+      {% set sysr = status.system if status.system is defined else none %}
+      {% if sysr %}
+      <dt class="col-5">CPU</dt><dd class="col-7">{{ sysr.cpus }} core(s) {% if sysr.cpu_pct is defined %}{{ pct(sysr.cpu_pct, 100) }}{% endif %}{% if sysr.load %} <span class="text-secondary small">load {{ sysr.load|join(' / ') }}</span>{% endif %}</dd>
+      <dt class="col-5">Memory</dt><dd class="col-7">{{ sysr.mem_total|filesizeformat(true) }} {{ pct(sysr.mem_used, sysr.mem_total) }}{% if sysr.swap_total %} <span class="text-secondary small">· swap {{ sysr.swap_total|filesizeformat(true) }}</span> {{ pct(sysr.swap_used, sysr.swap_total) }}{% endif %}</dd>
+      {% set dsize = sysr.disks|sum(attribute='size') %}{% set dused = sysr.disks|sum(attribute='used') %}
+      <dt class="col-5">Storage</dt><dd class="col-7">{% if sysr.disks %}{{ dsize|filesizeformat(true) }} {{ pct(dused, dsize) }}
+        {% for d in sysr.disks %}<div class="text-nowrap small"><code>{{ d.mount }}</code> {{ d.size|filesizeformat(true) }} {{ pct(d.used, d.size) }} <span class="text-secondary">{{ d.fs }}</span></div>{% endfor %}{% else %}-{% endif %}</dd>
+      {% elif status.interfaces is defined %}
+      <dt class="col-5">CPU / memory / storage</dt><dd class="col-7 text-secondary">shown from agent 1.14.0 (agents upgrade themselves)</dd>
+      {% endif %}
       <dt class="col-5">Last good snapshot</dt><dd class="col-7">{{ status.last_good_at or 'none yet' }}</dd>
       {% endif %}
       <dt class="col-5">Last change by</dt><dd class="col-7">{{ host.last_change_by or '-' }}</dd>

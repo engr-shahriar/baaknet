@@ -678,7 +678,34 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
     return render(request, "settings.html", {
         "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
+        "mod_installed": [(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo") if k in config.installed_modules],
+        "mod_on": config.modules, "winbox_installed": bool(config.winbox_installed), "winbox_on": bool(config.winbox_gateway),
     })
+
+
+@router.post("/admin/settings/modules")
+async def settings_modules(request: Request, user: User = Depends(require("settings.manage")),
+                           db: Session = Depends(get_db)):
+    """3.20.0: switch installed modules (and the WinBox gateway) on or off without the installer. Superadmins only."""
+    data = await form_data(request)
+    if not user.is_superadmin:
+        flash(request, "Only a superadmin can switch modules on or off.", "danger")
+        return back("/admin/settings#modules")
+    off = sorted(k for k in config.installed_modules if data.get(f"on_{k}") != "on")
+    before_off = sorted(config.installed_modules - config.modules)
+    set_setting(db, "modules_off", ",".join(off))
+    wb = "true" if data.get("winbox") == "on" else "false"
+    if config.winbox_installed:
+        set_setting(db, "winbox_enabled", wb)
+    audit(db, user.email, "settings.modules", "modules",
+          f"on: {', '.join(sorted(config.installed_modules - set(off))) or 'none'}; off: {', '.join(off) or 'none'}"
+          + (f"; WinBox gateway {'on' if wb == 'true' else 'off'}" if config.winbox_installed else ""), ip=client_ip(request))
+    db.commit()
+    config.forget_switches()
+    flash(request, "Modules saved: " + (", ".join(MODULES[k]["title"] for k in sorted(config.modules)) or "Administration only")
+          + ". Switched-off modules keep their data and come back as they were when switched on again."
+          + (" The background worker follows within a minute." if off != before_off else ""))
+    return back("/admin/settings#modules")
 
 
 # ------------------------------------------------- notification rules + messages (3.19.0)

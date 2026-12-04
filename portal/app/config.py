@@ -7,17 +7,55 @@ def _bool(name: str, default: bool) -> bool:
 
 
 class Config:
+    _switch_cache: tuple = (0.0, None)
+
+    def _switches(self) -> dict:
+        """Settings "modules_off" / "winbox_enabled" from the database, cached for 5 s (portal and worker)."""
+        import time
+        at, val = Config._switch_cache
+        if val is not None and time.time() - at < 5:
+            return val
+        val = {"off": set(), "winbox": True}
+        try:
+            from .db import SessionLocal
+            from .models import Setting
+            with SessionLocal() as db:
+                off = db.get(Setting, "modules_off")
+                wb = db.get(Setting, "winbox_enabled")
+                val = {"off": {x for x in (off.value if off else "").split(",") if x},
+                       "winbox": (wb.value if wb else "true").strip().lower() in ("1", "true", "yes", "on")}
+        except Exception:  # noqa: BLE001 - database not ready yet: everything installed is on
+            pass
+        Config._switch_cache = (time.time(), val)
+        return val
+
+    @staticmethod
+    def forget_switches() -> None:
+        Config._switch_cache = (0.0, None)
+
+    @property
+    def modules(self) -> set[str]:
+        return self.installed_modules - self._switches()["off"]
+
+    @property
+    def winbox_gateway(self) -> str:
+        return self.winbox_installed if self.winbox_installed and self._switches()["winbox"] else ""
+
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "3.19.0"
-        # Installed modules (install.sh asks): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo. Administration is always on.
-        self.modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
-                        if m.strip().lower() in ("ruddho", "sutra", "boraddo")}
+        self.version = "3.20.0"
+        # Installed modules (set up by install.sh): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo.
+        # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting
+        # (Settings -> Modules, setting "modules_off"); config.modules gives the ones that are on now.
+        self.installed_modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
+                                  if m.strip().lower() in ("ruddho", "sutra", "boraddo")}
+        # modules that were off before 3.20.0 (install.sh writes the old choice once); used for the first start
+        self.modules_initial = e("BAAKNET_MODULES_INITIAL", "")
         self.guacd_host = e("GUACD_HOST", "guacd")
         self.guacd_port = int(e("GUACD_PORT", "4822") or 4822)
         # WinBox gateway (MikroTik): http://winbox:8080 in the stack; on only when install.sh enabled it
-        self.winbox_gateway = e("BAAKNET_WINBOX_GATEWAY", "").rstrip("/") if _bool("BAAKNET_WINBOX", False) else ""
+        self.winbox_installed = e("BAAKNET_WINBOX_GATEWAY", "").rstrip("/") if _bool("BAAKNET_WINBOX", False) else ""
         self.winbox_token = e("BAAKNET_WINBOX_TOKEN", "")
         self.winbox_vnc_host = e("BAAKNET_WINBOX_VNC_HOST", "winbox")  # where guacd reaches the gateway's VNC ports
         self.sutra_log_dir = e("BAAKNET_SUTRA_LOG_DIR", "/sutra-logs")

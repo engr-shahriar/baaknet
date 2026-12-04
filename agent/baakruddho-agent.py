@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -230,6 +230,64 @@ def net_interfaces():
             state = "unknown"
         out.append({"name": name, "state": state, "ips": addrs.get(name, []),
                     "virtual": os.path.exists("/sys/devices/virtual/net/%s" % name)})
+    return out
+
+
+_CPU_PREV = []   # last /proc/stat sample (total, idle) for the CPU usage between two syncs
+REAL_FS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "jfs", "reiserfs", "f2fs", "vfat", "ntfs", "ntfs3", "exfat")
+
+
+def _cpu_sample():
+    with open("/proc/stat") as fh:
+        f = [int(x) for x in fh.readline().split()[1:]]
+    idle = f[3] + (f[4] if len(f) > 4 else 0)   # idle + iowait
+    return sum(f[:8]), idle
+
+
+def system_resources():
+    """CPU, memory and storage of the host (1.14.0): cores, CPU use % since the last sync, load, memory and swap
+    totals / used, and every real file system (by device, once) with size / used. Shown on the portal's host page."""
+    out = {}
+    try:
+        out["cpus"] = os.cpu_count() or 0
+        total, idle = _cpu_sample()
+        if _CPU_PREV and total > _CPU_PREV[0]:
+            out["cpu_pct"] = round(100.0 * (1 - float(idle - _CPU_PREV[1]) / (total - _CPU_PREV[0])), 1)
+        _CPU_PREV[:] = [total, idle]
+        out["load"] = [round(x, 2) for x in os.getloadavg()]
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        mem = {}
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                k, _, v = line.partition(":")
+                mem[k] = int(v.split()[0]) * 1024
+        avail = mem.get("MemAvailable", mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0))
+        out["mem_total"], out["mem_used"] = mem.get("MemTotal", 0), mem.get("MemTotal", 0) - avail
+        out["swap_total"], out["swap_used"] = mem.get("SwapTotal", 0), mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)
+    except (OSError, ValueError):
+        pass
+    disks, seen = [], set()
+    try:
+        with open("/proc/mounts") as fh:
+            mounts = [line.split() for line in fh]
+        for m in mounts:
+            if len(m) < 3 or m[2] not in REAL_FS or m[0] in seen:
+                continue
+            seen.add(m[0])
+            try:
+                st = os.statvfs(m[1])
+            except OSError:
+                continue
+            size = st.f_blocks * st.f_frsize
+            if size <= 0:
+                continue
+            disks.append({"mount": m[1], "dev": m[0], "fs": m[2], "size": size,
+                          "used": (st.f_blocks - st.f_bfree) * st.f_frsize})
+    except OSError:
+        pass
+    out["disks"] = disks[:20]
     return out
 
 
@@ -1131,6 +1189,7 @@ class Agent:
             "last_good_at": self.state.get("last_good_at"),
             "iptables_version": st["iptables_version"], "backend": st["backend"],
             "interfaces": net_interfaces(),
+            "system": system_resources(),
         }
 
     def start_command(self, item):

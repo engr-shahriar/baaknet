@@ -29,16 +29,29 @@ app.include_router(auth.router)
 app.include_router(core_routes.router)
 app.include_router(backup_routes.router)
 app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
+
+
+def _gate(key: str):
+    """3.20.0: pages of a module switched off under Settings -> Modules answer "switched off". Its routes stay
+    loaded; the Baak Ruddho agent API is not gated, so agents keep their rules and keep reporting in."""
+    from fastapi import Depends
+
+    def module_on() -> None:
+        if key not in config.modules:
+            raise PermissionDenied("This module is switched off. A superadmin can switch it on under "
+                                   "Administration → Settings → Modules.")
+    return [Depends(module_on)]
+
 # ---- Module 1: Baak Ruddho (installed when BAAKNET_MODULES contains "ruddho")
-if "ruddho" in config.modules:
+if "ruddho" in config.installed_modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
     from .modules.ruddho import approvals as ruddho_approvals
     from .modules.ruddho import bulk_enroll as ruddho_bulk_enroll
     from .modules.ruddho import routes as ruddho_routes
-    app.include_router(ruddho_routes.router)
-    app.include_router(ruddho_bulk_enroll.router)
+    app.include_router(ruddho_routes.router, dependencies=_gate("ruddho"))
+    app.include_router(ruddho_bulk_enroll.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_agent_api.router)
-    app.include_router(ruddho_approvals.router)
+    app.include_router(ruddho_approvals.router, dependencies=_gate("ruddho"))
 
     def _ruddho_scoped(user) -> set[str]:
         from .models import AccessGrant
@@ -59,10 +72,10 @@ if "ruddho" in config.modules:
     ])
 
 # ---- Module 2: Baakkalap (installed when BAAKNET_MODULES contains "sutra")
-if "sutra" in config.modules:
+if "sutra" in config.installed_modules:
     from .modules.sutra import routes as sutra_routes
     from .modules.sutra.access import nav_hook as _sutra_scoped
-    app.include_router(sutra_routes.router)
+    app.include_router(sutra_routes.router, dependencies=_gate("sutra"))
     NAV_PERM_HOOKS.append(_sutra_scoped)
     NAV.extend([
         {"section": "sutra", "label": "Console", "url": "/sutra/console", "perm_any": ["sutra.connect", "sutra.scoped"], "icon": "terminal"},
@@ -73,11 +86,11 @@ if "sutra" in config.modules:
     ])
 
 # ---- Module 3: Baak Boraddo (installed when BAAKNET_MODULES contains "boraddo")
-if "boraddo" in config.modules:
+if "boraddo" in config.installed_modules:
     from .modules.boraddo import routes as boraddo_routes
-    app.include_router(boraddo_routes.router)
+    app.include_router(boraddo_routes.router, dependencies=_gate("boraddo"))
     from .modules.boraddo import api_routes as boraddo_api_routes
-    app.include_router(boraddo_api_routes.router)
+    app.include_router(boraddo_api_routes.router, dependencies=_gate("boraddo"))
     NAV.extend([
         {"section": "boraddo", "label": "Search & book", "url": "/boraddo", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "search"},
         {"section": "boraddo", "label": "Change requests", "url": "/boraddo/requests", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "check2-square"},
@@ -98,6 +111,22 @@ NAV.extend([
 ])
 
 
+def _initial_switches() -> None:
+    """First start of 3.20.0: modules that the installer did not run before stay switched off (until a
+    superadmin switches them on under Settings -> Modules)."""
+    from .models import Setting
+    with SessionLocal() as db:
+        if db.get(Setting, "modules_off") is None:
+            before = {m.strip() for m in config.modules_initial.split(",") if m.strip()} if config.modules_initial else None
+            off = sorted(config.installed_modules - before) if before is not None else []
+            db.add(Setting(key="modules_off", value=",".join(off)))
+            import os
+            if db.get(Setting, "winbox_enabled") is None and os.environ.get("BAAKNET_WINBOX_INITIAL", "").lower() == "false":
+                db.add(Setting(key="winbox_enabled", value="false"))   # it was off before 3.20.0: stays off
+            db.commit()
+            config.forget_switches()
+
+
 @app.on_event("startup")
 def startup() -> None:
     migrate()
@@ -105,10 +134,11 @@ def startup() -> None:
         seed_roles(db)
         from .core import upgrade_settings
         upgrade_settings(db)
-    if "sutra" in config.modules:  # nothing is live in a fresh portal process
+    _initial_switches()
+    if "sutra" in config.installed_modules:  # nothing is live in a fresh portal process
         from .modules.sutra.live import mark_stale_ended
         mark_stale_ended()
-    if "boraddo" in config.modules:  # numbers of the allowed prefixes exist as Free rows (fills what is missing)
+    if "boraddo" in config.installed_modules:  # numbers of the allowed prefixes exist as Free rows (fills what is missing)
         from .modules.boraddo.pool import generate_in_background
         generate_in_background()
     if config.secret_key.startswith("dev-insecure"):
