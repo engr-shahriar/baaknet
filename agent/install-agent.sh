@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Baak Songjom agent installer - served by the Baak SHOILI portal with values filled in.
+# NirBAAK agent installer (Baak SHOILI host agent, Baak Songjom iptables) - served by the portal with values filled in.
 #   curl -fsSL 'https://PORTAL/agent/install.sh?token=TOKEN' | sudo bash
 set -euo pipefail
 
 PORTAL_URL="__PORTAL_URL__"
 TOKEN="__TOKEN__"
-APP_DIR=/opt/baakruddho
-CONF_DIR=/etc/baakruddho
-STATE_DIR=/var/lib/baakruddho
+APP_DIR=/opt/nirbaak
+CONF_DIR=/etc/nirbaak
+STATE_DIR=/var/lib/nirbaak
+SERVICE=NirBAAK-agent
 CA_FILE="$CONF_DIR/portal-ca.crt"
 
-say() { echo -e "\033[1;36m[baak-ruddho]\033[0m $*"; }
-die() { echo -e "\033[1;31m[baak-ruddho] ERROR:\033[0m $*" >&2; exit 1; }
+say() { echo -e "\033[1;36m[NirBAAK]\033[0m $*"; }
+die() { echo -e "\033[1;31m[NirBAAK] ERROR:\033[0m $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (pipe into 'sudo bash')"
 command -v systemctl >/dev/null || die "systemd is required"
@@ -64,19 +65,27 @@ if [ -n "${CA_PEM// /}" ]; then
 fi
 
 say "Downloading agent from $PORTAL_URL"
-for f in baakruddho-agent.py baakruddho-agent.service uninstall.sh; do
+for f in nirbaak-agent.py NirBAAK-agent.service uninstall.sh; do
   curl -fsS ${CURL_TLS[@]+"${CURL_TLS[@]}"} "$PORTAL_URL/agent/files/$f" -o "$APP_DIR/$f.new"
   mv "$APP_DIR/$f.new" "$APP_DIR/$f"
 done
-chmod 755 "$APP_DIR/baakruddho-agent.py" "$APP_DIR/uninstall.sh"
+chmod 755 "$APP_DIR/nirbaak-agent.py" "$APP_DIR/uninstall.sh"
 
-systemctl stop baakruddho-agent 2>/dev/null || true
+systemctl stop "$SERVICE" 2>/dev/null || true
 say "Enrolling with the portal"
-python3 "$APP_DIR/baakruddho-agent.py" enroll --url "$PORTAL_URL" --token "$TOKEN" ${ENROLL_TLS[@]+"${ENROLL_TLS[@]}"}
+python3 "$APP_DIR/nirbaak-agent.py" enroll --url "$PORTAL_URL" --token "$TOKEN" ${ENROLL_TLS[@]+"${ENROLL_TLS[@]}"}
 
-install -m 644 "$APP_DIR/baakruddho-agent.service" /etc/systemd/system/baakruddho-agent.service
+# an agent installed under the old name (baakruddho-agent, before 3.22.2) is replaced now that this enrollment worked
+if [ -e /etc/systemd/system/baakruddho-agent.service ] || [ -d /opt/baakruddho ]; then
+  say "Removing the agent installed under the old name (baakruddho-agent)"
+  systemctl disable --now baakruddho-agent 2>/dev/null || true
+  rm -f /etc/systemd/system/baakruddho-agent.service
+  rm -rf /opt/baakruddho /etc/baakruddho /var/lib/baakruddho
+fi
+
+install -m 644 "$APP_DIR/NirBAAK-agent.service" /etc/systemd/system/NirBAAK-agent.service
 systemctl daemon-reload
-systemctl enable --now baakruddho-agent
+systemctl enable --now "$SERVICE"
 sleep 2
-systemctl --no-pager --lines=5 status baakruddho-agent || true
-say "Done. Logs: journalctl -u baakruddho-agent -f   Local status: sudo python3 $APP_DIR/baakruddho-agent.py status"
+systemctl --no-pager --lines=5 status "$SERVICE" || true
+say "Done. Service: $SERVICE   Logs: journalctl -u $SERVICE -f   Local status: sudo python3 $APP_DIR/nirbaak-agent.py status"

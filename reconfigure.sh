@@ -124,7 +124,7 @@ Prepared (nothing changed for users yet).
   Agents 1.16.0+ now learn the coming address $URL
   and the coming certificate at their next sync (about a minute).
   Check: Baak Songjom -> Firewall events, type "portal_trust_updated" on each host,
-  or on a host: grep -c BEGIN /etc/baakruddho/portal-ca.crt   (2 = ready)
+  or on a host: grep -c BEGIN /etc/nirbaak/portal-ca.crt   (2 = ready)
   Agents older than 1.16.0 cannot follow: let them upgrade first (Hosts page shows the version).
 
   Then make the new name point to this server and switch:

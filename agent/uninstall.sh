@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Remove the Baak Songjom agent. By default the managed BR_* chains are kept in iptables;
-# pass --remove-chains to delete them too.
+# Remove the NirBAAK agent (Baak SHOILI host agent; also an older install named baakruddho-agent).
+# By default the managed BR_* chains are kept in iptables; pass --remove-chains to delete them too.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 1; }
-systemctl disable --now baakruddho-agent 2>/dev/null || true
-rm -f /etc/systemd/system/baakruddho-agent.service
+for s in NirBAAK-agent baakruddho-agent; do
+  systemctl disable --now "$s" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$s.service"
+done
 systemctl daemon-reload
 if [ "${1:-}" = "--remove-chains" ]; then
   for t in filter nat mangle raw; do
@@ -17,5 +19,5 @@ if [ "${1:-}" = "--remove-chains" ]; then
     done
   done
 fi
-rm -rf /etc/baakruddho /var/lib/baakruddho /opt/baakruddho
-echo "Baak Songjom agent removed."
+rm -rf /etc/nirbaak /var/lib/nirbaak /opt/nirbaak /etc/baakruddho /var/lib/baakruddho /opt/baakruddho
+echo "NirBAAK agent removed."

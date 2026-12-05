@@ -32,7 +32,11 @@ from .rules import agent_supports_geo, build_desired
 from . import geoip
 
 router = APIRouter()
-AGENT_FILES = {"baakruddho-agent.py", "baakruddho-agent.service", "uninstall.sh"}
+# 3.22.2: the agent is NirBAAK-agent. Old names stay served for agents <= 1.16 (self-upgrade downloads
+# baakruddho-agent.py) and older bulk installers: same program, old unit (the agent then moves itself).
+AGENT_FILES = {"nirbaak-agent.py": "nirbaak-agent.py", "NirBAAK-agent.service": "NirBAAK-agent.service",
+               "uninstall.sh": "uninstall.sh",
+               "baakruddho-agent.py": "nirbaak-agent.py", "baakruddho-agent.service": "legacy-baakruddho-agent.service"}
 SEVERITIES = {"info", "warning", "critical"}
 
 
@@ -79,7 +83,7 @@ def install_script(token: str = "", db: Session = Depends(get_db)):
 def agent_file(name: str):
     if name not in AGENT_FILES:
         raise HTTPException(404)
-    return FileResponse(os.path.join(config.agent_dir, name), media_type="text/plain")
+    return FileResponse(os.path.join(config.agent_dir, AGENT_FILES[name]), media_type="text/plain")
 
 
 @router.get("/portal-cert.crt")
@@ -87,7 +91,7 @@ def portal_cert():
     """The portal's own certificate, so admins can trust the self-signed one in their browser (README §6.1)."""
     if not os.path.isfile(config.agent_ca_file):
         raise HTTPException(404)
-    return FileResponse(config.agent_ca_file, media_type="application/x-x509-ca-cert", filename="baak-sal-portal.crt")
+    return FileResponse(config.agent_ca_file, media_type="application/x-x509-ca-cert", filename="baak-shoili-portal.crt")
 
 
 @router.post("/api/agent/enroll")
@@ -128,7 +132,7 @@ VERSION_RE = re.compile(r'^VERSION = "([0-9][0-9A-Za-z.\-]{0,30})"', re.M)
 
 def agent_release() -> dict:
     """Version + sha256 of the agent program this portal serves (cached by file mtime)."""
-    path = os.path.join(config.agent_dir, "baakruddho-agent.py")
+    path = os.path.join(config.agent_dir, "nirbaak-agent.py")
     try:
         mtime = os.path.getmtime(path)
         if _AGENT_INFO.get("mtime") != mtime:

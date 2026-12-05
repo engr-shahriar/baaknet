@@ -11,6 +11,8 @@ Lists inside a cell are separated by ";" (or "|"). Booleans: yes/no, true/false,
 from __future__ import annotations
 
 import csv
+import re
+import os
 import io
 import json
 
@@ -240,6 +242,48 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                 setattr(rule, key, v)
             p.rules.append(rule)
         db.flush()
+
+
+SCRIPT_FILE_EXT = (".csv",)   # any other file is one script (3.22.2)
+
+
+def script_row_from_file(filename: str, text: str) -> dict:
+    """3.22.2: a .sh / .txt / .md / .py / any text file becomes one preset script. Name = the file name without
+    its extension; description = the script's first comment line (or the .md title); a .md file gives the first
+    fenced code block when it has one; timeout 60 s (change it on the script afterwards)."""
+    if "\x00" in text:
+        raise ValueError("not a text file")
+    base = os.path.basename(filename.replace("\\", "/"))
+    stem, ext = os.path.splitext(base)
+    name = re.sub(r"[^A-Za-z0-9 ._-]+", "-", stem).strip(" .-_")[:64] or "script"
+    if not name[0].isalnum():
+        name = "s" + name[:63]
+    body = text.replace("\r\n", "\n").replace("\r", "\n")
+    desc = ""
+    if ext.lower() in (".md", ".markdown"):
+        m = re.search(r"^```[^\n]*\n(.*?)^```", body, re.S | re.M)
+        title = re.search(r"^#{1,6}\s+(.+)$", body, re.M)
+        desc = title.group(1).strip() if title else ""
+        if m:
+            body = m.group(1)
+    if not desc:
+        for line in body.split("\n")[:15]:
+            t = line.strip()
+            if t.startswith("#!") or not t:
+                continue
+            if t.startswith(("#", "//", "--", "REM ")):
+                desc = t.lstrip("#/- ").removeprefix("REM ").strip()
+                break
+            break
+    desc = desc or f"Uploaded from {base}"
+    return {"name": name, "description": desc[:255], "timeout": "60", "script": body.strip("\n")}
+
+
+def import_script_file(filename: str, text: str, mode: str, user: User, db: Session) -> ImportReport:
+    rep = ImportReport("scripts")
+    _import_scripts([script_row_from_file(filename, text)], mode == "update", Access(user, db), user, db, rep)
+    rep.messages = [m.removeprefix("line 2: ") for m in rep.messages]
+    return rep
 
 
 def _import_scripts(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):

@@ -11,9 +11,9 @@
 # downloading them, so installing does not need the host to reach the portal.
 set -uo pipefail
 
-APP_DIR=/opt/baakruddho
-CONF_DIR=/etc/baakruddho
-STATE_DIR=/var/lib/baakruddho
+APP_DIR=/opt/nirbaak
+CONF_DIR=/etc/nirbaak
+STATE_DIR=/var/lib/nirbaak
 CA_FILE="$CONF_DIR/portal-ca.crt"
 CONF_FILE="$CONF_DIR/agent.conf"
 
@@ -77,17 +77,17 @@ prepare)
 
   mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"
   chmod 700 "$CONF_DIR" "$STATE_DIR"
-  for f in baakruddho-agent.py baakruddho-agent.service uninstall.sh; do
+  for f in nirbaak-agent.py NirBAAK-agent.service uninstall.sh; do
     [ -s "$DIR/$f" ] || die "missing uploaded file $f"
     install -m 755 "$DIR/$f" "$APP_DIR/$f.new" && mv "$APP_DIR/$f.new" "$APP_DIR/$f"
   done
-  chmod 644 "$APP_DIR/baakruddho-agent.service"
+  chmod 644 "$APP_DIR/NirBAAK-agent.service"
   if [ -s "$DIR/portal-ca.crt" ]; then
     install -m 644 "$DIR/portal-ca.crt" "$CA_FILE"; say "pinned portal certificate to $CA_FILE"
   else
     rm -f "$CA_FILE"
   fi
-  echo "@@AGENT_VERSION $(python3 "$APP_DIR/baakruddho-agent.py" version 2>/dev/null)"
+  echo "@@AGENT_VERSION $(python3 "$APP_DIR/nirbaak-agent.py" version 2>/dev/null)"
   r=$(reach "$AGENT_URL"); echo "$r"
   if [ "$r" != "@@REACH ok" ] && [ "$OPEN_ROUTE" = "1" ]; then
     # Open this host's firewall for the portal (both directions) so the agent can make first contact.
@@ -97,7 +97,7 @@ prepare)
     IPS=$(getent ahostsv4 "$PHOST" 2>/dev/null | awk '{print $1}' | sort -u)
     [ -n "$IPS" ] || IPS="$PHOST"
     for ip in $IPS; do
-      c=(-m comment --comment "Baak SAL portal (bulk installer)")
+      c=(-m comment --comment "Baak SHOILI portal (bulk installer)")
       iptables -C INPUT -s "$ip" "${c[@]}" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -s "$ip" "${c[@]}" -j ACCEPT
       iptables -C OUTPUT -d "$ip" -p tcp --dport "$PPORT" "${c[@]}" -j ACCEPT 2>/dev/null \
         || iptables -I OUTPUT 1 -d "$ip" -p tcp --dport "$PPORT" "${c[@]}" -j ACCEPT
@@ -111,28 +111,35 @@ prepare)
 enroll)
   AGENT_URL="${3:-}"; TOKEN=$(cat "$DIR/token" 2>/dev/null)
   [ -n "$TOKEN" ] || die "no token"
-  systemctl stop baakruddho-agent 2>/dev/null || true
+  systemctl stop NirBAAK-agent 2>/dev/null || true
   args=(enroll --url "$AGENT_URL" --token "$TOKEN")
   [ -s "$CA_FILE" ] && args+=(--ca "$CA_FILE")
-  python3 "$APP_DIR/baakruddho-agent.py" "${args[@]}" 2>&1 || die "agent enroll failed"
+  python3 "$APP_DIR/nirbaak-agent.py" "${args[@]}" 2>&1 || die "agent enroll failed"
   echo "@@OK enroll"
   ;;
 conf)
   [ -s "$DIR/agent.conf" ] || die "no agent.conf uploaded"
-  systemctl stop baakruddho-agent 2>/dev/null || true
+  systemctl stop NirBAAK-agent 2>/dev/null || true
   install -m 600 "$DIR/agent.conf" "$CONF_FILE"
   rm -f "$STATE_DIR/state.json"
   say "wrote $CONF_FILE (enrolled by the workstation)"
   echo "@@OK conf"
   ;;
 start)
-  install -m 644 "$APP_DIR/baakruddho-agent.service" /etc/systemd/system/baakruddho-agent.service
+  # an agent installed under the old name (baakruddho-agent, portal before 3.22.2) is replaced by this one
+  if [ -e /etc/systemd/system/baakruddho-agent.service ] || [ -d /opt/baakruddho ]; then
+    systemctl disable --now baakruddho-agent >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/baakruddho-agent.service
+    rm -rf /opt/baakruddho /etc/baakruddho /var/lib/baakruddho
+    say "removed the agent installed under the old name (baakruddho-agent)"
+  fi
+  install -m 644 "$APP_DIR/NirBAAK-agent.service" /etc/systemd/system/NirBAAK-agent.service
   systemctl daemon-reload
-  systemctl enable baakruddho-agent >/dev/null 2>&1
-  systemctl restart baakruddho-agent
+  systemctl enable NirBAAK-agent >/dev/null 2>&1
+  systemctl restart NirBAAK-agent
   sleep 3
-  if systemctl is-active --quiet baakruddho-agent; then echo "@@SERVICE active"
-  else echo "@@SERVICE $(systemctl is-active baakruddho-agent 2>/dev/null)"; journalctl -u baakruddho-agent -n 15 --no-pager 2>/dev/null; fi
+  if systemctl is-active --quiet NirBAAK-agent; then echo "@@SERVICE active"
+  else echo "@@SERVICE $(systemctl is-active NirBAAK-agent 2>/dev/null)"; journalctl -u NirBAAK-agent -n 15 --no-pager 2>/dev/null; fi
   echo "@@OK start"
   ;;
 cleanup)

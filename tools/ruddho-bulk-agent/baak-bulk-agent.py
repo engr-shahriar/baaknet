@@ -16,7 +16,7 @@ enroll > start the systemd service > remove the temp folder.
 
 Enrollment ("--enroll"):
   auto         (default) the host enrolls itself when it can reach the portal, otherwise this workstation
-               enrolls it with the token and writes /etc/baakruddho/agent.conf on the host
+               enrolls it with the token and writes /etc/nirbaak/agent.conf on the host
   host         always let the host enroll itself (exactly like the one-line command)
   workstation  always enroll from this workstation
 A host that cannot reach the portal is still installed, but shows "offline" until its route to the portal is
@@ -53,7 +53,7 @@ except ImportError:  # pragma: no cover - message for the operator
 
 TOOL_VERSION = "1.0.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENT_FILES = ("baakruddho-agent.py", "baakruddho-agent.service", "uninstall.sh")
+AGENT_FILES = ("nirbaak-agent.py", "NirBAAK-agent.service", "uninstall.sh")
 REMOTE_SCRIPT = os.path.join(HERE, "remote-setup.sh")
 KNOWN_HOSTS = os.path.join(HERE, "known_hosts.baak")
 log = logging.getLogger("baak-bulk")
@@ -353,7 +353,7 @@ class Job:
                 agent_id, agent_key = resp["agent_id"], resp["agent_key"]
                 s["save_state"](self.name, {"ip": self.ip, "agent_id": agent_id, "agent_key": agent_key,
                                             "at": utcnow().isoformat(timespec="seconds")})
-            conf = {"url": s["agent_url"], "ca_file": "/etc/baakruddho/portal-ca.crt" if s["ca_pem"] else "",
+            conf = {"url": s["agent_url"], "ca_file": "/etc/nirbaak/portal-ca.crt" if s["ca_pem"] else "",
                     "insecure": False, "agent_id": agent_id, "agent_key": agent_key}
             self.put(self.dir + "/agent.conf", json.dumps(conf, indent=1).encode())
             self.sudo("conf", self.dir, timeout=60)
@@ -530,7 +530,7 @@ def main():
             files = {f: portal.get(f"/agent/files/{f}") for f in AGENT_FILES}
         else:
             sys.exit(str(exc))
-    m = re.search(rb'^VERSION = "([^"]+)"', files["baakruddho-agent.py"], re.M)
+    m = re.search(rb'^VERSION = "([^"]+)"', files["nirbaak-agent.py"], re.M)
     agent_version = m.group(1).decode() if m else ""
     ca_pem, public_url, script = "", "", ""
     for h in hosts:  # check every token (read-only: it is used up only by enrolling)

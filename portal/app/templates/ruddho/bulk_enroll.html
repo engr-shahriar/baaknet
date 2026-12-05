@@ -50,7 +50,7 @@ installs the agent and enrolls it. The hosts do not need to reach the portal dur
 <ol class="ps-3 mb-2">
   <li>Once: install Python 3 and run <code>run-windows.bat</code> (or <code>py -m pip install -r requirements.txt</code>) in <code>tools\ruddho-bulk-agent</code>.</li>
   <li>Test first (installs nothing, uses no token):
-<pre class="mb-1 bg-body-tertiary p-2 rounded small" style="white-space:pre-wrap">py baak-bulk-agent.py --portal {{ public_url }} --tokens baak-ruddho-enrollment-….csv --user YOURUSER --ports 78,22 --check</pre></li>
+<pre class="mb-1 bg-body-tertiary p-2 rounded small" style="white-space:pre-wrap">py baak-bulk-agent.py --portal {{ public_url }} --tokens nirbaak-enrollment-….csv --user YOURUSER --ports 78,22 --check</pre></li>
   <li>Install: the same command without <code>--check</code>.</li>
 </ol>
 <p class="mb-1">The CSV is a secret: anyone holding it can enroll a machine as one of these hosts for {{ ttl }} h. Delete it after the run.</p>

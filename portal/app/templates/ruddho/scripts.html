@@ -17,7 +17,9 @@
   <div class="col-md-4"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" value="{{ edit.name }}" placeholder="e.g. Disk usage"></div>
   <div class="col-md-6"><label class="form-label small">Description</label><input name="description" class="form-control form-control-sm" maxlength="255" value="{{ edit.description }}" placeholder="what it shows or does"></div>
   <div class="col-md-2"><label class="form-label small">Stop after</label><select name="timeout" class="form-select form-select-sm">{% for t in timeouts %}<option value="{{ t }}" {% if t == edit.timeout %}selected{% endif %}>{{ t }} s</option>{% endfor %}</select></div>
-  <div class="col-12"><label class="form-label small">Script</label><textarea name="body" rows="12" class="form-control form-control-sm font-monospace" required maxlength="60000" spellcheck="false" placeholder="df -h&#10;free -m&#10;uptime">{{ edit.body }}</textarea></div>
+  <div class="col-12"><div class="d-flex justify-content-between align-items-end mb-1"><label class="form-label small mb-0">Script</label>
+    <label class="btn btn-sm btn-outline-secondary mb-0" title="Fill the script from a .sh, .txt, .md, .py... file on your computer"><i class="bi bi-folder2-open"></i> Load from file…<input type="file" id="scriptFile" hidden></label></div>
+    <textarea id="scriptBody" name="body" rows="12" class="form-control form-control-sm font-monospace" required maxlength="60000" spellcheck="false" placeholder="df -h&#10;free -m&#10;uptime">{{ edit.body }}</textarea></div>
 </div>
 <div class="card-footer d-flex gap-2 justify-content-end">
   <a class="btn btn-outline-secondary btn-sm me-auto" href="/ruddho/scripts">Back</a>
@@ -25,6 +27,19 @@
   <button name="action" value="delete" class="btn btn-outline-danger btn-sm" formnovalidate onclick="return confirm('Delete this script?')"><i class="bi bi-trash"></i> Delete</button>{% endif %}
   <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
 </div></form>
+<script>
+document.getElementById('scriptFile').addEventListener('change', function () {
+  const f = this.files[0]; if (!f) return;
+  f.text().then(function (t) {
+    t = t.replace(/\r\n?/g, '\n');
+    if (/\.(md|markdown)$/i.test(f.name)) { const m = t.match(/^```[^\n]*\n([\s\S]*?)^```/m); if (m) t = m[1]; }
+    document.getElementById('scriptBody').value = t.replace(/\n+$/, '');
+    const name = document.querySelector('input[name=name]');
+    if (!name.value) name.value = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9 ._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 64);
+  });
+  this.value = '';
+});
+</script>
 {% endif %}
 {% if run_hosts is defined and scripts %}
 <form method="post" action="/ruddho/scripts/run" class="card mb-3" id="runForm">{{ csrf_field() }}

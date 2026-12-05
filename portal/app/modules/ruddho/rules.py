@@ -386,7 +386,7 @@ def expected_save(host, desired: dict | None = None) -> str:
     if not order:
         head.append("# The agent has not reported a ruleset yet: only the Baak Songjom part is shown.")
     portal_top = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP} ")
-                  and "Baak SAL portal" in l]
+                  and ("Baak SHOILI portal" in l or "Baak SAL portal" in l)]
     portal_out = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP_OUT} ")]
     for t in tables.values():  # strip everything managed
         t["decl"] = [d for d in t["decl"] if not d.startswith(":BR_")]
@@ -413,10 +413,10 @@ def expected_save(host, desired: dict | None = None) -> str:
             rules.append(line)
 
     b = desired.get("baseline") or {}
-    tag = '-m comment --comment "Baak Ruddho baseline"'
+    tag = '-m comment --comment "Baak Songjom baseline"'
     no_live = not order
     # portal allow rules: copied from the live ruleset (the agent resolves the portal IP itself)
-    top = portal_top[:] or ([f'-A {BASE_TOP} -s <portal IP> -m comment --comment "Baak SAL portal" -j ACCEPT']
+    top = portal_top[:] or ([f'-A {BASE_TOP} -s <portal IP> -m comment --comment "Baak SHOILI portal" -j ACCEPT']
                             if no_live else [])
     if b.get("loopback"):
         top.append(f"-A {BASE_TOP} -i lo {tag} -j ACCEPT")
@@ -429,7 +429,7 @@ def expected_save(host, desired: dict | None = None) -> str:
     f["decl"].append(f":{BASE_TOP} - [0:0]")
     body.setdefault("filter", []).extend(top)
     out_rules = portal_out or ([f'-A {BASE_TOP_OUT} -d <portal IP> -p tcp -m tcp --dport <portal port> '
-                                f'-m comment --comment "Baak SAL portal" -j ACCEPT'] if no_live else [])
+                                f'-m comment --comment "Baak SHOILI portal" -j ACCEPT'] if no_live else [])
     if out_rules:
         f["decl"].append(f":{BASE_TOP_OUT} - [0:0]")
         body["filter"].extend(out_rules)
@@ -447,7 +447,7 @@ def expected_save(host, desired: dict | None = None) -> str:
             r.split()[1] == "INPUT" and CATCHALL_RE.match(r) for r in f["rules"])
         if mode == "always" or not own_drop:
             f["decl"].append(f":{BASE_END} - [0:0]")
-            body["filter"].append(f'-A {BASE_END} -m comment --comment "Baak Ruddho default DROP" -j DROP')
+            body["filter"].append(f'-A {BASE_END} -m comment --comment "Baak Songjom default DROP" -j DROP')
             f["rules"].append(f"-A INPUT -j {BASE_END}")
     out = head[:]
     for name in order:

@@ -63,7 +63,7 @@ For a complete server backup (database dump + <code>.env</code> + certificates) 
   <li><b>Automatic</b>: the worker stores a full backup (with secrets, events and audit of 30 days) every N hours in <code>/opt/baaknet/backups</code> and keeps the newest ones.</li>
   <li><b>CSV</b>: hosts, host groups and policies for spreadsheets (the <i>Import / export</i> button on the <a href="/ruddho/hosts">Hosts</a>, <a href="/ruddho/profiles">Whitelist policies</a> and <a href="/ruddho/access">Host groups</a> pages).</li>
   <li><b>Server backup</b>: <code>sudo /opt/baaknet/backup.sh</code> = MariaDB dump + <code>.env</code> + certificates + stored backups in one <code>.tar.gz</code>; <code>--install-cron</code> runs it nightly. <code>sudo /opt/baaknet/restore.sh FILE</code> restores it (whole server / disaster recovery).</li>
-  <li><b>Agents</b> keep their own last good ruleset at <code>/var/lib/baakruddho/last_good.rules</code> on each host.</li>
+  <li><b>Agents</b> keep their own last good ruleset at <code>/var/lib/nirbaak/last_good.rules</code> on each host.</li>
 </ol></div></div>
 </div>
 </div>

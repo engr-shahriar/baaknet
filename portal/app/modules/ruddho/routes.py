@@ -127,7 +127,7 @@ async def hosts_bulk(request: Request, user: User = Depends(current_user), db: S
             db.delete(h)
         db.commit()
         flash(request, f"{len(hosts)} host(s) deleted: {names}. Uninstall the agent on each with: "
-                       "sudo /opt/baakruddho/uninstall.sh")
+                       "sudo /opt/nirbaak/uninstall.sh")
     elif action in ("group_add", "group_remove"):
         if "ruddho.access.manage" not in perms:
             raise PermissionDenied("Changing host groups needs ruddho.access.manage.")
@@ -708,7 +708,7 @@ async def host_delete(hid: int, request: Request, user: User = Depends(require("
     log(db, request, user, "host.delete", host.name)
     db.delete(host)
     db.commit()
-    flash(request, "Host deleted. Uninstall the agent on it with: sudo /opt/baakruddho/uninstall.sh")
+    flash(request, "Host deleted. Uninstall the agent on it with: sudo /opt/nirbaak/uninstall.sh")
     return back("/ruddho/hosts")
 
 
@@ -1611,13 +1611,13 @@ IMPORT_ORDER = {"scripts": 0, "profiles": 1, "hosts": 2, "groups": 3}   # polici
 async def import_csv_route(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Import one or several CSV files at once (3.21.0: from the hosts / policies / host groups pages).
     All files are imported in one go (policies, then hosts, then groups); a dry run rolls all of them back."""
-    from .csvio import detect_kind, import_csv, read_rows
+    from .csvio import SCRIPT_FILE_EXT, detect_kind, import_csv, import_script_file, read_rows
     data, files = await form_with_files(request, multi=True)
     ret = str(data.get("return_to", ""))
     ret = ret if ret in IMPORT_RETURN else "/ruddho/hosts"
     uploads = files.get("file") or []
     if not uploads:
-        flash(request, "Choose one or more CSV files.", "warning")
+        flash(request, "Choose one or more files.", "warning")
         return back(ret)
     dry = data.get("dry_run") == "on"
     forced = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles", "scripts") else None
@@ -1628,8 +1628,11 @@ async def import_csv_route(request: Request, user: User = Depends(current_user),
             text = blob.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = blob.decode("latin-1")
-        kind = forced or detect_kind(read_rows(text)[0])
-        jobs.append((IMPORT_ORDER.get(kind or "", 9), name, text, kind))
+        if not name.lower().endswith(SCRIPT_FILE_EXT) and forced in (None, "scripts"):
+            kind = "scriptfile"   # 3.22.2: a .sh / .txt / .md ... file is one preset script
+        else:
+            kind = forced or detect_kind(read_rows(text)[0])
+        jobs.append((IMPORT_ORDER.get("scripts" if kind == "scriptfile" else kind or "", 9), name, text, kind))
     results = []
     had_groups = set(db.scalars(select(HostGroup.name)))
     new_groups: set[str] = set()
@@ -1637,7 +1640,8 @@ async def import_csv_route(request: Request, user: User = Depends(current_user),
         if kind == "groups":   # groups a hosts file of this import created count as new for the groups file
             new_groups = set(db.scalars(select(HostGroup.name))) - had_groups
         try:   # import_csv raises only before it writes anything (unknown file type, missing permission)
-            rep = import_csv(text, mode, user, db, kind, new_groups)
+            rep = (import_script_file(name, text, mode, user, db) if kind == "scriptfile"
+                   else import_csv(text, mode, user, db, kind, new_groups))
         except (ValueError, PermissionDenied) as exc:
             results.append({"file": name[:80], "title": f"Not imported: {getattr(exc, 'message', exc)}", "messages": [], "bad": True})
             continue

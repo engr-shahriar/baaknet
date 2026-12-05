@@ -467,9 +467,9 @@ ACTION_HINTS = {
     "managed_tampered": "Someone changed Baak Songjom chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
     "ruleset_changed": "Check that the change (WHO) was intended.",
     "no_drop": "INPUT has no DROP: the host is open. Check WHO and the baseline on the host page.",
-    "agent_stopped": "Start the agent: systemctl start baakruddho-agent",
-    "agent_disabled": "Enable the agent: systemctl enable --now baakruddho-agent",
-    "offline": "Check the host and the agent: systemctl status baakruddho-agent",
+    "agent_stopped": "Start the agent: systemctl start NirBAAK-agent",
+    "agent_disabled": "Enable the agent: systemctl enable --now NirBAAK-agent",
+    "offline": "Check the host and the agent: systemctl status NirBAAK-agent",
     "apply_failed": "Open the host's events for the error; fix the policy and push again.",
     "agent_upgrade_failed": "The agent keeps running its current version. Check the details; upgrade by hand if needed (README section 9).",
 }

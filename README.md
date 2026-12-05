@@ -136,6 +136,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.22.2** | 2026-12-06 | **The agent is now NirBAAK-agent** (agent **1.17.0**): service `NirBAAK-agent`, program `/opt/nirbaak/nirbaak-agent.py`, settings `/etc/nirbaak`, state `/var/lib/nirbaak`. Hosts running `baakruddho-agent` move by themselves after their self-upgrade (§9.1): enrollment, key, pinned certificate and rules are kept; if the new service does not come up, the old one is put back and it retries a day later. Comments on the hosts' managed rules now say *Baak Songjom baseline*, *Baak Songjom default DROP* and *Baak SHOILI portal*. **Preset scripts from files**: Import accepts any `.sh`, `.txt`, `.md`, `.py`... file (one script per file, named after the file; a `.md` gives its first code block), and the script editor has *Load from file*. |
 | **3.22.1** | 2026-12-06 | **Agent 1.16.1**: works with older iptables. Hosts with iptables 1.4.20 / 1.4.21 (CentOS 7 and similar) failed every apply with *iptables -w 5 … Bad argument `5'* and rolled back; the agent now checks once which lock-wait option the host's iptables takes (`-w 5`, `-w`, or none on 1.4.7 and older) and uses it. Agents upgrade themselves; nothing else to do. |
 | **3.22.0** | 2026-12-05 | **New names**: the product is now **Baak SHOILI** (*System Hardening, Orchestration, Inventory & Lifecycle Integration*) and module 1 is **Baak Songjom** (was Baak Ruddho). New login page: বাক **SHOILI** in large letters (the *SECURE, ACCESS & LOG* line is gone), the full name under the logo on one line, and *A Project of BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)* above the time-zone line; navbar, About box, emails and scripts use the new names. Code keys, URLs (`/ruddho/...`), permissions (`ruddho.*`), the agent's service and paths (`baakruddho-agent`, `/etc/baakruddho`) and the iptables comments on the hosts (*Baak Ruddho baseline*, *Baak SAL portal*) stay as they are, so nothing changes on the hosts. **Installer asks which modules to install again** (it stopped in 3.20.0); the WinBox gateway is still not asked (portal setting). **Preset scripts**: a third email choice **one email, comparison table (script x host)** (a row per script, a column per host, each cell the exit code and output, cut at 4,000 characters per cell), and a **List / Compare** switch on the results page. **Preset scripts import / export**: *Import / export* button on the Preset scripts page (all, the shown or the ticked scripts; several files at once; columns `name,description,timeout,script`). **Moving the portal to a new name without losing agents**: agent **1.16.0** learns the portal's other addresses and the coming certificate on every sync, moves to the new address by itself and falls back to the old one; `reconfigure.sh --prepare` announces the change first (§6.2). |
 | **3.21.1** | 2026-12-05 | **CSV import accepts the dates a spreadsheet writes.** A policies file opened and saved in Excel / LibreOffice had its `date` column turned into e.g. `12/5/2026`, and the import refused every row (*Date must be YYYY-MM-DD*). The rule date now also accepts `2026/12/05`, `2026.12.05`, `12/5/2026` (with `/` the month comes first, as Excel writes it), `05-12-2026` and `05.12.2026` (day first), `5-Dec-2026`, `05-Dec-26`, with or without a time after it. An unreadable date names the value in the error. Agent unchanged (1.15.0) |
@@ -183,7 +184,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 | 1.0.1 | 2026-12-01 | `install.sh` waits for the apt lock (Mint update manager / unattended-upgrades) instead of failing |
 | 1.0.0 | 2026-12-01 | First release: portal, Google login + allowlist, RBAC, hosts, whitelist profiles, agent, watchdog, installer |
 
-Check the running versions: see [§18](#18-check-the-version) (portal: the **i** button in the navbar, or `curl -sk https://127.0.0.1:<port>/healthz` on the server; agent: `python3 /opt/baakruddho/baakruddho-agent.py version`).
+Check the running versions: see [§18](#18-check-the-version) (portal: the **i** button in the navbar, or `curl -sk https://127.0.0.1:<port>/healthz` on the server; agent: `python3 /opt/nirbaak/nirbaak-agent.py version`).
 
 ## 3. Architecture and technology stack
 
@@ -194,7 +195,7 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
                     │                                   │   │   └─► guacd (Baakkalap, RDP / VNC gateway) │
                     └───────────────────────────────────┼───┼─────────────┼───────────────────────────────┘
                                                         │   │ SSH / SFTP  │ RDP 3389 / VNC 5900
-        client host: baakruddho-agent (systemd, root) ──┘   └──────►  remote hosts (Baakkalap) ◄──┘
+        client host: NirBAAK-agent (systemd, root) ──┘   └──────►  remote hosts (Baakkalap) ◄──┘
         HTTPS pull every 15 s: status + events up, desired rules down (Baak Songjom)
 ```
 
@@ -285,8 +286,9 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.22.2**: just run `sudo ./install.sh`. Agents upgrade themselves to **1.17.0** and then move to the service name `NirBAAK-agent` (§9.1); each host reports *agent_renamed* in its events. From now on use `systemctl status NirBAAK-agent` and `journalctl -u NirBAAK-agent`. If you use the Windows bulk installer, use the copy from this release (`tools/ruddho-bulk-agent`).
 - **3.22.1**: just run `sudo ./install.sh`. Agents upgrade themselves to **1.16.1**; a host that kept failing with *Bad argument `5'* applies its rules after that (press *Push* on it if you do not want to wait for the next change).
-- **3.22.0**: run `sudo ./install.sh`; it asks which modules to install again (Enter keeps the current ones). Two columns are added at start (`email_outbox.html`, `br_script_runs.email_mode`). Agents upgrade themselves to **1.16.0**; let them do that before you ever change the portal's name (§6.2). The agent service is still `baakruddho-agent` and its files stay under `/opt/baakruddho` and `/etc/baakruddho`. Ctrl+F5 once (new logo and login page). The Android app keeps working unchanged; it still shows its old name until its next build.
+- **3.22.0**: run `sudo ./install.sh`; it asks which modules to install again (Enter keeps the current ones). Two columns are added at start (`email_outbox.html`, `br_script_runs.email_mode`). Agents upgrade themselves to **1.16.0**; let them do that before you ever change the portal's name (§6.2). The agent service was still `baakruddho-agent` in 3.22.0 (renamed to `NirBAAK-agent` in 3.22.2). Ctrl+F5 once (new logo and login page). The Android app keeps working unchanged; it still shows its old name until its next build.
 - **3.21.1**: just run `sudo ./install.sh`. No database or agent change.
 - **3.21.0**: just run `sudo ./install.sh`. One table (`br_geo_lists`) and one column (`br_profile_rules.src_geo`) are added at start. Agents upgrade themselves to **1.15.0**. Only hosts that will get GeoIP rules need `ipset`: `apt-get install -y ipset` (Debian/Ubuntu/Mint) or `yum install -y ipset` (CentOS/Issabel/RHEL); you can push that as a preset script to many hosts at once. The portal server must reach the GeoIP list address (default `https://www.ipdeny.com`) over HTTPS, or upload the lists on the GeoIP countries page. Ctrl+F5 once.
 - **3.20.0**: just run `sudo ./install.sh` (no module question any more). All modules are installed; ones this server did not run before stay switched off: switch them on under **Settings → Modules** if you want them. Agents upgrade themselves to **1.14.0**; CPU / memory / storage appear on the host page after their next sync. Ctrl+F5 once.
@@ -361,25 +363,25 @@ sudo /opt/baaknet/letsencrypt.sh --email you@bol-online.com --method dns
 
 **C. Keep the self-signed certificate and trust it on your PCs** (no network change; only for your own computers):
 - Download it: `https://voicecloud.bol-online.com:14135/portal-cert.crt`.
-- Windows (Chrome / Edge): double-click the file → *Install Certificate* → *Local Machine* → *Place all certificates in* → **Trusted Root Certification Authorities**, or as admin: `certutil -addstore -f Root baak-sal-portal.crt`. Restart the browser.
-- Linux Mint (Chrome): `certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n baak-sal -i baak-sal-portal.crt` (package `libnss3-tools`); Firefox: Settings → Certificates → Import. The name in the address bar must be one of the certificate's names (`reconfigure.sh --extra-san` adds more).
+- Windows (Chrome / Edge): double-click the file → *Install Certificate* → *Local Machine* → *Place all certificates in* → **Trusted Root Certification Authorities**, or as admin: `certutil -addstore -f Root baak-shoili-portal.crt`. Restart the browser.
+- Linux Mint (Chrome): `certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n baak-shoili -i baak-shoili-portal.crt` (package `libnss3-tools`); Firefox: Settings → Certificates → Import. The name in the address bar must be one of the certificate's names (`reconfigure.sh --extra-san` adds more).
 
 ### 6.2 Change the server's domain later without losing the agents (3.22.0)
 
-Agents only ever connect **out** to the portal: they keep its address in `/etc/baakruddho/agent.conf` (`url`) and, with the self-signed certificate, trust exactly the certificate in `/etc/baakruddho/portal-ca.crt`. A new name usually means a new certificate, which an agent would refuse. Agent **1.16.0** handles this when you move in two steps:
+Agents only ever connect **out** to the portal: they keep its address in `/etc/nirbaak/agent.conf` (`url`) and, with the self-signed certificate, trust exactly the certificate in `/etc/nirbaak/portal-ca.crt`. A new name usually means a new certificate, which an agent would refuse. Agent **1.16.0** handles this when you move in two steps:
 
 1. Check every host shows agent **1.16.0** on the Hosts page (they upgrade themselves; filter the *Agent* column).
 2. **Announce** the move (nothing changes for users yet):
    ```bash
    cd ~/baaknet && sudo ./reconfigure.sh --domain NEW.bol-online.com --public-port 14135 --extra-san 10.1.1.138 --prepare
    ```
-   This makes the coming self-signed certificate (`/opt/baaknet/certs/portal-next.crt`, for the new name **and the old one** and `--extra-san`) and puts the new address in `.env` as `BAAKNET_AGENT_URLS`. On their next sync (≈ 15 s) agents add the coming certificate to `portal-ca.crt` (event **portal_trust_updated**) and remember the new address as a fallback. Check on a host: `grep -c BEGIN /etc/baakruddho/portal-ca.crt` gives `2`.
+   This makes the coming self-signed certificate (`/opt/baaknet/certs/portal-next.crt`, for the new name **and the old one** and `--extra-san`) and puts the new address in `.env` as `BAAKNET_AGENT_URLS`. On their next sync (≈ 15 s) agents add the coming certificate to `portal-ca.crt` (event **portal_trust_updated**) and remember the new address as a fallback. Check on a host: `grep -c BEGIN /etc/nirbaak/portal-ca.crt` gives `2`.
 3. Point the new name at the server (DNS / NAT), then **switch**:
    ```bash
    sudo ./reconfigure.sh --domain NEW.bol-online.com --public-port 14135 --extra-san 10.1.1.138
    ```
    The portal now uses the prepared certificate and the new URL; the old URL becomes the agents' fallback (`BAAKNET_AGENT_URLS`). Each agent checks the new address (`/healthz`) and moves to it (event **portal_address_changed**, `agent.conf` updated), and re-applies its baseline so the new portal IP is allowed. If the new address is not reachable from a host yet, the agent keeps using the old one (it still works, the certificate covers both names) and tries again every 5 minutes. If the old address stops working first, the agent moves to the new one on its next failed sync.
-4. When every host shows the new address (`grep url /etc/baakruddho/agent.conf`), you can retire the old name. Keep `BAAKNET_AGENT_URLS` as it is, or remove the line from `/opt/baaknet/.env` and run `cd /opt/baaknet && sudo docker compose up -d portal`.
+4. When every host shows the new address (`grep url /etc/nirbaak/agent.conf`), you can retire the old name. Keep `BAAKNET_AGENT_URLS` as it is, or remove the line from `/opt/baaknet/.env` and run `cd /opt/baaknet && sudo docker compose up -d portal`.
 
 With **your own or a Let's Encrypt certificate** for the new name (`--cert/--key`, or `letsencrypt.sh` afterwards), agents 1.10.0+ already switch to the OS certificate store by themselves (§6.1); step 2 then only announces the address. Google sign-in: add the new redirect URI that `reconfigure.sh` prints. Agents older than 1.16.0 and hosts that were offline during step 2 need *Re-enroll agent* after the switch.
 
@@ -428,7 +430,7 @@ In the portal:
    ```bash
    curl -fsSLk 'https://voicecloud.bol-online.com:14135/agent/install.sh?token=…' | sudo bash
    ```
-   This installs `python3`, `iptables` and `curl` if missing. It **pins the portal certificate** to `/etc/baakruddho/portal-ca.crt`, enrolls the agent, and starts the `baakruddho-agent` service. The `-k` is only for that first download from a self-signed portal.
+   This installs `python3`, `iptables` and `curl` if missing. It **pins the portal certificate** to `/etc/nirbaak/portal-ca.crt`, enrolls the agent, and starts the `NirBAAK-agent` service. The `-k` is only for that first download from a self-signed portal.
 3. The host turns **online**. On its page:
    - Review the **Baseline**, and make sure SSH is whitelisted before you enable the default DROP.
    - Tick policies and click **Apply selected policies**.
@@ -437,16 +439,16 @@ Client files:
 
 | Path | What it is |
 |---|---|
-| `baakruddho-agent` | **the systemd service** of the agent (name kept since 1.0; module 1 is called Baak Songjom in the portal since 3.22.0): `systemctl status baakruddho-agent`, `systemctl restart baakruddho-agent`, `journalctl -u baakruddho-agent -f`. Unit file `/etc/systemd/system/baakruddho-agent.service` |
-| `/opt/baakruddho/baakruddho-agent.py` | the agent |
-| `/opt/baakruddho/uninstall.sh` | the uninstaller |
-| `/etc/baakruddho/agent.conf` | portal URL, agent id and key (mode 600); since 1.16.0 also `urls` (the portal's other addresses, §6.2) |
-| `/etc/baakruddho/portal-ca.crt` | pinned portal certificate (two during a move, §6.2) |
-| `/var/lib/baakruddho/state.json` | revision, cached desired state, queued events |
-| `/var/lib/baakruddho/last_good.rules` | last good iptables snapshot, used by auto-restore |
-| `/var/lib/baakruddho/last_seen.rules` | baseline used to diff outside changes |
+| `NirBAAK-agent` | **the systemd service** of the agent (since 3.22.2 / agent 1.17.0; before that `baakruddho-agent`, which moves itself, §9.1): `systemctl status NirBAAK-agent`, `systemctl restart NirBAAK-agent`, `journalctl -u NirBAAK-agent -f`. Unit file `/etc/systemd/system/NirBAAK-agent.service` |
+| `/opt/nirbaak/nirbaak-agent.py` | the agent |
+| `/opt/nirbaak/uninstall.sh` | the uninstaller |
+| `/etc/nirbaak/agent.conf` | portal URL, agent id and key (mode 600); since 1.16.0 also `urls` (the portal's other addresses, §6.2) |
+| `/etc/nirbaak/portal-ca.crt` | pinned portal certificate (two during a move, §6.2) |
+| `/var/lib/nirbaak/state.json` | revision, cached desired state, queued events |
+| `/var/lib/nirbaak/last_good.rules` | last good iptables snapshot, used by auto-restore |
+| `/var/lib/nirbaak/last_seen.rules` | baseline used to diff outside changes |
 
-To uninstall: `sudo /opt/baakruddho/uninstall.sh`. Add `--remove-chains` to also delete every `BR_*` chain.
+To uninstall: `sudo /opt/nirbaak/uninstall.sh`. Add `--remove-chains` to also delete every `BR_*` chain.
 
 Many hosts at once (e.g. after a CSV import): use the bulk installer from your workstation, §8.5.
 
@@ -464,7 +466,7 @@ For hosts you can SSH into from your workstation with a sudo account, but where 
 
 So the install works even if a host cannot reach the portal yet. Such a host is reported *installed, offline* and turns online as soon as its route is open. The usual reasons and fixes:
 - **The address is not reachable from the host** (e.g. the NAT name `voicecloud.bol-online.com` only works from outside): give the address the hosts can reach with `--agent-url https://10.1.1.138:14135`. With the self-signed certificate that address must be in it (the installer puts the domain, `localhost` and the server's IP in it; check with `openssl x509 -in /opt/baaknet/certs/portal.crt -noout -ext subjectAltName`, otherwise `reconfigure.sh`).
-- **The host's own iptables drops the portal's replies** (INPUT DROP without a `RELATED,ESTABLISHED` rule) or **OUTPUT is DROP**: add `--open-route`. On such hosts the tool inserts `iptables -I INPUT 1 -s <portal IP> -j ACCEPT` and `iptables -I OUTPUT 1 -d <portal IP> -p tcp --dport <port> -j ACCEPT` (comment *Baak SAL portal (bulk installer)*). They are not saved, the agent's baseline takes over after the first sync. Remove them later with `sudo iptables -D …` (same rule) if you like.
+- **The host's own iptables drops the portal's replies** (INPUT DROP without a `RELATED,ESTABLISHED` rule) or **OUTPUT is DROP**: add `--open-route`. On such hosts the tool inserts `iptables -I INPUT 1 -s <portal IP> -j ACCEPT` and `iptables -I OUTPUT 1 -d <portal IP> -p tcp --dport <port> -j ACCEPT` (comment *Baak SHOILI portal (bulk installer)*). They are not saved, the agent's baseline takes over after the first sync. Remove them later with `sudo iptables -D …` (same rule) if you like.
 - **A firewall between host and portal**: open TCP to the portal port there; the tool cannot fix that.
 
 **Once on the workstation**
@@ -476,7 +478,7 @@ So the install works even if a host cannot reach the portal yet. Such a host is 
 2. Test first (installs nothing, uses no token; shows SSH port, sudo, and whether each host can reach the portal):
    ```bat
    cd E:\NewDocuments20261019\GitProjects\baaknet\tools\ruddho-bulk-agent
-   py baak-bulk-agent.py --portal https://voicecloud.bol-online.com:14135 --tokens baak-ruddho-enrollment-20261203-0900.csv --user shahriar --ports 78,22 --check
+   py baak-bulk-agent.py --portal https://voicecloud.bol-online.com:14135 --tokens nirbaak-enrollment-20261203-0900.csv --user shahriar --ports 78,22 --check
    ```
 3. Install: the same command without `--check` (add `--agent-url …` / `--open-route` if the check said *CANNOT reach the portal*). The tool asks for the SSH password once (used for sudo too; `--ask-sudo` for a different one, `--key file` for a key) and for a confirmation (`-y` skips it).
 4. Look at the summary, the `…-results.csv` and the Hosts page.
@@ -498,35 +500,35 @@ Double-click `run-windows.bat` with no options to be asked for everything. All o
 | `--portal-ca file`, `--portal-insecure` | how this workstation trusts the portal certificate. Without them, a self-signed certificate is shown with its SHA-256 fingerprint once and saved as `portal-ca.crt` after you accept it |
 | `-y`, `-v` | no confirmation; print every line the hosts print |
 
-**What happens on each host** (`remote-setup.sh`, mirrors `agent/install-agent.sh`): log in (first port that answers) → private temp folder `/tmp/baak-bulk.XXXXXX` → `sudo`: install `python3`, `iptables`, `auditd` if missing (needs the host's package repository) → copy the agent, unit and uninstaller to `/opt/baakruddho`, pin the portal certificate → test HTTPS to the portal from the host → enroll (`baakruddho-agent.py enroll` on the host, or the workstation calls `/api/agent/enroll` and writes `/etc/baakruddho/agent.conf`, mode 600) → enable and start `baakruddho-agent` → delete the temp folder. The result is the same as the one-line command.
+**What happens on each host** (`remote-setup.sh`, mirrors `agent/install-agent.sh`): log in (first port that answers) → private temp folder `/tmp/baak-bulk.XXXXXX` → `sudo`: install `python3`, `iptables`, `auditd` if missing (needs the host's package repository) → copy the agent, unit and uninstaller to `/opt/nirbaak`, pin the portal certificate → test HTTPS to the portal from the host → enroll (`nirbaak-agent.py enroll` on the host, or the workstation calls `/api/agent/enroll` and writes `/etc/nirbaak/agent.conf`, mode 600) → enable and start `NirBAAK-agent` → delete the temp folder. The result is the same as the one-line command.
 
-**Statuses in the results**: `installed` (online within a few seconds), `installed, offline` (agent runs, host cannot reach the portal: see above), `installed, service not running` (see `journalctl -u baakruddho-agent` on the host), `skipped` (token expired or used: download a new CSV), `failed` (reason in the *detail* column), `checked` (`--check`).
+**Statuses in the results**: `installed` (online within a few seconds), `installed, offline` (agent runs, host cannot reach the portal: see above), `installed, service not running` (see `journalctl -u NirBAAK-agent` on the host), `skipped` (token expired or used: download a new CSV), `failed` (reason in the *detail* column), `checked` (`--check`).
 
 **Safety**: the SSH password is only held in memory. SSH host keys are remembered in `known_hosts.baak` the first time (your `~/.ssh/known_hosts` is honoured too); a changed key stops that host. If the workstation enrolled a host but the run broke before the agent started, the agent key is kept in `baak-bulk-agent-state.json` and the next run finishes that host without a new token (the file is deleted when nothing is left in it). Generating a new token for a host that already has an agent does not cut it off; the old agent stops only when a new one enrolls. `tools/ruddho-bulk-agent/.gitignore` keeps the CSV, logs, state, `known_hosts.baak` and `portal-ca.crt` out of Git.
 
 ## 9. Client hosts (agent): upgrade
 
-**Automatic (agent 1.9.0 or newer).** Nothing to do. On every sync the portal tells the agent the version and sha256 of the agent program it serves (`/agent/files/baakruddho-agent.py`). When that version is newer and Settings → *Agents upgrade themselves automatically* is on, the agent:
+**Automatic (agent 1.9.0 or newer).** Nothing to do. On every sync the portal tells the agent the version and sha256 of the agent program it serves (`/agent/files/nirbaak-agent.py`). When that version is newer and Settings → *Agents upgrade themselves automatically* is on, the agent:
 
 1. downloads the file over the pinned TLS connection and checks the sha256 the portal sent;
 2. test-runs it (`python3 <new file> version` must print the new version);
-3. keeps the running file as `/opt/baakruddho/baakruddho-agent.py.prev`, puts the new one in place and restarts itself in place (`exec`, same PID, so systemd and the portal see no stop);
+3. keeps the running file as `/opt/nirbaak/nirbaak-agent.py.prev`, puts the new one in place and restarts itself in place (`exec`, same PID, so systemd and the portal see no stop);
 4. reports `agent_upgrading`, then `agent_upgraded` (from X to Y) after its first successful sync.
 
-If the new version fails to start 3 times (systemd restarts it) or fails 3 check cycles in a row, it puts the `.prev` file back, restarts into it and reports `agent_upgrade_failed` (WARNING email). That file is not tried again for 6 hours. A failed download, hash mismatch or test run also gives `agent_upgrade_failed` and the agent keeps running its version. The host page shows *x.y.z available* while an agent is behind. Turn the setting off to upgrade hosts by hand, one at a time. Check a host: `python3 /opt/baakruddho/baakruddho-agent.py version` and `journalctl -u baakruddho-agent | grep -i upgrad`. The systemd unit file is not changed by a self-upgrade (it has not changed since 1.4.0); if a release changes it, the version log says so.
+If the new version fails to start 3 times (systemd restarts it) or fails 3 check cycles in a row, it puts the `.prev` file back, restarts into it and reports `agent_upgrade_failed` (WARNING email). That file is not tried again for 6 hours. A failed download, hash mismatch or test run also gives `agent_upgrade_failed` and the agent keeps running its version. The host page shows *x.y.z available* while an agent is behind. Turn the setting off to upgrade hosts by hand, one at a time. Check a host: `python3 /opt/nirbaak/nirbaak-agent.py version` and `journalctl -u NirBAAK-agent | grep -i upgrad`. The systemd unit file is not changed by a self-upgrade (it has not changed since 1.4.0); if a release changes it, the version log says so.
 
 **Manual (agents older than 1.9.0, or with auto-upgrade off).** After upgrading the portal, run this on each client as root:
 
 ```bash
 PORTAL=https://voicecloud.bol-online.com:14135
-for f in baakruddho-agent.py baakruddho-agent.service; do
-  curl -fsS --cacert /etc/baakruddho/portal-ca.crt $PORTAL/agent/files/$f -o /opt/baakruddho/$f
+for f in nirbaak-agent.py NirBAAK-agent.service; do
+  curl -fsS --cacert /etc/nirbaak/portal-ca.crt $PORTAL/agent/files/$f -o /opt/nirbaak/$f
 done
-install -m 644 /opt/baakruddho/baakruddho-agent.service /etc/systemd/system/baakruddho-agent.service
+install -m 644 /opt/nirbaak/NirBAAK-agent.service /etc/systemd/system/NirBAAK-agent.service
 # optional but recommended (who-did-it): CentOS/Issabel/RHEL: yum install -y audit ; Debian/Ubuntu/Mint: apt-get install -y auditd
 systemctl enable --now auditd 2>/dev/null || true
-systemctl daemon-reload && systemctl restart baakruddho-agent
-python3 /opt/baakruddho/baakruddho-agent.py version
+systemctl daemon-reload && systemctl restart NirBAAK-agent
+python3 /opt/nirbaak/nirbaak-agent.py version
 ```
 
 Note: restarting the agent for the upgrade sends one `agent_stopped` alert (that is the old or new agent reporting the restart) followed by `agent_started`.
@@ -534,6 +536,17 @@ Note: restarting the agent for the upgrade sends one `agent_stopped` alert (that
 ⚠️ From 1.4.0 the agent pulls the per-host **baseline** on its first sync. With the Baseline card on *Auto* (the default) and no DROP in INPUT, the default DROP is added at once. **Before upgrading, make sure the host's profiles allow SSH (your admin IPs + port) and every service source** (SIP trunks, RTP range, web UI), or set the host's Baseline to *Off* first. Open sessions survive through RELATED,ESTABLISHED.
 
 If the portal's address or certificate changed, click **Re-enroll agent** on the host page and run the new install command instead. Enrolling again keeps the host's profiles.
+
+### 9.1 From baakruddho-agent to NirBAAK-agent (3.22.2, agent 1.17.0)
+
+Up to 3.22.1 the agent was installed as service `baakruddho-agent` in `/opt/baakruddho`, `/etc/baakruddho` and `/var/lib/baakruddho`. Since 3.22.2 it is **`NirBAAK-agent`** in `/opt/nirbaak`, `/etc/nirbaak` and `/var/lib/nirbaak`. Nothing to do by hand:
+
+1. The host's agent upgrades itself to 1.17.0 as usual (it still runs as `baakruddho-agent`, with the old folders).
+2. After its next good sync it starts a one-off script outside its own sandbox (`systemd-run`, unit `nirbaak-rename-<time>`), because the service may not write `/etc`. The script copies the program, `agent.conf` (key, portal URL, `urls`) and `portal-ca.crt` and the state to the new folders, installs `/etc/systemd/system/NirBAAK-agent.service`, stops `baakruddho-agent` (reported as *agent_renaming*, not as a stop), starts `NirBAAK-agent` and waits until it really runs.
+3. Then it removes the old service and folders. The new agent reports **agent_renamed** and re-applies the rules (the comments change to the new names; the rules do not).
+4. If `NirBAAK-agent` does not start within 60 s, the script puts `baakruddho-agent` back; the host reports **agent_rename_failed** with the script's log, and tries again a day later.
+
+Check on a host: `systemctl status NirBAAK-agent`, `sudo cat /var/lib/nirbaak/rename.log` (after a failure: `sudo cat /var/lib/baakruddho/rename/rename.log`). To force it right away, run the host's install command again (*Re-enroll agent*): the installer removes the old service after the new enrollment works. Hosts without `systemd-run` keep running as `baakruddho-agent` (the portal still serves the old file names for them).
 
 ## 10. How Baak Songjom works
 
@@ -563,13 +576,13 @@ Urgent events (flush, change, tamper, no DROP, any critical event) are sent to t
    - On error, roll back to the snapshot and report `apply_failed`.
 5. **Auto-restore**: if INPUT has had no catch-all DROP for `drop_grace_minutes` (default 10), the agent restores the **filter table** from `last_good.rules`, so Docker's nat rules aren't touched, re-applies the managed chains, and reports `auto_restored`. If no snapshot exists and the baseline DROP is enabled, it appends the default DROP instead.
 
-**Who did it.** For every change event the agent looks at, in order: auditd records (the agent adds rules with key `baakruddho` that log runs of iptables, iptables-restore, nft, firewall-cmd, ufw, systemctl and service by *interactive* users; the login user is kept even after `sudo su -`), then sudo log lines (journal, `/var/log/secure`, `/var/log/auth.log`), then the users logged in at that moment (`who`). The best match becomes the event's **Who** (shown in the portal and emails); all evidence goes into the details. If auditd is present and has no record, the change was made by a service, cron job or script.
+**Who did it.** For every change event the agent looks at, in order: auditd records (the agent adds rules with key `nirbaak` that log runs of iptables, iptables-restore, nft, firewall-cmd, ufw, systemctl and service by *interactive* users; the login user is kept even after `sudo su -`), then sudo log lines (journal, `/var/log/secure`, `/var/log/auth.log`), then the users logged in at that moment (`who`). The best match becomes the event's **Who** (shown in the portal and emails); all evidence goes into the details. If auditd is present and has no record, the change was made by a service, cron job or script.
 
 **Stop / disable.** On SIGTERM/SIGINT (`systemctl stop`, `kill`) the agent sends `agent_stopped` with who before exiting (8 s timeout). During shutdown/reboot the same event is a warning. `systemctl disable`/`mask` is detected within a minute (`agent_disabled`). `kill -9` or a crash cannot be reported by the agent: the portal marks the host `offline` after *offline_minutes* (default 3).
 
 **ifconfig, route -n, ping -4 (3.9.0).** The host page has a button for each. *ifconfig* and *route -n* work like *iptables -nvL*: opening the page marks the view as wanted (`hosts.diag_wanted_json`), the next sync answer carries `want_diag: ["ifconfig"]`, the agent (1.11.0+) runs `ifconfig -a` (fallback `ip addr show`) or `route -n` (fallback `ip route show`, `netstat -rn`) and sends the text in its following sync (`diag`), the portal keeps the last copy per view in `hosts.diag_json` with the time, and the page reloads by itself. A copy younger than 10 s is shown without asking again. *ping -4* is not run on the host: the portal asks the `sysmon` container (root, host network) to send 4 ICMP echoes to the host's IP, so it shows whether the Baak SHOILI server reaches the host. **Baakkalap buttons**: the strip *Baakkalap:* on the host page looks up the Baakkalap host with the same address (same name first when several share it) and shows a button per protocol you may open there (`/sutra/console?host=<id>&protocol=<p>`, new tab).
 
-**Run command (3.10.0).** *Run command* on the host page (permission `ruddho.hosts.command` and manage access to the host) stores the command in `br_host_commands` and writes the audit log and a host event `command`. The next sync answer hands it to the agent once (`run_commands`, marked `sent_at`, never handed out twice); only commands younger than 10 minutes are handed out, so a host that comes back online later does not run old commands. The agent (1.12.0+) runs it in a background thread with `/bin/sh -c` as root, a standard `PATH`, no input, its own process group (killed at the timeout), and sends exit code and output (stdout + stderr, at most 512 KB) with its next sync (`command_results`; a finished command makes that sync happen at once). The page polls `/ruddho/hosts/<id>/command-state/<cid>` and shows the output. States: waiting, running, done (exit code), not picked up (expired), no answer (picked up but no result within timeout + 5 min, e.g. the agent restarted). To forbid commands on one host put `"allow_commands": false` in its `/etc/baakruddho/agent.conf` and restart the agent.
+**Run command (3.10.0).** *Run command* on the host page (permission `ruddho.hosts.command` and manage access to the host) stores the command in `br_host_commands` and writes the audit log and a host event `command`. The next sync answer hands it to the agent once (`run_commands`, marked `sent_at`, never handed out twice); only commands younger than 10 minutes are handed out, so a host that comes back online later does not run old commands. The agent (1.12.0+) runs it in a background thread with `/bin/sh -c` as root, a standard `PATH`, no input, its own process group (killed at the timeout), and sends exit code and output (stdout + stderr, at most 512 KB) with its next sync (`command_results`; a finished command makes that sync happen at once). The page polls `/ruddho/hosts/<id>/command-state/<cid>` and shows the output. States: waiting, running, done (exit code), not picked up (expired), no answer (picked up but no result within timeout + 5 min, e.g. the agent restarted). To forbid commands on one host put `"allow_commands": false` in its `/etc/nirbaak/agent.conf` and restart the agent.
 
 **Preset scripts (3.13.0).** *Baak Songjom → Preset scripts* (`/ruddho/scripts`, table `br_scripts`): users with `ruddho.scripts.manage` add, edit (*Save as new* copies), delete scripts; users with `ruddho.scripts.run` see the list. On a host they may manage, *Run preset script* opens the popup with the script list (description, timeout, *Show the script*) and *Run*. It goes through the same queue as *Run command* (`br_host_commands` with `script_name`, audit `ruddho.host.script`, host event `script`, agent 1.12.0+, 10-minute pickup window). A script that does not start with `#!` runs with `/bin/sh -c`; one that does is written on the host to a private temp file (`mktemp`, mode 700), run with its interpreter and deleted (`script_command()`). Results show in the popup's history; *Run command* lists script runs too, by script name.
 
@@ -577,7 +590,7 @@ Urgent events (flush, change, tamper, no DROP, any critical event) are sent to t
 
 **iptables -nvL.** Opening a host's *iptables -nvL* page asks the agent (1.10.0+) for `iptables -t <table> -nvL --line-numbers` of every table that has rules; it arrives with the agent's next sync (within *agent_poll_seconds*) and the page reloads by itself. For older agents the page is built from the last `iptables-save` (same layout, no counters).
 
-**Portal certificate.** The agent verifies the portal with the certificate pinned at enrollment (`/etc/baakruddho/portal-ca.crt`), or with the OS CA store when the portal has a publicly trusted certificate. When verification fails with one, it tries the other, keeps the one that works (`trust` in `agent.conf`) and reports `portal_cert_changed`. Host names are always verified.
+**Portal certificate.** The agent verifies the portal with the certificate pinned at enrollment (`/etc/nirbaak/portal-ca.crt`), or with the OS CA store when the portal has a publicly trusted certificate. When verification fails with one, it tries the other, keeps the one that works (`trust` in `agent.conf`) and reports `portal_cert_changed`. Host names are always verified.
 
 **Self-upgrade.** After each sync the agent compares the portal's `agent.version` with its own and, when newer and `agent.auto_upgrade` is true, upgrades itself (§9). State key `upgrade` (`from`, `to`, `starts`) tracks a fresh upgrade until the first successful sync; `upgrade_failed` (`sha256`, `at`) blocks retrying the same file for 6 hours.
 
@@ -781,7 +794,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `geoip.py` | 3.21.0 GeoIP: `COUNTRIES` (code → name), `parse_networks()`, `store()`, `download()` (setting `geoip_url`), `used_codes()`, `host_geo(db, host)` ({cc: sha} for the agent), `refresh_due()` (worker). Page `/ruddho/geoip` (+ `/update`, `/upload`, `/settings`) in `routes.py`; `/api/agent/geo` in `agent_api.py`; `rules.py` has `norm_geo()`, `agent_supports_geo()`, `geo_expand()` and leaves geo rules out of `build_desired()` for agents older than 1.15.0 |
 | `approvals.py` | Change approval: `needs_approval()`, `begin_change()` (call **before** a change that reaches a host: opens the request and freezes `Host.held_desired_json`), `record_change()` (call **after**: logs it, or bumps the revision when not held), `submit()` / `approve()` / `reject()`, `auto_submit()` (worker), pages `/ruddho/approvals*`. Any new route that changes host assignments or baseline must call both |
 | `access.py` | `Access(user, db)`: every "may this user see / apply / edit / manage X" question, combining role permissions and `AccessGrant` rows. Use it in every new route |
-| `agent_api.py` | 3.22.0: `portal_info()` → `portal: {urls, ca}` in the sync answer for agents 1.16.0+ (urls = `BAAKNET_PUBLIC_URL` + `BAAKNET_AGENT_URLS`, ca = pinned certificate + `certs/portal-next.crt` from `reconfigure.sh --prepare`). `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync` (adds `agent: {version, sha256, auto_upgrade}` for self-upgrade), `agent_release()` (version + hash of the served agent file, cached by mtime), `agent_outdated(host)`, `listing_pending()` (asks agents 1.10+ for `iptables -nvL`), `_commands_for_agent()` / `command_state()` (3.10.0: `run_commands` out, `command_results` in, `br_host_commands`), `diag_pending()` / `diag_state()` (3.9.0: `want_diag` for agents 1.11+, stores `diag` in `hosts.diag_json`), `cert_is_self_signed()` (pin only a self-signed cert), `/portal-cert.crt`, agent settings, event → email batching |
+| `agent_api.py` | 3.22.2: `AGENT_FILES` maps served names to files (`nirbaak-agent.py`, `NirBAAK-agent.service`, `uninstall.sh`; the old names `baakruddho-agent.py` / `.service` stay served for agents ≤ 1.16 and old bulk installers, the latter from `agent/legacy-baakruddho-agent.service`). 3.22.0: `portal_info()` → `portal: {urls, ca}` in the sync answer for agents 1.16.0+ (urls = `BAAKNET_PUBLIC_URL` + `BAAKNET_AGENT_URLS`, ca = pinned certificate + `certs/portal-next.crt` from `reconfigure.sh --prepare`). `/agent/install.sh` (fills in URL, token and pinned certificate), `/agent/files/*`, `/api/agent/enroll`, `/api/agent/sync` (adds `agent: {version, sha256, auto_upgrade}` for self-upgrade), `agent_release()` (version + hash of the served agent file, cached by mtime), `agent_outdated(host)`, `listing_pending()` (asks agents 1.10+ for `iptables -nvL`), `_commands_for_agent()` / `command_state()` (3.10.0: `run_commands` out, `command_results` in, `br_host_commands`), `diag_pending()` / `diag_state()` (3.9.0: `want_diag` for agents 1.11+, stores `diag` in `hosts.diag_json`), `cert_is_self_signed()` (pin only a self-signed cert), `/portal-cert.crt`, agent settings, event → email batching |
 
 ### 11.3a Module 2: `portal/app/modules/sutra/`
 
@@ -818,10 +831,11 @@ Tables (in `models.py`): `boraddo_numbers` (one row per number somebody has set;
 
 | File | Responsibility |
 |---|---|
-| `baakruddho-agent.py` | Everything client-side. Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync), `iptables_listing()` (-nvL on request), `net_interfaces()` (1.13.0: interfaces except `lo` with state, virtual flag, IPv4, sent in `status.interfaces`), GeoIP (1.15.0): `rule_args()` (one rule per country with `-m set --match-set brgeo_<cc> src`), `geo_codes()`, `geo_ensure()`, `geo_load()` (ipset restore + swap), `geo_cleanup()`, `Agent.geo_sync()` (fetches `/api/agent/geo` when the portal's hash differs), portal move (1.16.0): `Agent._call()` (falls back to the other addresses in `conf["urls"]` on a connection / certificate error, never on an HTTP error), `move_to()`, `portal_info()` (takes `portal: {urls, ca}` from the sync answer, rewrites `portal-ca.crt`, moves to the preferred address when `/healthz` answers), `order_jumps()` (3.10.0: policy jumps in host page order above the drop point), `run_command()` + `Agent.start_command()` (3.10.0: pushed commands in a thread, results in `cmd_results`), `diag_output()` (3.9.0: `DIAG_COMMANDS` ifconfig / route with fallbacks, on request), `Agent._open()` (pinned / system CA trust with automatic switch), `ipt_wait()` (1.16.1: `-w 5`, `-w` or nothing, as the host's iptables accepts), **self-upgrade**: `maybe_upgrade()` (download, sha256, test run, `.prev`, raises `RestartAgent`), `restart_self()` (`os.execv`), `upgrade_guard()` (runs first in `run`, counts starts), `rollback_upgrade()`, `upgrade_done()`. Bump `VERSION` for every agent change: that is what triggers the upgrade on the hosts |
+| `nirbaak-agent.py` | Everything client-side. Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync), `iptables_listing()` (-nvL on request), `net_interfaces()` (1.13.0: interfaces except `lo` with state, virtual flag, IPv4, sent in `status.interfaces`), GeoIP (1.15.0): `rule_args()` (one rule per country with `-m set --match-set brgeo_<cc> src`), `geo_codes()`, `geo_ensure()`, `geo_load()` (ipset restore + swap), `geo_cleanup()`, `Agent.geo_sync()` (fetches `/api/agent/geo` when the portal's hash differs), portal move (1.16.0): `Agent._call()` (falls back to the other addresses in `conf["urls"]` on a connection / certificate error, never on an HTTP error), `move_to()`, `portal_info()` (takes `portal: {urls, ca}` from the sync answer, rewrites `portal-ca.crt`, moves to the preferred address when `/healthz` answers), `order_jumps()` (3.10.0: policy jumps in host page order above the drop point), `run_command()` + `Agent.start_command()` (3.10.0: pushed commands in a thread, results in `cmd_results`), `diag_output()` (3.9.0: `DIAG_COMMANDS` ifconfig / route with fallbacks, on request), `Agent._open()` (pinned / system CA trust with automatic switch), `maybe_rename()` + `RENAME_SCRIPT` (1.17.0: a copy running as `baakruddho-agent` moves itself to `NirBAAK-agent`; `LEGACY` picks the old paths when the program runs from `/opt/baakruddho`), `ipt_wait()` (1.16.1: `-w 5`, `-w` or nothing, as the host's iptables accepts), **self-upgrade**: `maybe_upgrade()` (download, sha256, test run, `.prev`, raises `RestartAgent`), `restart_self()` (`os.execv`), `upgrade_guard()` (runs first in `run`, counts starts), `rollback_upgrade()`, `upgrade_done()`. Bump `VERSION` for every agent change: that is what triggers the upgrade on the hosts |
 | `install-agent.sh` | Template served by the portal: installs dependencies, pins the certificate, enrolls, installs the systemd unit |
-| `baakruddho-agent.service` | systemd unit (`Restart=always`) |
-| `uninstall.sh` | Removes the agent, and the `BR_*` chains with `--remove-chains` |
+| `NirBAAK-agent.service` | systemd unit (`Restart=always`, sandboxed: writes only `/var/lib/nirbaak`, `/etc/nirbaak`, `/run`) |
+| `legacy-baakruddho-agent.service` | The pre-3.22.2 unit, served as `baakruddho-agent.service` to old bulk installers only (the agent then moves itself) |
+| `uninstall.sh` | Removes the agent (`NirBAAK-agent`, and an old `baakruddho-agent`), and the `BR_*` chains with `--remove-chains` |
 
 ### 11.5 Templates and static files (`portal/app/templates`, `static`)
 - `base.html`: the layout (navbar with বাক SHOILI, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
@@ -848,7 +862,7 @@ Tables (in `models.py`): `boraddo_numbers` (one row per number somebody has set;
 - **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
 - **New column**: add it to `models.py` **and** `migrate.ADDED_COLUMNS`.
 - **New module**: add it to `rbac.MODULES` (title, subtitle, icon) and its permissions to `PERMISSIONS` with that module key; create `portal/app/modules/<name>/` (`routes.py`, `access.py`); in `main.py` include the router and `NAV.extend([...])` with `"section": "<name>"` inside `if "<name>" in config.modules`; add the key to `config.modules`' allowed list, to the sidebar loop in `base.html`, to the role page order in `core_routes.py` and to the installer menu (`normalize_modules` in `install.sh`). Tables go in `models.py` with a `<prefix>_` table name. A Settings section of a module goes in `SECTION_MODULE` in `core_routes.py` so it hides with the module.
-- **Agent change**: bump `VERSION` in `baakruddho-agent.py` (agents 1.9.0+ upgrade themselves to it after the portal upgrade), keep it standard-library only and Python 3.6-compatible, and make sure `baakruddho-agent.py version` still works without root (the self-upgrade test-runs it). Never rename `upgrade_guard()` out of the `run` path: it is what rolls back a broken release.
+- **Agent change**: bump `VERSION` in `nirbaak-agent.py` (agents 1.9.0+ upgrade themselves to it after the portal upgrade), keep it standard-library only and Python 3.6-compatible, and make sure `nirbaak-agent.py version` still works without root (the self-upgrade test-runs it). Never rename `upgrade_guard()` out of the `run` path: it is what rolls back a broken release.
 
 ### 11.7 Run locally (Linux Mint or any Linux)
 ```bash
@@ -889,16 +903,17 @@ In the portal: **Firewall events** (per host and global), **Audit log** (Baakkal
 
 **Client host (agent)**
 ```bash
-systemctl status baakruddho-agent                       # the agent's service (name unchanged since 1.0)
-journalctl -u baakruddho-agent -f                       # live log
-journalctl -u baakruddho-agent | grep -E 'portal_(address_changed|trust_updated)'   # 1.16.0: moved to a new portal address / took the new certificate
-sudo grep -E '"(url|urls)"' /etc/baakruddho/agent.conf  # portal address in use and its other addresses
-journalctl -u baakruddho-agent --since "1 hour ago"
-sudo python3 /opt/baakruddho/baakruddho-agent.py status # local inspection + state (JSON)
+systemctl status NirBAAK-agent                       # the agent's service (was baakruddho-agent before 3.22.2)
+sudo cat /var/lib/nirbaak/rename.log                 # how this host moved from baakruddho-agent (3.22.2)
+journalctl -u NirBAAK-agent -f                       # live log
+journalctl -u NirBAAK-agent | grep -E 'portal_(address_changed|trust_updated)'   # 1.16.0: moved to a new portal address / took the new certificate
+sudo grep -E '"(url|urls)"' /etc/nirbaak/agent.conf  # portal address in use and its other addresses
+journalctl -u NirBAAK-agent --since "1 hour ago"
+sudo python3 /opt/nirbaak/nirbaak-agent.py status # local inspection + state (JSON)
 sudo iptables -S ; sudo iptables -nvL --line-numbers    # current rules
 sudo iptables-save | grep -E '^:BR_|BR_'                # only Baak Songjom chains
-sudo ausearch -k baakruddho -ts today -i | tail -40     # who ran iptables/systemctl (auditd)
-sudo auditctl -l | grep baakruddho                      # audit rules the agent installed
+sudo ausearch -k nirbaak -ts today -i | tail -40     # who ran iptables/systemctl (auditd)
+sudo auditctl -l | grep nirbaak                      # audit rules the agent installed
 sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 2>/dev/null | tail   # sudo history
 ```
 
@@ -906,17 +921,18 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 
 | Symptom | Check / fix |
 |---|---|
-| Domain change: agent stays on the old address | It needs agent **1.16.0** (Hosts page, *Agent* column) and the new address must answer from the host: `curl -sv --cacert /etc/baakruddho/portal-ca.crt https://<new-name>:<port>/healthz`. The agent retries every 5 minutes and keeps using the old address meanwhile; `grep urls /etc/baakruddho/agent.conf` should list both (§6.2) |
-| Domain change: host offline with *certificate verify failed* after the switch | The agent never received the new certificate (older than 1.16.0, or offline during `reconfigure.sh --prepare`). Use *Re-enroll agent* on the host page, or copy the portal's `/portal-cert.crt` to `/etc/baakruddho/portal-ca.crt` and `sudo systemctl restart baakruddho-agent` |
+| Domain change: agent stays on the old address | It needs agent **1.16.0** (Hosts page, *Agent* column) and the new address must answer from the host: `curl -sv --cacert /etc/nirbaak/portal-ca.crt https://<new-name>:<port>/healthz`. The agent retries every 5 minutes and keeps using the old address meanwhile; `grep urls /etc/nirbaak/agent.conf` should list both (§6.2) |
+| Domain change: host offline with *certificate verify failed* after the switch | The agent never received the new certificate (older than 1.16.0, or offline during `reconfigure.sh --prepare`). Use *Re-enroll agent* on the host page, or copy the portal's `/portal-cert.crt` to `/etc/nirbaak/portal-ca.crt` and `sudo systemctl restart NirBAAK-agent` |
 | Preset scripts: comparison email is plain text only | The mail client blocks HTML; the text part has the same table. Cells are cut at 4,000 characters (full output on the results page, *Compare* view) |
 | Host: *apply_failed … iptables -w 5 -t filter -S failed: Bad argument `5'* | The host's iptables is 1.4.20 / 1.4.21 (`iptables --version`), whose `-w` takes no seconds. Fixed in agent **1.16.1**: upgrade the portal to 3.22.1; the agent upgrades itself on the next sync (check the *Agent* column), then *Push* |
+| Host shows *agent_rename_failed* | The move to `NirBAAK-agent` did not work; the host keeps running as `baakruddho-agent` and retries a day later. The event has the script's log (also `/var/lib/baakruddho/rename/rename.log`). Common causes: no `systemd-run`, a full disk, or `/etc/nirbaak` already existing from a manual test. Fix the cause, or run the host's install command again (*Re-enroll agent*) |
 | CSV import: *Date '…' is not a date* | The `date` column has something that is not a date. Leave it empty (= today) or use `YYYY-MM-DD`. Since 3.21.1 the formats Excel writes (`12/5/2026`, `05-12-2026`, `5-Dec-26`) are read too |
 | GeoIP: country shows *not downloaded* with a problem like *403 Forbidden* or *timed out* | The portal server cannot reach the list address. Test: `cd /opt/baaknet && docker compose exec portal python3 -c "import urllib.request;print(len(urllib.request.urlopen('https://www.ipdeny.com/ipblocks/data/aggregated/bd-aggregated.zone').read()))"`. Allow HTTPS out from the server, set another address on the GeoIP countries page, or upload the list there |
 | GeoIP: host shows *apply_failed: GeoIP rules need the 'ipset' program* | Install it on the host (`apt-get install -y ipset` / `yum install -y ipset`) and press *Push*. Check the sets: `ipset list -n` and `ipset list brgeo_bd | head` |
 | GeoIP: rule is on the host but traffic from the country is dropped | `ipset list brgeo_<cc> | grep entries` shows 0: the list is not loaded yet (see the GeoIP countries page and events `geoip_failed`). Check the source address is in the list: `ipset test brgeo_bd 103.4.145.10` |
 | Bulk installer: *SSH failed (78: … timed out; 22: login refused …)* | Each port tried is listed with its error. *timed out / Unable to connect*: wrong port or the host's firewall does not allow your workstation on it. *login refused*: user / password (or `PasswordAuthentication no` on that host: use `--key`) |
 | Bulk installer: *sudo refused* | The user is not in sudoers on that host, or the sudo password differs from the SSH one (`--ask-sudo`). Hosts with `requiretty` are handled automatically |
-| Bulk installer: *installed, offline* / *host CANNOT reach the portal* | The agent runs but cannot pull from the portal. Test on the host: `curl -sv --cacert /etc/baakruddho/portal-ca.crt https://<portal>:<port>/healthz`. Wrong address → run again for those hosts with `--agent-url` (or fix `url` in `/etc/baakruddho/agent.conf` and `sudo systemctl restart baakruddho-agent`); dropped by the host's iptables → `--open-route`; *hostname mismatch* → the address is not in the portal certificate (§8.5) |
+| Bulk installer: *installed, offline* / *host CANNOT reach the portal* | The agent runs but cannot pull from the portal. Test on the host: `curl -sv --cacert /etc/nirbaak/portal-ca.crt https://<portal>:<port>/healthz`. Wrong address → run again for those hosts with `--agent-url` (or fix `url` in `/etc/nirbaak/agent.conf` and `sudo systemctl restart NirBAAK-agent`); dropped by the host's iptables → `--open-route`; *hostname mismatch* → the address is not in the portal certificate (§8.5) |
 | Bulk installer: *skipped: token invalid, expired or already used* | Tokens last 24 h and work once. Download a fresh CSV on *Bulk enrollment* (tick those hosts). A host that shows *online* is already done |
 | Bulk installer: *SSH host key … CHANGED* | The host was reinstalled or something sits in between. If you trust it, delete its line from `tools/ruddho-bulk-agent/known_hosts.baak` (and `~/.ssh/known_hosts`) |
 | Bulk installer: *portal certificate is not trusted* | Accept the fingerprint when asked (compare with `sudo openssl x509 -in /opt/baaknet/certs/portal.crt -noout -fingerprint -sha256`), or download `<portal>/portal-cert.crt` and pass `--portal-ca` |
@@ -950,15 +966,15 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | A change is not reaching the host / host shows *Change request #n* | The user's role needs approval (§10.8). Open the request: *Submit for approval*, then an approver approves. Pending requests are listed under *Approvals* |
 | Approvers get no approval email | `mail-test` (above); check the role's approver lines resolve to users with real emails (local `@local` accounts get none); without matches the superadmins are emailed |
 | Host page: *N rule(s) with an in/out interface are not applied* | The agent is older than 1.7.0. Upgrade it (§9) |
-| Host page shows *x.y.z available* and the agent does not upgrade | Agents older than 1.9.0 cannot upgrade themselves: upgrade once by hand (§9). Otherwise check Settings → *Agents upgrade themselves automatically*, the host's events for `agent_upgrade_failed` (reason in the details) and `journalctl -u baakruddho-agent \| grep -i upgrad`. A failed file is retried after 6 hours, or at once after `systemctl restart baakruddho-agent` once the cause is fixed |
-| `agent_upgrade_failed`: *did not work here; rolled back* | The new agent crashed on this host and the previous one was put back. Send `journalctl -u baakruddho-agent --since -1h` to the developer. The broken file is not retried for 6 hours |
+| Host page shows *x.y.z available* and the agent does not upgrade | Agents older than 1.9.0 cannot upgrade themselves: upgrade once by hand (§9). Otherwise check Settings → *Agents upgrade themselves automatically*, the host's events for `agent_upgrade_failed` (reason in the details) and `journalctl -u NirBAAK-agent \| grep -i upgrad`. A failed file is retried after 6 hours, or at once after `systemctl restart NirBAAK-agent` once the cause is fixed |
+| `agent_upgrade_failed`: *did not work here; rolled back* | The new agent crashed on this host and the previous one was put back. Send `journalctl -u NirBAAK-agent --since -1h` to the developer. The broken file is not retried for 6 hours |
 | Browser: *Not secure* / `NET::ERR_CERT_AUTHORITY_INVALID` | Self-signed certificate. Get a trusted one with `letsencrypt.sh` or trust the portal certificate on your PCs (§6.1) |
 | `letsencrypt.sh`: *Timeout during connect (likely firewall problem)* / *Connection refused* on port 80 | Let's Encrypt could not reach `http://<name>/.well-known/...`: public TCP 80 is not forwarded to this server. Ask for the forward, or use `--method dns` |
 | `letsencrypt.sh`: *port 80 is in use* | Another web server listens on 80 here; stop it while issuing or use `--method dns` |
 | Agents offline / `CERTIFICATE_VERIFY_FAILED` after changing the certificate | The agent is older than 1.10.0 (cannot follow a certificate change), or the host's CA bundle is too old for Let's Encrypt (`yum update ca-certificates` / `apt-get install --only-upgrade ca-certificates`). Re-enroll, or `sudo /opt/baaknet/letsencrypt.sh --revert` |
 | The popup on the host page stays empty | A reverse proxy in front of the portal sends `X-Frame-Options: DENY` or a CSP `frame-ancestors 'none'`; allow same-origin framing (the bundled nginx does not add it). Ctrl+click the button to open the tool in a new tab meanwhile |
 | *Run command* stays at *waiting for the agent* | The agent is offline or older than 1.12.0; after 10 minutes the command is dropped (*not picked up*) and never runs. *no answer from the agent*: it was picked up but no result came (agent restarted while running it); check on the host |
-| Run command says *refused: allow_commands is false* | That host's `/etc/baakruddho/agent.conf` forbids commands on purpose |
+| Run command says *refused: allow_commands is false* | That host's `/etc/nirbaak/agent.conf` forbids commands on purpose |
 | *ifconfig* / *route -n* page keeps "Asking the agent…" | The agent is offline or older than 1.11.0 (it upgrades itself within a poll interval when *Agents upgrade themselves* is on). The last copy stays visible with the time it was taken |
 | *ping -4* says the server monitor is not running, or every packet is lost | `sudo docker compose up -d sysmon`; 100% loss means the Baak SHOILI server does not reach the host (routing, or the host drops ICMP: ping is answered by the host's INPUT chain like any other packet) |
 | *iptables -nvL* page keeps "Asking the agent…" | The agent is offline or older than 1.10.0; the page then shows the copy built from iptables-save (no counters) |
@@ -969,16 +985,16 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | A user sees no hosts | They need a role with `ruddho.hosts.view`, or an access grant (*Host groups & access*) that matches their email, domain or role |
 | Agent install: *invalid or expired enrollment token* | Tokens are one-time and last 24 hours. Generate a new one with **Re-enroll agent** |
 | Agent: `CERTIFICATE_VERIFY_FAILED` | The portal certificate changed (`reconfigure.sh`). Re-enroll the agent |
-| Host has profile chains but no `BR_BASE_TOP_IN` / `BR_BASE_END_IN` (no RELATED,ESTABLISHED, no default DROP) | The agent or the portal is older than 1.2.0. Upgrade the portal (§5), then the agent (§9), and check `python3 /opt/baakruddho/baakruddho-agent.py version`. Then check the Baseline card on the host page |
+| Host has profile chains but no `BR_BASE_TOP_IN` / `BR_BASE_END_IN` (no RELATED,ESTABLISHED, no default DROP) | The agent or the portal is older than 1.2.0. Upgrade the portal (§5), then the agent (§9), and check `python3 /opt/nirbaak/nirbaak-agent.py version`. Then check the Baseline card on the host page |
 | Alert says *Who: unknown* | Install auditd on the host (`yum install -y audit` or `apt-get install -y auditd`, then `systemctl enable --now auditd` and restart the agent). Changes made from a root shell opened before auditd ran have no login user |
 | No `agent_stopped` email when the agent was stopped | The agent is older than 1.4.0, or it was killed with `kill -9` (then expect `offline` after *offline_minutes*) |
 | Agent behind NAT | Works: the agent only makes outgoing HTTPS calls to the portal, and the portal never connects to the agent. The host only needs to resolve and reach `BAAKNET_PUBLIC_URL`. The host's IP in the portal is a label; the portal sees the NAT's public IP |
-| Agent can't reach portal | `curl -v --cacert /etc/baakruddho/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
-| Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u baakruddho-agent`. It retries every 5 minutes |
+| Agent can't reach portal | `curl -v --cacert /etc/nirbaak/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
+| Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u NirBAAK-agent`. It retries every 5 minutes |
 | `managed_tampered` alerts after another firewall restarts (Issabel, firewalld, ufw reload) | That tool rebuilt iptables and removed `BR_*` chains. Click **Re-apply all** on the host, or enable Settings → *Re-apply Baak Songjom chains automatically* |
 | Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* |
 | Locked out of SSH after enabling the DROP | Use the console, or a session that is still open: `sudo iptables -D INPUT -j BR_BASE_END_IN`. Whitelist your SSH port in a profile, then Save baseline again |
-| Emergency: remove everything on a client | `sudo /opt/baakruddho/uninstall.sh --remove-chains` |
+| Emergency: remove everything on a client | `sudo /opt/nirbaak/uninstall.sh --remove-chains` |
 | A module is missing from the menu | It is switched off: **Administration → Settings → Modules** (superadmin). If it is not listed there it is not installed: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` (installs all). Or the user's roles lack its permissions (Roles → that module's card) |
 | Baakkalap: SSH tab says *Connection closed (1006)* at once, RDP / VNC *Connection failed* | 1. nginx still has the old config: `cd /opt/baaknet && sudo docker compose exec web nginx -T 2>/dev/null \| grep -A4 sutra/ws` must print the WebSocket block; if empty, `sudo docker compose up -d --force-recreate web`. 2. The real error is in `sudo docker compose logs --since 5m portal \| grep -v healthz \| tail -60` (e.g. `PermissionError ... /sutra-logs/...` → `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs`, fixed in 2.0.1). 3. An own reverse proxy / load balancer in front must pass `Upgrade` / `Connection` headers for `/sutra/ws/` (see `nginx/https.conf`). Browser: F12 → Network → *WS* shows the socket's status (101 = open) |
 | Baakkalap: *Warning: no session log, the log folder is not writable* | `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs` (re-running `install.sh` does it too) |
@@ -1020,7 +1036,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 ```bash
 cd /e/NewDocuments20261019/GitProjects/baaknet
 tar -xzf ~/Downloads/baaknet-<version>.tar.gz --strip-components=1 -C .
-git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh backup.sh restore.sh agent/install-agent.sh agent/uninstall.sh agent/baakruddho-agent.py
+git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh backup.sh restore.sh agent/install-agent.sh agent/uninstall.sh agent/nirbaak-agent.py
 git add -A && git commit -m "v<version>" && git push
 ```
 `.gitattributes` keeps LF line endings, so the scripts run on Linux. Keep `git config --global core.autocrlf false`.
@@ -1036,7 +1052,7 @@ git add -A && git commit -m "v<version>" && git push
 8. **Modules are switched by configuration, not by separate images**: every server gets the same code; `BAAKNET_MODULES` decides which routers, menus, permissions, settings and background jobs are active. Data of a switched-off module stays in the database.
 9. Baakkalap keeps live sessions in the portal process (`uvicorn` runs one process), so *Terminate* and the active list see every session. Running several portal processes would need a shared registry.
 10. Saved credentials are for convenience, not a password vault: they are encrypted per user and only usable by their owner through the portal. Anyone with root on the server **and** `.env` could in theory decrypt them, as with any server-side secret.
-7. Install paths stay `/opt/baaknet` (server) and `/opt/baakruddho` (agent) across renames, so existing installs upgrade in place.
+7. The server's install path stays `/opt/baaknet` across renames. The agent moved once, in 3.22.2, from `baakruddho-agent` (`/opt/baakruddho`) to `NirBAAK-agent` (`/opt/nirbaak`), by itself (§9.1).
 
 ## 16. Backup, restore and CSV import / export
 
@@ -1048,7 +1064,7 @@ There are five ways to keep or move data. Pick by what you need:
 | Copy all or part of the portal (settings, users, roles, profiles, hosts...) to a file, or roll back a change | **Portal backup** (Administration → *Backup & restore*) | download, or `/opt/baaknet/backups` |
 | Have a recent copy without thinking about it | **Automatic portal backup** (worker, Settings → *Agent monitoring*) | `/opt/baaknet/backups` |
 | Rebuild the whole server (database, `.env`, certificates) after a disk failure or move to a new machine | **`backup.sh` / `restore.sh`** on the server | `/var/backups/baaknet` (or `--dir`) |
-| A client host must survive without the portal | The **agent** keeps `/var/lib/baakruddho/last_good.rules` | each host |
+| A client host must survive without the portal | The **agent** keeps `/var/lib/nirbaak/last_good.rules` | each host |
 
 Copy backups off the server (NAS, another host) — a backup on the same disk does not survive a disk failure.
 
@@ -1063,6 +1079,7 @@ Permission: what you can see is what you can export. Importing hosts needs `rudd
 | `profiles.csv` | `policy,description,enabled,table,chain,src,src_countries,sport,dst,in_iface,out_iface,protocol,dport,date,reference` | `src_countries` (3.21.0) = GeoIP country codes `BD;SG` (blank = any; files without the column still import). One row per rule; repeat the policy name (column `profile` in older files also works). Same validation as the rule form; a row without `reference` gets `CSV import by <user>`; `in_iface` / `out_iface` blank = any (files without these columns still import). `date` = `YYYY-MM-DD` (empty = today; since 3.21.1 also `12/5/2026`, `05-12-2026`, `5-Dec-2026` as spreadsheets save them). In *update* mode the file's rules replace the profile's rules; hosts receive them by auto-push or *Push* |
 | `scripts.csv` (3.22.0) | `name,description,timeout,script` | Preset scripts. Needs `ruddho.scripts.manage` to import (`ruddho.scripts.run` is enough to export). `timeout` in seconds is set to the nearest allowed value (with a note); `script` is the whole script, line breaks kept inside the quoted cell. *add* skips names that exist, *update* replaces them |
 
+- **Preset scripts from files** (3.22.2): the Import on *Preset scripts* also takes `.sh`, `.txt`, `.md`, `.py`... files: each file is one script named after the file (without extension), described by its first comment line (`.md`: its title), stop after 60 s; a `.md` gives its first ``` code block. Only `.csv` files are read as tables. The script editor has *Load from file* too.
 - **Where** (3.21.0): the **Import / export** button at the top of **Hosts**, **Whitelist policies**, **Host groups & access** and (3.22.0) **Preset scripts** (the separate menu page is gone).
 - **Export**: *All …*, *The rows shown* (what the search box and column filters leave on the page) or *The ticked rows* (tick boxes in the first column; the header box ticks all shown). The number next to each tells how many rows it will export. Direct links also work: `/ruddho/export/hosts.csv?group=<id>`, `/ruddho/export/profiles.csv?ids=3,5`.
 - **Import**: *Import CSV file(s)…* opens a dialog; you can pick **several files at once** (Ctrl/Shift-click), even of different kinds. They are imported together in the order policies → hosts → host groups, so a hosts file can name a policy from the policies file and a groups file can fill a group the hosts file created. Choose *Add new only* or *Add new and update existing*, keep **Dry run** ticked first and read the report (line-by-line errors), then untick and import. The kind is detected from the header; `,` and `;` delimiters (Excel in some locales) and UTF-8 with or without BOM are accepted. A file with errors imports the valid lines and lists the rest.
@@ -1209,7 +1226,7 @@ sudo docker compose images                                            # image ta
 grep -m1 'self.version' /opt/baaknet/portal/app/config.py             # the copied code, even when the stack is down
 cd ~/baaknet && git log -1 --oneline                                  # the checkout you installed from
 ```
-**Agent on a client host**: `python3 /opt/baakruddho/baakruddho-agent.py version` (the portal's Hosts page shows every agent's version as well).
+**Agent on a client host**: `python3 /opt/nirbaak/nirbaak-agent.py version` (the portal's Hosts page shows every agent's version as well).
 
 ## 19. Docker / container operations
 

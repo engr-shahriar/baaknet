@@ -1,0 +1,19 @@
+[Unit]
+Description=NirBAAK agent - Baak SHOILI host agent (Baak Songjom iptables)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/nirbaak/nirbaak-agent.py run
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+# Runs as root: it must manage iptables (and may need to load xt_* kernel modules)
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/nirbaak /etc/nirbaak /run
+
+[Install]
+WantedBy=multi-user.target

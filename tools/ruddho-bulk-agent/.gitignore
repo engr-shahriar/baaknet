@@ -1,5 +1,6 @@
 # secrets and run output of the bulk installer: never commit
 baak-ruddho-enrollment-*.csv
+nirbaak-enrollment-*.csv
 baak-bulk-agent-*.log
 baak-bulk-agent-*-results.csv
 baak-bulk-agent-state.json

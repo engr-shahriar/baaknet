@@ -10,7 +10,7 @@
     <li><a class="dropdown-item" href="/ruddho/export/{{ kind }}.csv" data-csv-export="shown" data-table="{{ table }}"><i class="bi bi-funnel"></i> The rows shown (search / filter) <span class="badge text-bg-secondary" data-n></span></a></li>
     <li><a class="dropdown-item" href="/ruddho/export/{{ kind }}.csv" data-csv-export="ticked" data-table="{{ table }}"><i class="bi bi-check2-square"></i> The ticked rows <span class="badge text-bg-secondary" data-n></span></a></li>
     <li><hr class="dropdown-divider"></li>
-    <li><button class="dropdown-item" type="button" data-bs-toggle="modal" data-bs-target="#csvImport"><i class="bi bi-upload"></i> Import CSV file(s)…</button></li>
+    <li><button class="dropdown-item" type="button" data-bs-toggle="modal" data-bs-target="#csvImport"><i class="bi bi-upload"></i> Import {{ 'CSV or script (.sh, .txt, .md...) file(s)' if kind == 'scripts' else 'CSV file(s)' }}…</button></li>
   </ul>
 </div>
 {% endmacro %}
@@ -18,9 +18,10 @@
 {% macro csv_import_modal(kind, return_to, columns) %}
 <div class="modal fade" id="csvImport" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
 <form method="post" action="/ruddho/import" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ return_to }}">
-  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import CSV</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import {{ 'CSV or script files' if kind == 'scripts' else 'CSV' }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body">
-    <input type="file" name="file" accept=".csv,text/csv" class="form-control mb-1" multiple required>
+    <input type="file" name="file" {% if kind != 'scripts' %}accept=".csv,text/csv" {% endif %}class="form-control mb-1" multiple required>
+    {% if kind == 'scripts' %}<div class="alert alert-info small py-2 mb-2"><b>Script files</b>: pick any <code>.sh</code>, <code>.txt</code>, <code>.md</code>, <code>.py</code>... file; each becomes one preset script named after the file (without the extension), described by its first comment line, stop after 60 s. A <code>.md</code> file gives its first <code>```</code> code block. Only <code>.csv</code> files are read as a table.</div>{% endif %}
     <div class="form-text mb-2">You can pick several files at once (e.g. a policies file, a hosts file and a host groups file). They are imported in one go: scripts and policies first, then hosts, then host groups.</div>
     <div class="row g-2">
       <div class="col-md-4"><label class="form-label small">Files contain</label><select name="kind" class="form-select">

@@ -67,5 +67,5 @@ async def bulk_tokens(request: Request, user: User = Depends(current_user), db: 
     db.commit()
     return Response(buf.getvalue().encode("utf-8"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition":
-                             f'attachment; filename="baak-ruddho-enrollment-{now:%Y%m%d-%H%M}.csv"',
+                             f'attachment; filename="nirbaak-enrollment-{now:%Y%m%d-%H%M}.csv"',
                              "Cache-Control": "no-store"})
