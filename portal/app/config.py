@@ -44,7 +44,7 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SAL"
-        self.version = "3.21.0"
+        self.version = "3.21.1"
         # Installed modules (set up by install.sh): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo.
         # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting
         # (Settings -> Modules, setting "modules_off"); config.modules gives the ones that are on now.

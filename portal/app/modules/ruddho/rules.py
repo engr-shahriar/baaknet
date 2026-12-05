@@ -84,6 +84,39 @@ def clean_reference(value: str) -> str:
     return re.sub(r"\s+", " ", v)[:120]
 
 
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def parse_rule_date(raw: str) -> dt.date:
+    """A rule date as typed or as a spreadsheet saved it (3.21.1): 2026-12-05, 2026/12/05, 2026.12.05, 12/5/2026
+    (Excel, US), 5/12/2026, 05-12-2026, 5-Dec-2026, 05-Dec-26, optionally followed by a time ("12/5/2026 0:00").
+    When both could be the month: with "/" month first (what Excel writes in its default US locale), with "-" or "."
+    day first (05-12-2026 = 5 December)."""
+    v = raw.strip().split(" ")[0].split("T")[0]
+    try:
+        return dt.date.fromisoformat(v)
+    except ValueError:
+        pass
+    parts = [x for x in re.split(r"[-/.]", v) if x]
+    try:
+        if len(parts) == 3:
+            a, b, c = parts
+            if len(a) == 4:                                   # yyyy/mm/dd
+                return dt.date(int(a), int(b), int(c))
+            year = int(c) + (2000 if len(c) <= 2 else 0)
+            if b[:3].lower() in _MONTHS:                       # 5-Dec-2026
+                return dt.date(year, _MONTHS[b[:3].lower()], int(a))
+            if a[:3].lower() in _MONTHS:                       # Dec-5-2026
+                return dt.date(year, _MONTHS[a[:3].lower()], int(b))
+            x, y = int(a), int(b)
+            if x > 12 or (y <= 12 and "/" not in v):           # 25/12/2026, 05-12-2026, 05.12.2026: day first
+                return dt.date(year, y, x)
+            return dt.date(year, x, y)                         # 12/5/2026 or 12/25/2026: month first
+    except ValueError:
+        pass
+    raise RuleError(f"Date '{raw}' is not a date: use YYYY-MM-DD (e.g. 2026-12-05).")
+
+
 def norm_geo(value: str) -> str:
     """Source countries (GeoIP, 3.21.0): ISO two-letter codes, e.g. "BD, SG" -> "BD,SG"; empty = any country."""
     codes = [x for x in re.split(r"[\s,;|]+", (value or "").upper()) if x]
@@ -165,10 +198,7 @@ def validate_rule(form: dict) -> dict:
     if out_iface and chain not in OUT_CHAINS:
         raise RuleError(f"Out interface (-o) cannot be used in {chain}; use it in OUTPUT, FORWARD or POSTROUTING.")
     raw_date = (form.get("rule_date") or "").strip()
-    try:
-        rule_date = dt.date.fromisoformat(raw_date) if raw_date else dt.date.today()
-    except ValueError as exc:
-        raise RuleError("Date must be YYYY-MM-DD.") from exc
+    rule_date = parse_rule_date(raw_date) if raw_date else dt.date.today()
     src_geo = norm_geo(form.get("src_geo", ""))
     if src_geo and chain not in IN_CHAINS:
         raise RuleError(f"Source countries need a chain that sees incoming traffic (INPUT, FORWARD, PREROUTING), not {chain}.")
