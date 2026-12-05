@@ -69,6 +69,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .nb-sub { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 7.5px; letter-spacing: .12em;
   color: #34b3d8; margin-top: 4px; white-space: nowrap; line-height: 1; }
 .navbar .nb-logo:hover { border-color: #34b3d8; }
+.nb-title-big { font-size: 26px; }   /* 3.22.0: SHOILI alone, as high as the old SAL + tagline */
 .brand-bn { font-family: "Noto Sans Bengali", sans-serif; font-weight: 800; color: #ff4d55; font-size: 1.35rem; line-height: 1; vertical-align: -2px; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
 [data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }

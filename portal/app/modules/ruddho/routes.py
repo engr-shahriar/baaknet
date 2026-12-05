@@ -1,4 +1,4 @@
-"""Baak Ruddho web pages: target hosts, whitelist profiles, applying profiles to hosts."""
+"""Baak Songjom web pages: target hosts, whitelist profiles, applying profiles to hosts."""
 from __future__ import annotations
 
 import datetime as dt
@@ -313,7 +313,7 @@ def host_listing_state(hid: int, user: User = Depends(current_user), db: Session
 
 NET_VIEWS = {"ifconfig": ("ifconfig", "ethernet", "Network interfaces of the host (ifconfig -a, or ip addr where ifconfig is not installed)"),
              "route": ("route -n", "signpost-split", "Routing table of the host (route -n, or ip route)"),
-             "ping": ("ping -4", "broadcast", "Ping from the Baak SAL server to the host's IP (4 packets)")}
+             "ping": ("ping -4", "broadcast", "Ping from the Baak SHOILI server to the host's IP (4 packets)")}
 
 
 @router.get("/hosts/{hid}/net/{what}")
@@ -490,7 +490,7 @@ def scripts_page(request: Request, edit: int = 0, new: int = 0, user: User = Dep
                                   if any(h.id in ok_ids for h in g.hosts)],
                    "runs": db.scalars(q).all()}
     return render(request, "ruddho/scripts.html", {
-        **run_ctx,
+        **run_ctx, **_csv_ctx(request),
         "scripts": db.scalars(select(RuddhoScript).order_by(RuddhoScript.name)).all(), "can_manage": can,
         "edit": cur if cur else ({"id": 0, "name": "", "description": "", "body": "", "timeout": 60} if new and can else None),
         "timeouts": SCRIPT_TIMEOUTS,
@@ -593,9 +593,12 @@ async def scripts_run(request: Request, user: User = Depends(require("ruddho.scr
     run = ScriptRun(scripts=", ".join(sc.name for sc in scripts)[:1024], host_count=len(hosts),
                     targets="; ".join(filter(None, ["groups: " + ", ".join(g.name for g in groups) if groups else "",
                                                     f"{len(_ids(data, 'host_ids[]'))} host(s) ticked"])),
-                    created_by=user.email, email_to=",".join(to), per_host=data.get("email_split") == "host")
+                    created_by=user.email, email_to=",".join(to), per_host=data.get("email_split") == "host",
+                    email_mode=data.get("email_split") if data.get("email_split") in ("all", "host", "compare") else "all")
     if run.per_host:
         run.targets += " · one email per host"
+    elif run.email_mode == "compare":
+        run.targets += " · comparison email (script x host table)"
     db.add(run)
     db.flush()
     for h in hosts:
@@ -630,14 +633,17 @@ def run_commands(db: Session, run_id: int) -> list:
 
 
 @router.get("/scripts/runs/{rid}")
-def script_run_page(rid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def script_run_page(rid: int, request: Request, view: str = "", user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
     from .agent_api import command_state
+    from .scriptruns import compare_grid
     run = _run_for(db, user, rid)
     acc = Access(user, db)
     cmds = [c for c in run_commands(db, rid) if acc.can_view_host(c.host)]
     states = {c.id: command_state(c) for c in cmds}
     return render(request, "ruddho/script_run.html", {
-        "run": run, "cmds": cmds, "states": states,
+        "run": run, "cmds": cmds, "states": states, "view": "compare" if view == "compare" else "list",
+        "grid": compare_grid(cmds, states),
         "open": sum(1 for v in states.values() if v in ("waiting", "running")),
         "poll": max(5, get_int(db, "agent_poll_seconds", 15)),
     })
@@ -831,7 +837,7 @@ async def host_resync(hid: int, request: Request, user: User = Depends(current_u
     host.last_change_by = user.email
     log(db, request, user, "host.resync", host.name)
     db.commit()
-    flash(request, "Re-apply requested. The agent rebuilds all Baak Ruddho chains on its next poll.")
+    flash(request, "Re-apply requested. The agent rebuilds all Baak Songjom chains on its next poll.")
     return back(f"/ruddho/hosts/{hid}")
 
 
@@ -1584,18 +1590,21 @@ def export_csv_route(kind: str, request: Request, ids: str = "", group: int = 0,
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     from .csvio import export_csv
     acc = Access(user, db)
-    if kind not in ("hosts", "groups", "profiles") or not acc.can_see_module():
+    if kind not in ("hosts", "groups", "profiles", "scripts") or (kind != "scripts" and not acc.can_see_module()):
         raise PermissionDenied("Nothing to export.")
     sel = {int(x) for x in ids.split(",") if x.strip().isdigit()} or None
-    text = export_csv(kind, acc, db, sel, group or None)
+    try:
+        text = export_csv(kind, acc, db, sel, group or None)
+    except ValueError as exc:
+        raise PermissionDenied(str(exc)) from exc
     log(db, request, user, f"csv.export_{kind}", f"{len(text.splitlines()) - 1} row(s)")
     db.commit()
     return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="baaksal-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
+                    headers={"Content-Disposition": f'attachment; filename="baakshoili-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
-IMPORT_RETURN = {"/ruddho/hosts", "/ruddho/profiles", "/ruddho/access"}
-IMPORT_ORDER = {"profiles": 0, "hosts": 1, "groups": 2}   # policies first so hosts can name them, groups last
+IMPORT_RETURN = {"/ruddho/hosts", "/ruddho/profiles", "/ruddho/access", "/ruddho/scripts"}
+IMPORT_ORDER = {"scripts": 0, "profiles": 1, "hosts": 2, "groups": 3}   # policies first so hosts can name them, groups last
 
 
 @router.post("/import")
@@ -1611,7 +1620,7 @@ async def import_csv_route(request: Request, user: User = Depends(current_user),
         flash(request, "Choose one or more CSV files.", "warning")
         return back(ret)
     dry = data.get("dry_run") == "on"
-    forced = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles") else None
+    forced = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles", "scripts") else None
     mode = "update" if data.get("mode") == "update" else "add"
     jobs = []
     for name, blob in uploads[:20]:

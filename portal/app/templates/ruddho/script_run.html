@@ -10,9 +10,20 @@
     {% set c_done = states.values()|select('equalto', 'done')|list|length %}
     <span class="badge text-bg-success">{{ c_done }} done</span>{% if open %}<span class="badge text-bg-info"><span class="spinner-border spinner-border-sm"></span> {{ open }} waiting / running</span>{% endif %}
     {% set c_bad = states.values()|select('in', ['expired', 'lost'])|list|length %}{% if c_bad %}<span class="badge text-bg-warning">{{ c_bad }} no answer</span>{% endif %}
-    <input class="form-control form-control-sm" style="width:14em" placeholder="filter: host, script, text" data-table-filter="#runTable" data-unit="result(s)">
+    <div class="btn-group btn-group-sm"><a class="btn btn-outline-secondary{{ ' active' if view == 'list' }}" href="?view=list"><i class="bi bi-list-ul"></i> List</a>
+      <a class="btn btn-outline-secondary{{ ' active' if view == 'compare' }}" href="?view=compare" title="A row per script, a column per host"><i class="bi bi-table"></i> Compare</a></div>
+    {% if view == 'list' %}<input class="form-control form-control-sm" style="width:14em" placeholder="filter: host, script, text" data-table-filter="#runTable" data-unit="result(s)">{% endif %}
   </div>
 </div>
+{% if view == 'compare' %}{% set scripts, hosts, cell = grid %}
+<div class="card"><div class="table-responsive" style="max-height:78vh"><table class="table table-sm table-bordered mb-0 align-top small">
+<thead class="sticky-top"><tr><th class="bg-body-tertiary">Script</th>{% for h in hosts %}<th class="bg-body-tertiary"><a href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a><div class="fw-normal text-secondary"><code>{{ h.ip }}</code></div></th>{% endfor %}</tr></thead><tbody>
+{% for sn in scripts %}<tr><th class="bg-body-tertiary text-nowrap">{{ sn }}</th>
+{% for h in hosts %}{% set c = cell.get((sn, h.id)) %}<td style="min-width:18em;max-width:36em">{% if c %}{% set st = states[c.id] %}
+  <span class="badge {{ ('text-bg-success' if c.exit_code == 0 else 'text-bg-danger') if st == 'done' else badge[st] }}">{{ st }}{% if st == 'done' %} · exit {{ c.exit_code }}{% endif %}</span>
+  {% if c.output %}<pre class="mb-0 mt-1 p-2 bg-body-tertiary border rounded" style="max-height:40vh;overflow:auto;white-space:pre-wrap">{{ c.output }}</pre>{% endif %}{% else %}-{% endif %}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table></div></div>
+{% else %}
 <div class="card"><div class="table-responsive"><table data-columns="ruddho-script-run" data-sortable class="table table-sm mb-0 align-middle" id="runTable">
 <thead><tr><th>Host</th><th>Script</th><th>State</th><th>Exit code</th><th>Finished</th><th>Output</th></tr></thead><tbody>
 {% for c in cmds %}{% set st = states[c.id] %}
@@ -25,5 +36,6 @@
     <pre class="mb-0 p-2 bg-body-tertiary border rounded small" style="max-height:40vh;overflow:auto;white-space:pre-wrap">{{ c.output }}</pre></details>{% elif st in ['waiting', 'running'] %}<span class="small text-secondary">…</span>{% endif %}</td></tr>
 {% else %}<tr><td colspan="6" class="text-secondary p-3">No host of this run is visible to you.</td></tr>{% endfor %}
 </tbody></table></div></div>
+{% endif %}
 {% if open %}<script>setTimeout(() => location.reload(), {{ poll * 1000 }});</script>{% endif %}
 {% endblock %}

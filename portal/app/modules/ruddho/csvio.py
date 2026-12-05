@@ -28,6 +28,7 @@ COLUMNS = {
     "groups": ["name", "description", "hosts"],
     "profiles": ["profile", "description", "enabled", "table", "chain", "src", "src_countries", "sport", "dst",
                  "in_iface", "out_iface", "protocol", "dport", "date", "reference"],
+    "scripts": ["name", "description", "timeout", "script"],   # 3.22.0: preset scripts (script = the whole body)
 }
 
 
@@ -93,6 +94,14 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
                 rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.src_geo or "", r.sport, r.dst,
                              r.in_iface, r.out_iface, r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
         return _csv(rows, COLUMNS["profiles"])
+    if kind == "scripts":
+        from ...models import RuddhoScript
+        if not {"ruddho.scripts.manage", "ruddho.scripts.run"} & acc.perms:
+            raise ValueError("Exporting preset scripts needs ruddho.scripts.manage or ruddho.scripts.run.")
+        scripts = db.scalars(select(RuddhoScript).order_by(RuddhoScript.name)).all()
+        if ids:
+            scripts = [s for s in scripts if s.id in ids]
+        return _csv([[s.name, s.description, s.timeout, s.body] for s in scripts], COLUMNS["scripts"])
     raise ValueError("unknown export type")
 
 
@@ -105,6 +114,8 @@ def detect_kind(header: list[str]) -> str | None:
         return "hosts"
     if "hosts" in h and "name" in h:
         return "groups"
+    if "script" in h and "name" in h:
+        return "scripts"
     return None
 
 
@@ -153,6 +164,8 @@ def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None =
         _import_profiles(rows, update, acc, user, db, rep)
     elif kind == "hosts":
         _import_hosts(rows, update, acc, user, db, rep)
+    elif kind == "scripts":
+        _import_scripts(rows, update, acc, user, db, rep)
     else:
         _import_groups(rows, update, acc, user, db, rep, new_groups or set())
     return rep
@@ -226,6 +239,55 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
             for key, v in vals.items():
                 setattr(rule, key, v)
             p.rules.append(rule)
+        db.flush()
+
+
+def _import_scripts(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):
+    """3.22.0: preset scripts. name, description, timeout (seconds), script (the body, line breaks kept)."""
+    from sqlalchemy import func
+    from ...models import RuddhoScript
+    from .routes import NAME_RE, SCRIPT_TIMEOUTS
+    if "ruddho.scripts.manage" not in acc.perms:
+        raise ValueError("Importing preset scripts needs the permission ruddho.scripts.manage.")
+    seen = set()
+    for i, r in enumerate(rows, 2):
+        name, body = r.get("name", "").strip(), (r.get("script") or "").replace("\r\n", "\n").strip("\n")
+        if not name:
+            continue
+        if not NAME_RE.match(name):
+            rep.skipped += 1
+            rep.msg(i, f"script '{name}': name may have letters, digits, space, dot, dash, underscore (max 64)")
+            continue
+        if name.lower() in seen:
+            rep.skipped += 1
+            rep.msg(i, f"script '{name}' is twice in the file")
+            continue
+        seen.add(name.lower())
+        if not body.strip() or len(body) > 60000:
+            rep.skipped += 1
+            rep.msg(i, f"script '{name}': the script is empty or longer than 60,000 characters")
+            continue
+        try:
+            timeout = int(r.get("timeout") or 60)
+        except ValueError:
+            timeout = 60
+        if timeout not in SCRIPT_TIMEOUTS:
+            rep.msg(i, f"script '{name}': stop after {timeout} s is not offered; using "
+                       f"{min(SCRIPT_TIMEOUTS, key=lambda t: abs(t - timeout))} s")
+            timeout = min(SCRIPT_TIMEOUTS, key=lambda t: abs(t - timeout))
+        sc = db.scalar(select(RuddhoScript).where(func.lower(RuddhoScript.name) == name.lower()))
+        if sc is not None and not update:
+            rep.skipped += 1
+            rep.msg(i, f"script '{name}' exists (mode 'add only')")
+            continue
+        if sc is None:
+            sc = RuddhoScript(name=name, body=body, created_by=user.email)
+            db.add(sc)
+            rep.created += 1
+        else:
+            rep.updated += 1
+        sc.description, sc.body, sc.timeout = (r.get("description") or "")[:255], body, timeout
+        sc.updated_by, sc.updated_at = user.email, utcnow()
         db.flush()
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SAL - restore a server backup made by backup.sh
+#  Baak SHOILI - restore a server backup made by backup.sh
 #
 #    sudo ./restore.sh /var/backups/baaknet/baaksal-server-<ts>.tar.gz          # database + config
 #    sudo ./restore.sh FILE --db-only        # only the database

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baak Ruddho bulk installer - the part that runs ON each target host (as root, through sudo).
+# Baak Songjom bulk installer - the part that runs ON each target host (as root, through sudo).
 # Uploaded with the agent files by baak-bulk-agent.py into a private temp folder and run as:
 #   sudo bash remote-setup.sh prepare  <dir> <agent_url> <open_route 0|1>
 #   sudo bash remote-setup.sh enroll   <dir> <agent_url>          (host enrolls itself: needs host -> portal)
@@ -73,7 +73,7 @@ prepare)
     else install_pkgs audit >/dev/null 2>&1 || say "WARNING: audit install failed"; fi
   fi
   command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
-  systemctl is-active --quiet firewalld 2>/dev/null && say "WARNING: firewalld is active; its reloads can remove Baak Ruddho chains"
+  systemctl is-active --quiet firewalld 2>/dev/null && say "WARNING: firewalld is active; its reloads can remove Baak Songjom chains"
 
   mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"
   chmod 700 "$CONF_DIR" "$STATE_DIR"

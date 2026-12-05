@@ -14,7 +14,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "alerts.receive": ("admin", "Receive alert / notification emails"),
     "backup.manage": ("admin", "Download, store and restore backups (full or partial, including settings and users)"),
     "system.view": ("admin", "See the Server and Docker widgets on the dashboard (live CPU, memory, storage, containers) and get the server resource alerts"),
-    # Module 1: Baak Ruddho
+    # Module 1: Baak Songjom
     "ruddho.hosts.view": ("ruddho", "View target hosts, status and events"),
     "ruddho.hosts.manage": ("ruddho", "Add / edit / delete target hosts and enroll agents"),
     "ruddho.profiles.view": ("ruddho", "View whitelist policies"),
@@ -25,15 +25,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.apply": ("ruddho", "Apply / remove / push / disable policies on ALL target hosts"),
     "ruddho.access.manage": ("ruddho", "Manage host groups and scoped access grants (who may apply/edit which policies on which hosts)"),
     "ruddho.approvals.manage": ("ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
-    "ruddho.scripts.manage": ("ruddho", "Add / edit / delete preset scripts (Baak Ruddho → Preset scripts)"),
+    "ruddho.scripts.manage": ("ruddho", "Add / edit / delete preset scripts (Baak Songjom → Preset scripts)"),
     "ruddho.scripts.run": ("ruddho", "Run preset scripts as root on the hosts they may manage (Run preset script on the host page)"),
-    "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (Baak Ruddho → GeoIP countries)"),
+    "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (Baak Songjom → GeoIP countries)"),
     "ruddho.hosts.command": ("ruddho", "Run any shell command as root on the hosts they may manage (Run command on the host page; every command is audited)"),
 }
 
 MODULES: dict[str, dict] = {
     # key: shown in the sidebar (collapsible section) and on the role page
-    "ruddho": {"title": "Baak Ruddho", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
+    "ruddho": {"title": "Baak Songjom", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
     "sutra": {"title": "Baakkalap", "subtitle": "Accessing Remote Host", "icon": "terminal"},
     "boraddo": {"title": "Baak Boraddo", "subtitle": "Search, Book, Allot", "icon": "telephone-plus"},
     "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},

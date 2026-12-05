@@ -9,6 +9,12 @@ from .db import Base, engine
 
 ADDED_COLUMNS = {
     # table: {column: DDL type + default}
+    "email_outbox": {
+        "html": "MEDIUMTEXT NULL",            # 3.22.0: an email's own HTML part
+    },
+    "br_script_runs": {
+        "email_mode": "VARCHAR(16) NOT NULL DEFAULT 'all'",   # 3.22.0: all | host | compare
+    },
     "br_host_commands": {
         "script_name": "VARCHAR(64) NOT NULL DEFAULT ''",
         "run_id": "INTEGER NULL",   # 3.19.0: part of a run on several hosts (br_script_runs)

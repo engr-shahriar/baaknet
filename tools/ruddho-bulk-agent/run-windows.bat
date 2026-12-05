@@ -1,5 +1,5 @@
 @echo off
-rem Baak Ruddho bulk agent installer - Windows launcher.
+rem Baak Songjom bulk agent installer - Windows launcher.
 rem Double-click to be asked for everything, or pass options:  run-windows.bat --check
 cd /d "%~dp0"
 set PY=py

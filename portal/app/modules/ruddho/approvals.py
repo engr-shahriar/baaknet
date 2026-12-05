@@ -1,4 +1,4 @@
-"""Change approval for Baak Ruddho.
+"""Change approval for Baak Songjom.
 
 A role can name approvers (roles, emails or domains): Roles page -> "Approvers". When a member of such a
 role changes what reaches a host (apply / remove / enable / disable / reorder / push a profile, baseline,

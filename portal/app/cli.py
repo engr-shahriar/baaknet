@@ -93,13 +93,13 @@ def mail_test(db, to: str, send: bool) -> int:
     if code not in (250, 251):
         if "relay" in text.lower():
             print("\n=> The mail server refuses to RELAY for this server's IP address. Ask the mail admin to add the "
-                  "Baak SAL server's IP to the allowed relay clients (Postfix: mynetworks), or set an SMTP user and "
+                  "Baak SHOILI server's IP to the allowed relay clients (Postfix: mynetworks), or set an SMTP user and "
                   "password. The From address does not matter.")
         return 1
     print("\nAll SMTP steps passed.")
     if send:
         try:
-            smtp_send(db, [to], "[Baak SAL] mail-test", "Test email from baaknet-admin.sh mail-test.")
+            smtp_send(db, [to], "[Baak SHOILI] mail-test", "Test email from baaknet-admin.sh mail-test.")
             print(f"OK   test email sent to {to}")
         except Exception as exc:  # noqa: BLE001
             print(f"FAIL send: {exc}")

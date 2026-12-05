@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SAL - replace the self-signed certificate with a free, browser-trusted
+#  Baak SHOILI - replace the self-signed certificate with a free, browser-trusted
 #  Let's Encrypt certificate (removes the "Not secure" warning).
 #
 #    sudo /opt/baaknet/letsencrypt.sh --email you@company.com                 # HTTP check (port 80)
@@ -190,7 +190,7 @@ install_cert
 if [ "$METHOD" = http ] && [ "$STAGING" = 0 ]; then
   H="${CRON_TIME%%:*}"; M="${CRON_TIME##*:}"
   cat > /etc/cron.d/baaksal-letsencrypt <<EOF
-# Baak SAL: renew the Let's Encrypt certificate when due (certbot renews 30 days before expiry)
+# Baak SHOILI: renew the Let's Encrypt certificate when due (certbot renews 30 days before expiry)
 $M $H,$(( (10#$H + 12) % 24 )) * * * root $INSTALL_DIR/letsencrypt.sh --renew --install-dir $INSTALL_DIR >/dev/null 2>&1
 EOF
   chmod 644 /etc/cron.d/baaksal-letsencrypt

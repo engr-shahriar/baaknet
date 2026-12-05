@@ -351,7 +351,7 @@ def collect_loop() -> None:
         time.sleep(HOST_EVERY)
 
 
-# ------------------------------------------------------------------ ping (host page of Baak Ruddho, 3.9.0)
+# ------------------------------------------------------------------ ping (host page of Baak Songjom, 3.9.0)
 def _checksum(data: bytes) -> int:
     if len(data) % 2:
         data += b"\0"

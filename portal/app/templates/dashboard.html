@@ -3,7 +3,7 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0">Dashboard</h1>
-  {% if has_module %}<div class="d-flex gap-2">{% if sutra %}<span class="small text-secondary align-self-center">Baak Ruddho widgets:</span>{% endif %}
+  {% if has_module %}<div class="d-flex gap-2">{% if sutra %}<span class="small text-secondary align-self-center">Baak Songjom widgets:</span>{% endif %}
     {% if editing %}<a class="btn btn-baak btn-sm" href="/"><i class="bi bi-check-lg"></i> Done</a>
     {{ post_button('/dashboard/reset', 'Reset to default', 'btn-outline-secondary btn-sm', 'Reset your dashboard to the default widgets?', 'arrow-counterclockwise') }}
     {% else %}<a class="btn btn-outline-secondary btn-sm" href="/?edit=1"><i class="bi bi-grid-1x2"></i> Customize</a>{% endif %}
@@ -76,7 +76,7 @@
 {% endfor %}</div></div>{% endfor %}</div></div>
 {% endif %}
 {% if not has_module %}
-{% if not config.modules %}<div class="alert alert-light border"><i class="bi bi-info-circle"></i> This server runs <b>Administration only</b>: no module is installed. Re-run <code>sudo ./install.sh</code> and choose Baak Ruddho, Baakkalap and / or Baak Boraddo to add one.</div>
+{% if not config.modules %}<div class="alert alert-light border"><i class="bi bi-info-circle"></i> This server runs <b>Administration only</b>: no module is installed. Re-run <code>sudo ./install.sh</code> and choose Baak Songjom, Baakkalap and / or Baak Boraddo to add one.</div>
 {% elif not sutra and not boraddo and 'system.view' not in perms %}<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>{% endif %}
 {% else %}
 {% if editing %}
@@ -101,7 +101,7 @@
 {% for item in widgets %}{% set w = item.w %}{% set d = item.data %}
 <div class="{{ 'col-12' if w.width == 'full' else 'col-xl-6' }}">
 <div class="card h-100 mod-card mod-ruddho"><div class="card-header d-flex justify-content-between align-items-center">
-  <span><i class="bi bi-{{ types[w.type][1] }}"></i> <span class="mod-name">Baak Ruddho -</span> {{ w.title[12:]|trim(' -·:') if w.title.lower().startswith('baak ruddho') else w.title }} {% if w.scope and w.scope != 'all' %}<span class="small text-secondary">· {{ item.scope_label }}</span>{% endif %}</span>
+  <span><i class="bi bi-{{ types[w.type][1] }}"></i> <span class="mod-name">Baak Songjom -</span> {{ w.title[12:]|trim(' -·:') if w.title.lower().startswith('baak ruddho') else w.title }} {% if w.scope and w.scope != 'all' %}<span class="small text-secondary">· {{ item.scope_label }}</span>{% endif %}</span>
   {% if editing %}<span class="text-nowrap">
     {{ post_button('/dashboard/widgets/%d/up' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
     {{ post_button('/dashboard/widgets/%d/down' % item.i, '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}

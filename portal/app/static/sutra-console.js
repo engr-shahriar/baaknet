@@ -143,7 +143,7 @@
     tab.title = `${opts.host.name} (${opts.host.address}) · ${opts.protocol.toUpperCase()}`;
     tab.innerHTML = `<span class="sutra-dot connecting"></span><i class="bi bi-${PROTO_ICON[opts.protocol]}"></i>` +
       `<span class="sutra-tab-name">${esc(opts.host.name)}</span><span class="sutra-tab-proto">${opts.protocol}</span>` +
-      '<span class="sutra-tab-mem" title="Memory this session uses on the Baak SAL server"></span>' +
+      '<span class="sutra-tab-mem" title="Memory this session uses on the Baak SHOILI server"></span>' +
       `<button type="button" class="sutra-tab-x" title="Close session"><i class="bi bi-x-lg"></i></button>`;
     tabsEl.insertBefore(tab, $('#sutraNew'));
     const pane = document.createElement('div');
@@ -677,7 +677,7 @@
         const x = by.get(s.opts.sid), el = s.tab.querySelector('.sutra-tab-mem');
         if (!x || !x.mem || s.state !== 'live') { el.textContent = ''; return; }
         el.textContent = mb(x.mem);
-        const title = `Memory on the Baak SAL server: ${mb(x.mem)} (${x.mem_note})`;
+        const title = `Memory on the Baak SHOILI server: ${mb(x.mem)} (${x.mem_note})`;
         el.title = title;
         const sbm = s.pane.querySelector('.sb-mem');
         if (sbm) { sbm.innerHTML = `<i class="bi bi-memory"></i> ${mb(x.mem)}`; sbm.title = title; }

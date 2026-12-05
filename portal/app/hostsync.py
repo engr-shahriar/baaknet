@@ -1,9 +1,9 @@
-"""One host list for Baak Ruddho and Baakkalap, matched by IP address (setting `host_sync`).
+"""One host list for Baak Songjom and Baakkalap, matched by IP address (setting `host_sync`).
 
   off    each module keeps its own host list (default before 3.7.0)
   names  hosts with the same IP get the same name in both modules: a rename in one module follows in the other
   full   names, plus a host added in one module is added to the other one
-         (Baak Ruddho -> Baakkalap: an SSH host; Baakkalap -> Baak Ruddho: a host awaiting its agent)
+         (Baak Songjom -> Baakkalap: an SSH host; Baakkalap -> Baak Songjom: a host awaiting its agent)
 
 Only the name and the host itself are shared. Groups, policies, access grants, ports and credentials stay separate
 per module. The worker runs `sync()` every cycle; hosts that share their IP with another host in the same module
@@ -81,7 +81,7 @@ def sync(db: Session, mode: str | None = None) -> dict:
             before = last.get(ip)
             if before == r.name:          # renamed in Baakkalap since the last sync
                 rename(r, s.name, r_names, R_NAME, "ruddho")
-            else:                         # renamed in Baak Ruddho (or first sync: Baak Ruddho's name wins)
+            else:                         # renamed in Baak Songjom (or first sync: Baak Songjom's name wins)
                 rename(s, r.name, s_names, S_NAME, "sutra")
         if r.name == s.name and last.get(ip) != r.name:
             last[ip] = r.name
@@ -96,8 +96,8 @@ def sync(db: Session, mode: str | None = None) -> dict:
                 rep["skipped"].append(f"Baakkalap: cannot add {r.name} ({ip}): name not allowed or taken")
                 continue
             db.add(SutraHost(name=r.name, address=ip, protocol="ssh", description=r.description[:255],
-                             created_by="host sync (Baak Ruddho)"))
-            audit(db, "host sync", "sutra.host.create", r.name, f"{ip}, from Baak Ruddho", module="sutra")
+                             created_by="host sync (Baak Songjom)"))
+            audit(db, "host sync", "sutra.host.create", r.name, f"{ip}, from Baak Songjom", module="sutra")
             s_names.add(r.name)
             last[ip] = r.name
             rep["added_sutra"] += 1
@@ -107,7 +107,7 @@ def sync(db: Session, mode: str | None = None) -> dict:
                 continue
             s = S[ip][0]
             if not R_NAME.match(s.name) or s.name in r_names:
-                rep["skipped"].append(f"Baak Ruddho: cannot add {s.name} ({ip}): name not allowed or taken")
+                rep["skipped"].append(f"Baak Songjom: cannot add {s.name} ({ip}): name not allowed or taken")
                 continue
             h = Host(name=s.name, ip=ip, description=s.description[:255], created_by="host sync (Baakkalap)")
             new_enroll_token(h)   # nobody knows this token: "Generate enrollment command" on the host page makes one

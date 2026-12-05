@@ -43,9 +43,9 @@ class Config:
 
     def __init__(self) -> None:
         e = os.environ.get
-        self.app_name = "Baak SAL"
-        self.version = "3.21.1"
-        # Installed modules (set up by install.sh): ruddho = Baak Ruddho, sutra = Baakkalap, boraddo = Baak Boraddo.
+        self.app_name = "Baak SHOILI"
+        self.version = "3.22.0"
+        # Installed modules (set up by install.sh): ruddho = Baak Songjom, sutra = Baakkalap, boraddo = Baak Boraddo.
         # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting
         # (Settings -> Modules, setting "modules_off"); config.modules gives the ones that are on now.
         self.installed_modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")
@@ -81,6 +81,11 @@ class Config:
         self.smtp_tls = e("SMTP_TLS", "starttls")  # starttls | ssl | none
         # Certificate that the agent installer pins (self-signed mode)
         self.agent_ca_file = e("BAAKNET_AGENT_CA_FILE", "/certs/portal.crt")
+        # 3.22.0 (agents 1.16.0): moving the portal without re-enrolling agents. Other addresses agents may use
+        # (the old one after a change, or the coming one before it) and the coming certificate, written by
+        # reconfigure.sh --prepare / reconfigure.sh.
+        self.agent_urls_extra = [u.strip().rstrip("/") for u in e("BAAKNET_AGENT_URLS", "").split(",") if u.strip()]
+        self.agent_next_ca_file = e("BAAKNET_AGENT_NEXT_CA_FILE", "/certs/portal-next.crt")
         self.agent_dir = e("BAAKNET_AGENT_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "agent"))
         if not os.path.isdir(self.agent_dir) and os.path.isdir("/srv/agent"):
             self.agent_dir = "/srv/agent"

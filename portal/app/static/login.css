@@ -1,4 +1,4 @@
-/* Baak Ruddho login - dark two-panel design (family look of Baak BAComm) */
+/* Baak Songjom login - dark two-panel design (family look of Baak BAComm) */
 :root {
   --bg: #070b18; --panel: #0d1324; --panel-2: #0a1020; --line: #1c2540; --text: #e7ecf6; --muted: #8c97b2;
   --indigo: #5146e5; --indigo-2: #6359f0; --red: #e5262f; --cyan: #34b3d8; --amber: #f5b83d; --green: #36c98d;
@@ -47,7 +47,11 @@ body::before { /* dotted grid */
 .logo-by a:hover { color: #fff; text-decoration: underline; }
 .ico { width: 10px; height: 10px; vertical-align: -1px; margin-right: 2px; }
 .logo-rule { height: 1px; background: #2b3350; margin: 18px 6px 12px; }
-.logo-tag { text-align: center; font-family: "Noto Serif", Georgia, serif; font-size: 14px; color: #e7e7e7; }
+.logo-tag { text-align: center; font-family: "Noto Serif", Georgia, serif; font-size: 10.6px; letter-spacing: -.1px; color: #e7e7e7; white-space: nowrap; }
+/* 3.22.0 Baak SHOILI: the name alone fills the height of the old name + tagline */
+.logo-title-big { font-size: 42px; letter-spacing: 1px; }
+.project-of { text-align: center; white-space: nowrap; font-family: var(--mono); font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 10px; }
+.project-of + .meta { border-top: 0; padding-top: 0; }
 .logo-tag span { color: var(--cyan); }
 .brand-foot .quote { text-align: center; font-weight: 700; font-size: 17px; margin: 0 0 16px; }
 .brand-foot .chips { text-align: center; font-family: var(--mono); font-size: 11.5px; line-height: 1.8; color: #b8c0d6; margin: 0 0 22px; }
@@ -103,4 +107,4 @@ footer { margin-top: 26px; font-family: var(--mono); font-size: 12px; color: #a0
   .logo-row { zoom: .86; }
 }
 .brand-foot .chips .hl { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 480px) { .logo-row { zoom: .72; } .brand { padding: 18px; } }
+@media (max-width: 480px) { .logo-row { zoom: .72; } .brand { padding: 18px; } .logo-tag, .project-of { white-space: normal; } }

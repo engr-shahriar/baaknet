@@ -146,7 +146,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
 async def app_google_start(request: Request, challenge: str = ""):
     """Android app: Google sign-in in the phone's browser. Ends with a redirect to baaksal://auth?code=..."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge or ""):
-        flash(request, "Bad sign-in request from the app. Update the Baak SAL app.", "danger")
+        flash(request, "Bad sign-in request from the app. Update the Baak SHOILI app.", "danger")
         return RedirectResponse("/login", 303)
     public = urlsplit(config.public_url)
     if request.headers.get("host", "").lower() != public.netloc.lower():

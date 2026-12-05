@@ -35,7 +35,7 @@ SETTING_DEFAULTS: dict[str, str] = {
         "Changes (- current, + requested):\n{changes}\n\n"
         "Current managed rules:\n{current_rules}\n\n"
         "Requested managed rules:\n{requested_rules}\n\n"
-        "-- \n{app} - Secure, Access & Log. This is an automatic message.\n"),
+        "-- \n{app} - System Hardening, Orchestration, Inventory & Lifecycle Integration. This is an automatic message.\n"),
     "email_timezone": "Asia/Dhaka",
     "agent_poll_seconds": "15",
     "drop_grace_minutes": "10",          # no DROP in INPUT for this long -> auto restore
@@ -65,7 +65,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
     "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
-    # Hosts shared by Baak Ruddho and Baakkalap (hostsync.py)
+    # Hosts shared by Baak Songjom and Baakkalap (hostsync.py)
     "host_sync": "names",                # off | names (same IP = same name) | full (names + add missing hosts both ways)
     "host_sync_names": "{}",             # internal: last synced name per IP
     "host_sync_skipped": "[]",           # internal: hosts the last sync could not match / add (shown in Settings)
@@ -253,12 +253,14 @@ def notify_perm(db: Session, perm: str, severity: str, title: str, body: str = "
     return notify(db, users_with(db, perm), severity, title, body, link, module)
 
 
-def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True) -> None:
+def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
+                html: str | None = None) -> None:
+    """html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text."""
     to = to if to is not None else alert_recipients(db)
     if not to:
         return
     subject = f"[{config.app_name}] {subject}" if prefix else subject
-    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body))
+    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html))
 
 
 def smtp_target(db: Session) -> str:
@@ -291,7 +293,7 @@ def html_body(subject: str, body: str) -> str:
     out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">"
            "<div style=\"max-width:900px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
            "<div style=\"padding:10px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;font-weight:600\">"
-           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SAL &middot; "
+           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SHOILI &middot; "
            f"{_h.escape(subject)}</div>"]
     if "EVENT" in top:
         out.append(f"<div style=\"padding:14px 16px;background:{color};color:#fff\">"
@@ -306,7 +308,7 @@ def html_body(subject: str, body: str) -> str:
         url = _h.escape(top["LINK"])
         out.append(f"<div style=\"margin:12px 16px 0\"><a href=\"{url}\" style=\"display:inline-block;padding:9px 16px;"
                    f"background:#0f3d4c;color:#fff;border-radius:6px;text-decoration:none;font-weight:600\">"
-                   f"Open in Baak SAL</a> <span style=\"font-size:12px;color:#555\">{url}</span></div>")
+                   f"Open in Baak SHOILI</a> <span style=\"font-size:12px;color:#555\">{url}</span></div>")
     pre, section = [], ""
     for line in rest:
         if line.startswith(SECTION_HEADS):
@@ -332,7 +334,7 @@ def _link(escaped: str) -> str:
     return _re.sub(r"(https?://[^\s<]+)", r'<a href="\1" style="color:#1d4ed8">\1</a>', escaped)
 
 
-def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:
+def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None) -> None:
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -346,7 +348,7 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str) -> None:
     msg["Subject"] = subject
     msg.set_content(body)
     if get_setting(db, "email_format").strip().lower() != "text":
-        msg.add_alternative(html_body(subject, body), subtype="html")
+        msg.add_alternative(html or html_body(subject, body), subtype="html")
     ctx = ssl.create_default_context()
     try:
         if mode == "ssl":
@@ -371,7 +373,7 @@ def process_outbox(db: Session, limit: int = 50) -> int:
                       .order_by(EmailOutbox.id).limit(limit)).all()
     for row in rows:
         try:
-            smtp_send(db, row.to_addrs.split(","), row.subject, row.body)
+            smtp_send(db, row.to_addrs.split(","), row.subject, row.body, row.html)
             row.status, row.sent_at = "sent", utcnow()
             sent += 1
         except Exception as exc:  # noqa: BLE001
@@ -448,7 +450,7 @@ OLD_BODY_DEFAULTS = {(
         "Portal    : {link}\n"
         "========================================\n\n"
         "{events}\n"
-        "-- \n{app} - Secure, Access & Log. This is an automatic message.\n")}
+        "-- \n{app} - System Hardening, Orchestration, Inventory & Lifecycle Integration. This is an automatic message.\n")}
 
 
 def upgrade_settings(db: Session) -> None:
@@ -462,7 +464,7 @@ def upgrade_settings(db: Session) -> None:
 
 ACTION_HINTS = {
     "flushed": "Find out who flushed iptables (WHO). Use 'Re-apply all' on the host page to restore the rules.",
-    "managed_tampered": "Someone changed Baak Ruddho chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
+    "managed_tampered": "Someone changed Baak Songjom chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
     "ruleset_changed": "Check that the change (WHO) was intended.",
     "no_drop": "INPUT has no DROP: the host is open. Check WHO and the baseline on the host page.",
     "agent_stopped": "Start the agent: systemctl start baakruddho-agent",

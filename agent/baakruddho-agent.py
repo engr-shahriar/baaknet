@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -1050,20 +1050,95 @@ class Agent:
             self.state["last_good_at"] = now_iso()
 
     # ---- http
-    def post(self, path, payload, timeout=30):
-        req = urllib.request.Request(
-            self.conf["url"].rstrip("/") + path, data=json.dumps(payload).encode(), method="POST",
+    def _request(self, base, path, payload=None):
+        if payload is None:
+            return urllib.request.Request(base.rstrip("/") + path, headers={"User-Agent": "baakruddho-agent/" + VERSION})
+        return urllib.request.Request(
+            base.rstrip("/") + path, data=json.dumps(payload).encode(), method="POST",
             headers={"Content-Type": "application/json", "User-Agent": "baakruddho-agent/" + VERSION,
                      "X-Agent-Id": self.conf.get("agent_id", ""),
                      "Authorization": "Bearer " + self.conf.get("agent_key", "")})
-        with self._open(req, timeout) as resp:
-            return json.loads(resp.read().decode())
+
+    def _call(self, path, payload, timeout):
+        """1.16.0: when the portal cannot be reached at its address (connection or certificate name problem, not an
+        HTTP error), try the other addresses the portal announced (conf "urls") and move to the first that works."""
+        try:
+            with self._open(self._request(self.conf["url"], path, payload), timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError, ssl.SSLError, ssl.CertificateError) as first:
+            for alt in [u for u in self.conf.get("urls") or [] if u.rstrip("/") != self.conf["url"].rstrip("/")]:
+                try:
+                    with self._open(self._request(alt, path, payload), timeout) as resp:
+                        body = resp.read()
+                except urllib.error.HTTPError:
+                    raise
+                except (urllib.error.URLError, OSError, ssl.SSLError, ssl.CertificateError):
+                    continue
+                self.move_to(alt, "the address %s did not answer (%s)" % (self.conf["url"], str(first)[:200]))
+                return body
+            raise first
+
+    def post(self, path, payload, timeout=30):
+        return json.loads(self._call(path, payload, timeout).decode())
 
     def get(self, path, timeout=60):
-        req = urllib.request.Request(self.conf["url"].rstrip("/") + path,
-                                     headers={"User-Agent": "baakruddho-agent/" + VERSION})
-        with self._open(req, timeout) as resp:
-            return resp.read()
+        return self._call(path, None, timeout)
+
+    def move_to(self, url, why):
+        old = self.conf["url"]
+        self.conf["url"] = url.rstrip("/")
+        set_portal(self.conf["url"])
+        try:
+            write_file(CONF_FILE, json.dumps(self.conf, indent=1))
+        except OSError as exc:
+            log.warning("could not save %s: %s", CONF_FILE, exc)
+        self.event("portal_address_changed", "info", "Portal address changed from %s to %s" % (old, self.conf["url"]), why)
+
+    def portal_info(self, info):
+        """1.16.0: the portal's addresses (first = the one to use) and the certificate(s) to trust (pinned
+        self-signed certificate, plus the next one before the portal changes it). Lets the portal move to a new
+        name / certificate without re-enrolling the agents (reconfigure.sh --prepare, then the change)."""
+        if not isinstance(info, dict):
+            return
+        urls = [str(u).rstrip("/") for u in info.get("urls") or []
+                if isinstance(u, str) and re.match(r"^https?://[A-Za-z0-9.:\[\]-]+(:\d+)?/?$", u)][:5]
+        changed = False
+        if urls and urls != self.conf.get("urls"):
+            self.conf["urls"], changed = urls, True
+        ca = info.get("ca")
+        if (isinstance(ca, str) and "BEGIN CERTIFICATE" in ca and self.conf.get("ca_file")
+                and not self.conf.get("insecure")):
+            try:
+                with open(self.conf["ca_file"]) as fh:
+                    have = fh.read().strip()
+            except OSError:
+                have = ""
+            if ca.strip() != have:
+                try:
+                    ssl.create_default_context(cadata=ca)   # refuse anything that is not a usable certificate
+                    write_file(self.conf["ca_file"], ca.strip() + "\n")
+                    if self.conf.get("trust", "pinned") == "pinned":
+                        self.ctx = self._context("pinned")
+                    self.event("portal_trust_updated", "info", "Portal certificate(s) to trust updated (%d certificate(s))"
+                               % ca.count("BEGIN CERTIFICATE"))
+                except (ssl.SSLError, ValueError, OSError) as exc:
+                    log.warning("portal certificate not taken: %s", exc)
+        if changed:
+            try:
+                write_file(CONF_FILE, json.dumps(self.conf, indent=1))
+            except OSError as exc:
+                log.warning("could not save %s: %s", CONF_FILE, exc)
+        if urls and urls[0] != self.conf["url"].rstrip("/") and time.time() - getattr(self, "_move_try", 0) > 300:
+            self._move_try = time.time()
+            try:   # the portal's preferred address: move when it answers from here
+                with self._open(self._request(urls[0], "/healthz"), 15) as resp:
+                    resp.read()
+            except Exception as exc:  # noqa: BLE001
+                log.info("portal address %s not reachable yet: %s", urls[0], exc)
+                return
+            self.move_to(urls[0], "the portal announced its new address")
 
     # ---- self-upgrade
     def maybe_upgrade(self):
@@ -1340,6 +1415,8 @@ class Agent:
             self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
         if isinstance(resp.get("geo"), dict):
             self.geo_sync(resp["geo"])
+        if isinstance(resp.get("portal"), dict):
+            self.portal_info(resp["portal"])
         rev = int(resp.get("revision", self.state["revision"]))
         if "desired" in resp:
             self.want_desired = False

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SAL - server installer
-#  Module 1: Baak Ruddho (centralized iptables manager)
+#  Baak SHOILI - server installer
+#  Module 1: Baak Songjom (centralized iptables manager)
 #
 #  * Detects the OS (Debian / Ubuntu / Linux Mint / Pop!_OS ... and RHEL / Rocky /
 #    Alma / CentOS Stream / Fedora)
@@ -61,11 +61,11 @@ SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
 MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo (default: all; switch them on/off in the portal)
 WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (default: yes; switch it on/off in the portal)
-CHOOSE_MODULES=0     # --choose-modules: ask which modules to install (the old questions)
+CHOOSE_MODULES=0     # --choose-modules: accepted for old scripts; the module question is asked again by default (3.22.0)
 
 usage() {
 cat <<EOF
-Baak SAL installer
+Baak SHOILI installer
 
   sudo ./install.sh [options]
 
@@ -80,10 +80,10 @@ Baak SAL installer
   --bind IP                Address to publish the port on (default 0.0.0.0)
   --install-dir DIR        Where the stack lives (default /opt/baaknet)
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
-  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo to install (default: all). Since 3.20.0
-                           installed modules are switched on / off in the portal: Settings -> Modules
-  --choose-modules         ask which modules (and the WinBox gateway) to install, as before 3.20.0
-                             ruddho  = Baak Ruddho  (Securing Remote Host, iptables manager)
+  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo to install (no question; with -y: all).
+                           Installed modules are switched on / off in the portal: Settings -> Modules.
+                           The WinBox gateway is never asked: it comes with Baakkalap and is switched in the portal
+                             ruddho  = Baak Songjom  (Securing Remote Host, iptables manager)
                              sutra   = Baakkalap    (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
                              boraddo = Baak Boraddo (Search, Book, Allot: number pool booking)
                              none    = Administration only. Administration is always installed.
@@ -145,8 +145,8 @@ echo -e "${C_B}"
 cat <<'BANNER'
   ____              _      ____    _    _
  | __ )  __ _  __ _| | __ / ___|  / \  | |
- |  _ \ / _` |/ _` | |/ / \___ \ / _ \ | |       Baak SAL - Secure, Access & Log
- | |_) | (_| | (_| |   <   ___) / ___ \| |___    Module 1: Baak Ruddho
+ |  _ \ / _` |/ _` | |/ / \___ \ / _ \ | |       Baak SHOILI - System Hardening, Orchestration, Inventory & Lifecycle Integration
+ | |_) | (_| | (_| |   <   ___) / ___ \| |___    Module 1: Baak Songjom
  |____/ \__,_|\__,_|_|\_\ |____/_/   \_\_____|   (centralized iptables manager)
 BANNER
 echo -e "${C_0}"
@@ -342,9 +342,9 @@ normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,b
   [ -n "$bad" ] && { echo "?"; return; }
   echo "${r:+ruddho,}${s:+sutra,}${b:+boraddo,}" | sed 's/,$//'
 }
-modules_label() {  # "ruddho,boraddo" -> "Baak Ruddho + Baak Boraddo"
+modules_label() {  # "ruddho,boraddo" -> "Baak Songjom + Baak Boraddo"
   local out=""
-  case ",$1," in *,ruddho,*) out="Baak Ruddho";; esac
+  case ",$1," in *,ruddho,*) out="Baak Songjom";; esac
   case ",$1," in *,sutra,*) out="${out:+$out + }Baakkalap";; esac
   case ",$1," in *,boraddo,*) out="${out:+$out + }Baak Boraddo";; esac
   echo "${out:-none}"
@@ -361,20 +361,21 @@ CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo}"
 if [ -n "$MODULES_ARG" ]; then
   MODULES="$(normalize_modules "$MODULES_ARG")"
   [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | none | ruddho,sutra,boraddo or a part of it)"
-elif [ "$CHOOSE_MODULES" != 1 ] || [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
-  # 3.20.0: no question. Every module is installed; a superadmin switches them on / off in the portal
+elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
+  # -y / no terminal: every module is installed; a superadmin switches them on / off in the portal
   # (Administration -> Settings -> Modules). Modules this server did not run before start switched off there.
   MODULES="ruddho,sutra,boraddo"
   if [ "$UPGRADE" = 1 ] && [ "$CURRENT_MODULES" != "$MODULES" ] && ! grep -q "^BAAKNET_MODULES_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null; then
     MODULES_INITIAL="$CURRENT_MODULES"
   fi
-  ok "all modules installed; switch them on or off in the portal: Administration -> Settings -> Modules (or rerun with --choose-modules)"
+  ok "all modules installed; switch them on or off in the portal: Administration -> Settings -> Modules"
 else
   echo "  Which modules should this server run? Administration (users, roles, settings, backup, audit) is always installed."
-  echo "    1) Baak Ruddho   - Securing Remote Host (centralized iptables manager with agents)"
+  echo "    1) Baak Songjom   - Securing Remote Host (centralized iptables manager with agents)"
   echo "    2) Baakkalap     - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
   echo "    3) Baak Boraddo  - Search, Book, Allot (number pool booking with approval)"
   echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current / default: $(modules_label "$CURRENT_MODULES")"
+  echo "    (Installed modules can also be switched on / off later in the portal: Administration -> Settings -> Modules.)"
   while :; do
     MOD_CHOICE=""; ask MOD_CHOICE "Modules" "$(modules_numbers "$CURRENT_MODULES")"
     MODULES="$(normalize_modules "$MOD_CHOICE")"
@@ -389,8 +390,8 @@ fi
 WINBOX="false"
 if [[ ",$MODULES," == *,sutra,* ]]; then
   case "${BAAKNET_WINBOX:-true}" in true|1|yes) WB_DEF="y";; *) WB_DEF="n";; esac
-  if [ -z "$WINBOX_ARG" ] && [ "$CHOOSE_MODULES" != 1 ]; then
-    WINBOX="true"   # 3.20.0: installed; switched on / off in the portal (Settings -> Modules)
+  if [ -z "$WINBOX_ARG" ]; then
+    WINBOX="true"   # 3.20.0: never asked; installed with Baakkalap, switched on / off in the portal (Settings -> Modules)
     case "${BAAKNET_WINBOX:-true}" in true|1|yes) ;; *) [ "$UPGRADE" = 1 ] && ! grep -q "^BAAKNET_WINBOX_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null && WINBOX_INITIAL="false";; esac
   elif [ -n "$WINBOX_ARG" ]; then
     case "$(echo "$WINBOX_ARG" | tr 'A-Z' 'a-z')" in y|yes|true|1|on) WINBOX="true";; n|no|false|0|off) WINBOX="false";;
@@ -416,7 +417,7 @@ case "${TLS_MODE_ENV:-$TLS_MODE}" in selfsigned|custom|https) NGINX_MODE="https"
 step "Checking port $PORT"
 if ss -ltnH "( sport = :$PORT )" 2>/dev/null | grep -q .; then
   if [ "$UPGRADE" = 1 ] && docker ps --format '{{.Names}} {{.Ports}}' | grep -q ":$PORT->"; then
-    ok "port $PORT is used by the existing Baak SAL stack"
+    ok "port $PORT is used by the existing Baak SHOILI stack"
   else
     die "Port $PORT is already in use: $(ss -ltnpH "( sport = :$PORT )" | head -1)"
   fi
@@ -486,7 +487,7 @@ EOF
       [ -n "${DEFAULT_IP:-}" ] && [ "$DEFAULT_IP" != "$DOMAIN" ] && SAN="$SAN,IP:$DEFAULT_IP"
       openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
         -keyout "$INSTALL_DIR/certs/portal.key" -out "$INSTALL_DIR/certs/portal.crt" \
-        -subj "/CN=$DOMAIN/O=Baak SAL" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+        -subj "/CN=$DOMAIN/O=Baak SHOILI" -addext "subjectAltName=$SAN" >/dev/null 2>&1
       chmod 644 "$INSTALL_DIR/certs/portal.crt"
       ok "self-signed certificate created for $SAN (agents pin it automatically)"
     fi
@@ -572,7 +573,7 @@ fi
 if [ "$SKIP_FIREWALL" = 0 ]; then
   step "Host firewall"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow "$BAAKNET_PORT/tcp" comment 'Baak SAL portal' && ok "ufw: allowed $BAAKNET_PORT/tcp"
+    ufw allow "$BAAKNET_PORT/tcp" comment 'Baak SHOILI portal' && ok "ufw: allowed $BAAKNET_PORT/tcp"
   elif systemctl is-active --quiet firewalld 2>/dev/null; then
     firewall-cmd --permanent --add-port="$BAAKNET_PORT/tcp" && firewall-cmd --reload && ok "firewalld: allowed $BAAKNET_PORT/tcp"
   else
@@ -586,7 +587,7 @@ chown -R root:root "$INSTALL_DIR"
 chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs"
 echo
 echo -e "${C_G}=====================================================================${C_0}"
-echo -e "${C_G}  Baak SAL is running${C_0}"
+echo -e "${C_G}  Baak SHOILI is running${C_0}"
 echo -e "${C_G}=====================================================================${C_0}"
 echo "  Portal URL          : $BAAKNET_PUBLIC_URL"
 echo "  Modules             : $(modules_label "$MODULES") + Administration   (change: re-run install.sh)"

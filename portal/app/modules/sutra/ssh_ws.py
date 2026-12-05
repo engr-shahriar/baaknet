@@ -311,7 +311,7 @@ class SshSession:
     async def _logout(self, out_task: asyncio.Task, why: str) -> None:
         """Before the portal closes the connection (idle timeout, terminate, tab closed): log out of the shell
         properly with "exit", so the host records a normal logout; give it a few seconds, then cut."""
-        await self._emit(f"\r\n\x1b[1;33m[Baak SAL: {why}. Logging out with \"exit\".]\x1b[0m\r\n".encode())
+        await self._emit(f"\r\n\x1b[1;33m[Baak SHOILI: {why}. Logging out with \"exit\".]\x1b[0m\r\n".encode())
         try:
             self.proc.stdin.write(b"\x03\x15exit\r")  # Ctrl+C (stop a running command), clear the line, exit
             await asyncio.wait_for(asyncio.shield(out_task), 4)
@@ -491,7 +491,7 @@ def connect_hint(address: str, exc: BaseException) -> str:
     except ValueError:
         loop = False
     if loop:
-        return ("127.0.0.1 / localhost is the portal container itself, not the server. To reach the Baak SAL server, "
+        return ("127.0.0.1 / localhost is the portal container itself, not the server. To reach the Baak SHOILI server, "
                 "use its LAN address (e.g. 10.1.1.138) or the Docker gateway 172.18.0.1 as the host address.")
     if isinstance(exc, ConnectionRefusedError):
         return ("Nothing accepts SSH on that address and port: check that the SSH server runs there "
@@ -500,5 +500,5 @@ def connect_hint(address: str, exc: BaseException) -> str:
     if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or "timed out" in str(exc).lower():
         return "No answer: a firewall drops the connection or the address / port is wrong."
     if "unreachable" in str(exc).lower():
-        return "No route from the Baak SAL server to that address."
+        return "No route from the Baak SHOILI server to that address."
     return ""

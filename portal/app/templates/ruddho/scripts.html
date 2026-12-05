@@ -1,9 +1,12 @@
 {% extends "base.html" %}
+{% from "ruddho/_csv_tools.html" import csv_menu, csv_import_modal, csv_report with context %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-file-earmark-play"></i> Preset scripts</h1>
-  {% if can_manage and not edit %}<a class="btn btn-baak" href="/ruddho/scripts?new=1"><i class="bi bi-plus-lg"></i> New script</a>{% endif %}
+  {% if not edit %}<div class="d-flex gap-2">{{ csv_menu('scripts', '#scriptTable', '/ruddho/scripts', 'scripts') }}
+  {% if can_manage %}<a class="btn btn-baak" href="/ruddho/scripts?new=1"><i class="bi bi-plus-lg"></i> New script</a>{% endif %}</div>{% endif %}
 </div>
+{{ csv_report(import_report) }}
 <p class="small text-secondary">Scripts written once here and run on a host from its page (<i>Run preset script</i>) or on many hosts and host groups at once below, as root, by users whose role has
   <code>ruddho.scripts.run</code> on hosts they may manage. The output shows in the popup. Plain shell lines run with <code>/bin/sh</code>; a script that
   starts with <code>#!</code> (e.g. <code>#!/bin/bash</code>, <code>#!/usr/bin/env python3</code>) runs with that interpreter. Not interactive (no input).</p>
@@ -48,22 +51,26 @@
     <div class="d-flex flex-wrap gap-3 align-items-center mt-1">
       <div class="form-check mb-0"><input class="form-check-input" type="checkbox" name="email_me" id="emailMe"{% if user.email.endswith('@local') %} disabled{% endif %}><label class="form-check-label small" for="emailMe">Email the results to me ({{ user.email }})</label></div>
       <input name="email_also" class="form-control form-control-sm" style="max-width:24em" placeholder="also to (emails, comma between)">
-      <select name="email_split" class="form-select form-select-sm w-auto"><option value="all">one email, a section per host</option><option value="host">one email per host</option></select>
+      <select name="email_split" class="form-select form-select-sm w-auto"><option value="all">one email, a section per host</option><option value="host">one email per host</option><option value="compare">one email, comparison table (script x host)</option></select>
     </div>
     <div class="form-text">The results page opens right away and fills in as the agents answer (within a poll interval). Emails go when every host has answered or timed out; each host's output is headed with its name and IP.</div></div>
 </div>
 <div class="card-footer d-flex justify-content-end"><button class="btn btn-baak btn-sm"><i class="bi bi-play-fill"></i> Run on the selected hosts</button></div></div>
 </form>
 {% endif %}
-<div class="card"><div class="table-responsive"><table data-columns="ruddho-scripts" class="table mb-0 align-middle" id="scriptTable" data-sortable>
-<thead><tr><th>Script</th><th>Stop after</th><th>Lines</th><th>Updated</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+<div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+  <input class="form-control" data-table-filter="#scriptTable" data-unit="script(s)" placeholder="Search scripts: name, description, text in the script">
+  <span class="input-group-text small text-secondary" data-filter-count="#scriptTable"></span>
+  <form id="scriptBulk" class="input-group-text small text-secondary"><span data-bulk-count></span></form></div>
+<div class="card"><div class="table-responsive"><table data-columns="ruddho-scripts" class="table mb-0 align-middle" id="scriptTable" data-sortable data-bulk="#scriptBulk">
+<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Script</th><th>Stop after</th><th>Lines</th><th>Updated</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
 {% for sc in scripts %}
-<tr><td data-sort="{{ sc.name }}"><span class="fw-semibold">{{ sc.name }}</span><div class="small text-secondary">{{ sc.description }}</div>
+<tr data-id="{{ sc.id }}" data-search="{{ sc.body }}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ sc.id }}" aria-label="Select {{ sc.name }}"></td><td data-sort="{{ sc.name }}"><span class="fw-semibold">{{ sc.name }}</span><div class="small text-secondary">{{ sc.description }}</div>
     <details class="small"><summary class="text-secondary">Show</summary><pre class="mb-0 p-2 bg-body-tertiary border rounded" style="max-height:30vh;overflow:auto">{{ sc.body }}</pre></details></td>
   <td data-sort="{{ '%05d' % sc.timeout }}">{{ sc.timeout }} s</td><td>{{ sc.body.count('\n') + 1 }}</td>
   <td class="small" data-sort="{{ sc.updated_at.isoformat() }}">{{ sc.updated_by }}<br>{{ sc.updated_at|ts }}</td>
   {% if can_manage %}<td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="/ruddho/scripts?edit={{ sc.id }}"><i class="bi bi-pencil"></i> Edit</a></td>{% endif %}</tr>
-{% else %}<tr><td colspan="5" class="text-center text-secondary py-4">No preset script yet.{% if can_manage %} <a href="/ruddho/scripts?new=1">Add one</a>.{% endif %}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No preset script yet.{% if can_manage %} <a href="/ruddho/scripts?new=1">Add one</a>.{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
 {% if runs %}
 <div class="card mt-3"><div class="card-header"><i class="bi bi-clock-history"></i> Recent runs on several hosts</div>
@@ -73,4 +80,5 @@
   <td class="small" data-sort="{{ r.created_at.isoformat() }}">{{ r.created_at|ts }}</td><td class="small">{% if r.email_to %}{{ 'sent' if r.finished_at else 'when done' }}{% else %}-{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
 {% endif %}
+{% if not edit %}{{ csv_import_modal('scripts', '/ruddho/scripts', csv_columns) }}{% endif %}
 {% endblock %}

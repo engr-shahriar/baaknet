@@ -1,4 +1,4 @@
-"""Database models. Core (users/RBAC/settings/audit/email) + module 1 (Baak Ruddho)."""
+"""Database models. Core (users/RBAC/settings/audit/email) + module 1 (Baak Songjom)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -208,13 +208,14 @@ class EmailOutbox(Base):
     to_addrs: Mapped[str] = mapped_column(Text)
     subject: Mapped[str] = mapped_column(String(255))
     body: Mapped[str] = mapped_column(LongText)
+    html: Mapped[str | None] = mapped_column(LongText, nullable=True)   # 3.22.0: own HTML part (else made from body)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")
     sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
-# ------------------------------------------------------------- module: Baak Ruddho
+# ------------------------------------------------------------- module: Baak Songjom
 host_group_members = Table(
     "br_host_group_members", Base.metadata,
     Column("group_id", ForeignKey("br_host_groups.id", ondelete="CASCADE"), primary_key=True),
@@ -232,7 +233,7 @@ class HostGroup(Base):
 
 
 class AccessGrant(Base):
-    """Scoped Baak Ruddho access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
+    """Scoped Baak Songjom access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
 
     level: view  = see the hosts/profiles in scope
            apply = view + apply / remove / enable / disable / reorder / push the profiles in scope on the hosts in scope
@@ -288,7 +289,7 @@ class Host(Base):
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)
     base_loopback: Mapped[bool] = mapped_column(Boolean, default=True)
     base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
-    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SAL portal IP
+    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SHOILI portal IP
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     assignments: Mapped[list["HostProfile"]] = relationship(
@@ -437,6 +438,7 @@ class ScriptRun(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
     email_to: Mapped[str] = mapped_column(String(1024), default="")      # empty = no email
     per_host: Mapped[bool] = mapped_column(Boolean, default=False)       # one email per host instead of one for all
+    email_mode: Mapped[str] = mapped_column(String(16), default="all")   # 3.22.0: all | host | compare
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 

@@ -19,7 +19,7 @@
   </div>
   <div class="form-text" id="scriptDesc"></div>
   {% for sc in scripts %}<details class="small mt-1 script-body d-none" data-id="{{ sc.id }}"><summary class="text-secondary">Show the script</summary><pre class="mb-0 p-2 bg-body-tertiary border rounded small" style="max-height:30vh;overflow:auto">{{ sc.body }}</pre></details>{% endfor %}
-  {% else %}<p class="mb-0 small text-secondary">No preset script yet. {% if 'ruddho.scripts.manage' in perms %}<a href="/ruddho/scripts?new=1" target="_top">Add one</a>{% else %}Ask an administrator to add scripts under Baak Ruddho → Preset scripts.{% endif %}</p>{% endif %}
+  {% else %}<p class="mb-0 small text-secondary">No preset script yet. {% if 'ruddho.scripts.manage' in perms %}<a href="/ruddho/scripts?new=1" target="_top">Add one</a>{% else %}Ask an administrator to add scripts under Baak Songjom → Preset scripts.{% endif %}</p>{% endif %}
 </form>
 <script>
 (function () {

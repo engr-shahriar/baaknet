@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove the Baak Ruddho agent. By default the managed BR_* chains are kept in iptables;
+# Remove the Baak Songjom agent. By default the managed BR_* chains are kept in iptables;
 # pass --remove-chains to delete them too.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 1; }
@@ -18,4 +18,4 @@ if [ "${1:-}" = "--remove-chains" ]; then
   done
 fi
 rm -rf /etc/baakruddho /var/lib/baakruddho /opt/baakruddho
-echo "Baak Ruddho agent removed."
+echo "Baak Songjom agent removed."

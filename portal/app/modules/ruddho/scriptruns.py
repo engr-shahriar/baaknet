@@ -1,5 +1,6 @@
 """Preset scripts run on several hosts (3.19.0): the worker closes a run when every host has answered (or the
-command expired / got lost) and emails the results, one section per host or one email per host."""
+command expired / got lost) and emails the results: one section per host, one email per host, or (3.22.0) one
+comparison email with a table, a row per script and a column per host."""
 from __future__ import annotations
 
 import datetime as dt
@@ -14,6 +15,76 @@ from .agent_api import command_state
 
 GIVE_UP_HOURS = 3          # a run still not finished after this is closed with what it has
 OUTPUT_PER_HOST = 60000    # characters of output per host x script in the email
+OUTPUT_PER_CELL = 4000     # characters per cell of the comparison table (the results page has everything)
+STATE_TEXT = {"expired": "NOT RUN (agent did not pick it up)", "lost": "NO ANSWER", "waiting": "NOT RUN yet",
+              "running": "STILL RUNNING"}
+
+
+def compare_grid(cmds, states):
+    """(scripts, hosts, {(script, host_id): HostCommand}) in the order they were queued."""
+    scripts, hosts, cell = [], [], {}
+    for c in cmds:
+        if c.script_name not in scripts:
+            scripts.append(c.script_name)
+        if c.host not in hosts:
+            hosts.append(c.host)
+        cell[(c.script_name, c.host_id)] = c
+    return scripts, hosts, cell
+
+
+def _cell_text(c, st) -> tuple[str, str]:
+    """(status line, output) of one table cell."""
+    if c is None:
+        return "-", ""
+    if st != "done":
+        return STATE_TEXT.get(st, st), ""
+    out = (c.output or "").rstrip() or "(no output)"
+    if len(out) > OUTPUT_PER_CELL:
+        out = out[:OUTPUT_PER_CELL] + f"\n… (cut: {len(c.output):,} characters, see the results page)"
+    return f"exit code {c.exit_code}", out
+
+
+def compare_email(run, cmds, states, summary: str, link: str) -> tuple[str, str]:
+    """Text and HTML of the comparison email: rows = scripts, columns = hosts, cell = exit code + output."""
+    import html as h
+    scripts, hosts, cell = compare_grid(cmds, states)
+    text = [summary, "Comparison: one block per script, the hosts side by side.", ""]
+    for sn in scripts:
+        text.append(f"########## Script: {sn}")
+        for ho in hosts:
+            c = cell.get((sn, ho.id))
+            head, out = _cell_text(c, states.get(c.id) if c else None)
+            text.append(f"----- {ho.name} ({ho.ip}) · {head}")
+            if out:
+                text.append(out)
+        text.append("")
+    th = "padding:6px 8px;border:1px solid #d5dae1;background:#0f3d4c;color:#fff;text-align:left;vertical-align:top"
+    td = "padding:6px 8px;border:1px solid #d5dae1;vertical-align:top;font-size:12px"
+    out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">",
+           "<div style=\"background:#fff;border:1px solid #e3e6ea;border-radius:8px;overflow:auto\">",
+           "<div style=\"padding:10px 16px;background:#070b18;color:#fff;font-weight:600\">"
+           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SHOILI &middot; "
+           f"Script run #{run.id}: comparison</div>",
+           "<div style=\"padding:12px 16px;white-space:pre-wrap\">" + h.escape(summary).replace(
+               h.escape(link), f'<a href="{h.escape(link)}">{h.escape(link)}</a>') + "</div>",
+           "<table style=\"border-collapse:collapse;margin:0 16px 16px\"><tr>"
+           f"<th style=\"{th}\">Script</th>" + "".join(
+               f"<th style=\"{th}\">{h.escape(ho.name)}<div style=\"font-weight:400;font-size:11px\">{h.escape(ho.ip)}</div></th>"
+               for ho in hosts) + "</tr>"]
+    for sn in scripts:
+        row = [f"<td style=\"{td};font-weight:700;background:#f1f4f7\">{h.escape(sn)}</td>"]
+        for ho in hosts:
+            c = cell.get((sn, ho.id))
+            st = states.get(c.id) if c else None
+            head, body = _cell_text(c, st)
+            good = st == "done" and c.exit_code == 0
+            color = "#166534" if good else "#991b1b"
+            row.append(f"<td style=\"{td}\"><div style=\"color:{color};font-weight:600\">{h.escape(head)}</div>"
+                       + (f"<pre style=\"margin:4px 0 0;font:11px/1.35 Consolas,Menlo,monospace;white-space:pre-wrap;"
+                          f"min-width:26em;max-width:60em\">{h.escape(body)}</pre>" if body else "") + "</td>")
+        out.append("<tr>" + "".join(row) + "</tr>")
+    out.append("</table></div></body></html>")
+    return "\n".join(text), "".join(out)
 
 
 def _block(c: HostCommand, st: str, fmt) -> str:
@@ -50,7 +121,11 @@ def finish_runs(db: Session) -> int:
             by_host: dict[int, list] = {}
             for c in cmds:
                 by_host.setdefault(c.host_id, []).append(c)
-            if run.per_host:
+            if (run.email_mode or "") == "compare":
+                text, html = compare_email(run, cmds, states, summary, link)
+                queue_email(db, f"Script run #{run.id} comparison: {run.scripts} on {run.host_count} host(s) "
+                                f"({ok}/{len(cmds)} OK)", text, to=to, html=html)
+            elif run.per_host:
                 for cs in by_host.values():
                     h = cs[0].host
                     bad = sum(1 for c in cs if not (states[c.id] == "done" and c.exit_code == 0))

@@ -26,8 +26,8 @@
   </div>
   {% endfor %}
 {% if section.startswith('Hosts:') %}
-  <div class="col-12 small text-body-secondary">Matched by the IP address (Baakkalap hosts with a DNS name are not matched). The first sync gives both modules Baak Ruddho's name.
-    With <i>full</i>, a Baak Ruddho host appears in Baakkalap as an SSH host (port 22), and a Baakkalap host appears in Baak Ruddho waiting for its agent (<i>Generate enrollment command</i> on its page). Deleting a host is never synced. The worker syncs every 20 seconds.
+  <div class="col-12 small text-body-secondary">Matched by the IP address (Baakkalap hosts with a DNS name are not matched). The first sync gives both modules Baak Songjom's name.
+    With <i>full</i>, a Baak Songjom host appears in Baakkalap as an SSH host (port 22), and a Baakkalap host appears in Baak Songjom waiting for its agent (<i>Generate enrollment command</i> on its page). Deleting a host is never synced. The worker syncs every 20 seconds.
     {% if sync_skipped %}<div class="alert alert-warning py-1 px-2 mt-2 mb-0"><b>Not synced:</b><ul class="mb-0">{% for x in sync_skipped %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}</div>
 {% endif %}
 {% if section == 'Notifications' %}
@@ -50,13 +50,13 @@
     <label class="form-check-label" for="mod_{{ k }}"><i class="bi bi-{{ m.icon }}"></i> <b>{{ m.title }}</b> <span class="text-secondary small">{{ m.subtitle }}</span></label></div>{% else %}<p class="small text-secondary">No module is installed on this server.</p>{% endfor %}
   {% if winbox_installed %}<div class="form-check form-switch mb-2 ms-4"><input class="form-check-input" type="checkbox" role="switch" name="winbox" id="mod_winbox" {% if winbox_on %}checked{% endif %} {% if not user.is_superadmin %}disabled{% endif %}>
     <label class="form-check-label" for="mod_winbox">WinBox gateway for MikroTik routers <span class="text-secondary small">(Baakkalap; downloads WinBox from mikrotik.com when first used)</span></label></div>{% endif %}
-  <div class="small text-secondary mb-2">A switched-off module disappears from the menu, roles and dashboard, and its pages answer "switched off"; its data stays and comes back unchanged when you switch it on again. Baak Ruddho agents keep their rules and keep reporting in while it is off. Administration is always on.</div>
+  <div class="small text-secondary mb-2">A switched-off module disappears from the menu, roles and dashboard, and its pages answer "switched off"; its data stays and comes back unchanged when you switch it on again. Baak Songjom agents keep their rules and keep reporting in while it is off. Administration is always on.</div>
   {% if user.is_superadmin %}<button class="btn btn-baak btn-sm">Save modules</button>{% else %}<div class="small text-warning-emphasis">Only a superadmin can change this.</div>{% endif %}
 </form></div>
 
 {% set sev_cls = {'critical': 'danger', 'warning': 'warning', 'approval': 'primary', 'info': 'info', 'success': 'success'} %}
 <div class="card mt-4" id="notifyRules"><div class="card-header"><i class="bi bi-bell"></i> Notification rules <span class="small text-secondary">who gets which host notifications, by severity and host / host group</span></div>
-<div class="card-body small text-secondary pb-0">Each rule adds people to Baak Ruddho host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
+<div class="card-body small text-secondary pb-0">Each rule adds people to Baak Songjom host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
   They come on top of <i>Extra notification emails</i> and the <code>alerts.receive</code> switches above (turn those off to rely on the rules only). A person matched by several rules gets one notification.</div>
 <div class="table-responsive"><table data-columns="admin-notify-rules" data-sortable class="table table-sm mb-0 align-middle mt-2">
 <thead><tr><th>Who</th><th>Severities</th><th>Hosts</th><th>Channel</th><th></th></tr></thead><tbody>

@@ -1,4 +1,4 @@
-"""Baak SAL - application entry point. Modules plug in via routers + NAV entries."""
+"""Baak SHOILI - application entry point. Modules plug in via routers + NAV entries."""
 from __future__ import annotations
 
 import datetime as dt
@@ -33,7 +33,7 @@ app.include_router(app_api.router)  # Android app: device token + notifications 
 
 def _gate(key: str):
     """3.20.0: pages of a module switched off under Settings -> Modules answer "switched off". Its routes stay
-    loaded; the Baak Ruddho agent API is not gated, so agents keep their rules and keep reporting in."""
+    loaded; the Baak Songjom agent API is not gated, so agents keep their rules and keep reporting in."""
     from fastapi import Depends
 
     def module_on() -> None:
@@ -42,7 +42,7 @@ def _gate(key: str):
                                    "Administration → Settings → Modules.")
     return [Depends(module_on)]
 
-# ---- Module 1: Baak Ruddho (installed when BAAKNET_MODULES contains "ruddho")
+# ---- Module 1: Baak Songjom (installed when BAAKNET_MODULES contains "ruddho")
 if "ruddho" in config.installed_modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
     from .modules.ruddho import approvals as ruddho_approvals

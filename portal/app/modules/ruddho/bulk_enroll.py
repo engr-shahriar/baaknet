@@ -54,7 +54,7 @@ async def bulk_tokens(request: Request, user: User = Depends(current_user), db: 
         return back("/ruddho/bulk-enroll")
     buf = io.StringIO()
     now = utcnow()
-    buf.write(f"# Baak Ruddho enrollment tokens - SECRET, one-time, valid {ENROLL_TTL_HOURS} h. Generated "
+    buf.write(f"# Baak Songjom enrollment tokens - SECRET, one-time, valid {ENROLL_TTL_HOURS} h. Generated "
               f"{now:%Y-%m-%d %H:%M} UTC by {user.email} on {config.public_url}\n")
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(["name", "ip", "token", "expires_utc", "ssh_port", "ssh_user"])

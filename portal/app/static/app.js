@@ -281,7 +281,7 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   load(); setInterval(load, 30000);
 })();
 
-// ---- Android app (3.4.0). The Baak SAL app shows this portal in a WebView and adds window.BaakSALApp.
+// ---- Android app (3.4.0). The Baak SHOILI app shows this portal in a WebView and adds window.BaakSALApp.
 // A WebView cannot save files made in the page or answers to POST forms, so those (export / download forms, SFTP
 // files) are fetched here and handed to the app in pieces; the app saves them in the phone's Downloads folder.
 (function () {

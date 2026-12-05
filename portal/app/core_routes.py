@@ -613,7 +613,7 @@ SETTINGS_FORM = [
         ("agent_poll_seconds", "Agent poll interval (seconds)", "number"),
         ("drop_grace_minutes", "Auto-restore when INPUT has no DROP for (minutes)", "number"),
         ("auto_restore", "Auto-restore the last good filter table when DROP is missing", "bool"),
-        ("enforce_managed", "Re-apply Baak Ruddho chains automatically when tampered", "bool"),
+        ("enforce_managed", "Re-apply Baak Songjom chains automatically when tampered", "bool"),
         ("agent_auto_upgrade", "Agents upgrade themselves automatically when the portal has a newer agent version (agent 1.9.0 or newer)", "bool"),
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
         ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
@@ -627,7 +627,7 @@ SETTINGS_FORM = [
         ("sutra_sftp_max_mb", "Largest file moved through the SFTP browser (MB)", "number"),
         ("sutra_session_alert", "Email the session administrators (permission sutra.sessions.manage) when one user has this many sessions open at once (0 = off)", "number"),
     ]),
-    ("Hosts: Baak Ruddho and Baakkalap", [
+    ("Hosts: Baak Songjom and Baakkalap", [
         ("host_sync", "One host list for both modules, matched by IP address (groups, policies and access stay separate per module)",
          "choice:off=Off: each module has its own host list|names=Same IP = same name: a rename in one module follows in the other|full=Same names, and a host added in one module is added to the other"),
     ]),
@@ -655,7 +655,7 @@ SETTINGS_FORM = [
 
 
 SECTION_MODULE = {"Agent monitoring": "ruddho", "Baakkalap: remote sessions": "sutra",
-                  "Hosts: Baak Ruddho and Baakkalap": "ruddho+sutra"}
+                  "Hosts: Baak Songjom and Baakkalap": "ruddho+sutra"}
 
 
 def settings_form() -> list:

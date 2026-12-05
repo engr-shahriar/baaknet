@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Baak Ruddho bulk agent installer - run on a Windows (or Linux/macOS) workstation.
+"""Baak Songjom bulk agent installer - run on a Windows (or Linux/macOS) workstation.
 
-Installs and enrolls the Baak Ruddho agent on many hosts at once over SSH, using the hosts' own sudo login.
+Installs and enrolls the Baak Songjom agent on many hosts at once over SSH, using the hosts' own sudo login.
 The workstation is the only machine that needs to reach both the hosts (SSH) and the portal (HTTPS).
 
-  1. Portal: Baak Ruddho > Target hosts > Bulk enrollment > tick the hosts (default: all awaiting agent)
+  1. Portal: Baak Songjom > Target hosts > Bulk enrollment > tick the hosts (default: all awaiting agent)
      > Download enrollment CSV  (name, ip, token, expires_utc; tokens valid 24 h, one per host)
   2. Workstation:  python baak-bulk-agent.py --portal https://portal:14135 --tokens enrollment.csv
                    --user myuser --ports 78,22
@@ -419,7 +419,7 @@ echo "@@OK check"
 def load_hosts(o) -> list[dict]:
     tokens = read_csv(o.tokens)
     if not tokens or "token" not in tokens[0] or "ip" not in tokens[0]:
-        sys.exit(f"{o.tokens}: not a Baak Ruddho enrollment CSV (needs columns name, ip, token). Download it from "
+        sys.exit(f"{o.tokens}: not a Baak Songjom enrollment CSV (needs columns name, ip, token). Download it from "
                  "Target hosts > Bulk enrollment on the portal.")
     rows = {t["name"]: t for t in tokens if t.get("name")}
     if o.hosts:
@@ -457,13 +457,13 @@ def load_hosts(o) -> list[dict]:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Install the Baak Ruddho agent on many hosts over SSH.",
+    ap = argparse.ArgumentParser(description="Install the Baak Songjom agent on many hosts over SSH.",
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
     ap.add_argument("--portal", help="portal address as THIS computer reaches it, e.g. https://voicecloud.bol-online.com:14135")
     ap.add_argument("--agent-url", default="", help="portal address the HOSTS' agents use (default: the portal's "
                     "public address, as in its one-line enrollment command)")
     ap.add_argument("--tokens", help="enrollment CSV downloaded from Target hosts > Bulk enrollment")
-    ap.add_argument("--hosts", default="", help="optional: your host CSV (the one imported into Baak Ruddho) to "
+    ap.add_argument("--hosts", default="", help="optional: your host CSV (the one imported into Baak Songjom) to "
                     "limit the run to its hosts; may carry ssh_port / ssh_user columns")
     ap.add_argument("--only", default="", help="optional: comma-separated host names or IPs")
     ap.add_argument("--user", help="SSH user on the hosts (a sudoer)")
@@ -485,7 +485,7 @@ def main():
     ap.add_argument("--version", action="version", version=TOOL_VERSION)
     o = ap.parse_args()
 
-    print(f"Baak Ruddho bulk agent installer {TOOL_VERSION}\n")
+    print(f"Baak Songjom bulk agent installer {TOOL_VERSION}\n")
     o.portal = (o.portal or ask("Portal address (as this computer reaches it)", "https://")).rstrip("/")
     o.tokens = o.tokens or ask("Enrollment CSV from the portal")
     o.user = o.user or ask("SSH user on the hosts", getpass.getuser())

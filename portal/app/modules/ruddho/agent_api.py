@@ -67,7 +67,7 @@ def _ca_pem() -> str:
 def install_script(token: str = "", db: Session = Depends(get_db)):
     host = db.scalar(select(Host).where(Host.enroll_token_hash == sha(token))) if token else None
     if host is None or host.enroll_expires is None or host.enroll_expires < utcnow():
-        return PlainTextResponse("echo 'Baak Ruddho: invalid or expired enrollment token' >&2; exit 1\n", 403)
+        return PlainTextResponse("echo 'Baak Songjom: invalid or expired enrollment token' >&2; exit 1\n", 403)
     with open(os.path.join(config.agent_dir, "install-agent.sh"), encoding="utf-8") as fh:
         script = fh.read()
     return (script.replace("__PORTAL_URL__", config.public_url)
@@ -245,6 +245,29 @@ def _should_email(db: Session, ev: HostEvent) -> bool:
     return ev.severity in ("warning", "critical")
 
 
+PORTAL_MOVE_MIN = (1, 16, 0)   # agents that follow a portal address / certificate change by themselves
+
+
+def portal_info() -> dict:
+    """3.22.0: what agents 1.16.0+ need to follow a change of the portal's address or certificate:
+    urls (first = the address to use, the rest = fallbacks) and ca (pinned self-signed certificate + the
+    coming one that reconfigure.sh --prepare made)."""
+    urls = list(dict.fromkeys([config.public_url.rstrip("/")] + config.agent_urls_extra))
+    out: dict = {"urls": urls}
+    pems = [_ca_pem()]
+    try:
+        nxt = config.agent_next_ca_file
+        if nxt and os.path.isfile(nxt) and cert_is_self_signed(nxt):
+            with open(nxt, encoding="ascii") as fh:
+                pems.append(fh.read().strip())
+    except OSError:
+        pass
+    pems = [p for p in dict.fromkeys(pems) if p]
+    if pems and pems[0]:
+        out["ca"] = "\n".join(pems)
+    return out
+
+
 @router.post("/api/agent/sync")
 async def sync(request: Request, db: Session = Depends(get_db)):
     host = _auth(request, db)
@@ -319,6 +342,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)
+    if version_tuple(host.agent_version or "0") >= PORTAL_MOVE_MIN:
+        resp["portal"] = portal_info()
     if agent_supports_geo(host):
         geo = {cc: digest for cc, digest in geoip.host_geo(db, host).items() if digest}
         if geo:

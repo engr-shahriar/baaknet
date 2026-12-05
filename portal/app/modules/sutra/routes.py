@@ -72,7 +72,7 @@ def hosts_page(request: Request, user: User = Depends(current_user), db: Session
         "can_add": "sutra.hosts.manage" in acc.perms,
         "groups": db.scalars(select(SutraHostGroup).order_by(SutraHostGroup.name)).all(),
         "winbox_gw": _winbox_health() if config.winbox_gateway and "sutra.hosts.manage" in acc.perms else None,
-        # "Add it to Baakkalap" on a Baak Ruddho host page opens the form filled in
+        # "Add it to Baakkalap" on a Baak Songjom host page opens the form filled in
         "prefill": {"name": request.query_params.get("name", "")[:64],
                     "address": request.query_params.get("address", "")[:255]}
         if request.query_params.get("add") else None,
@@ -303,7 +303,7 @@ def export(kind: str, user: User = Depends(current_user), db: Session = Depends(
         groups = [g for g in groups if any(h.id in ids for h in g.hosts)]
     body = export_csv(kind, hosts, groups)
     return Response(body, media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": f'attachment; filename="baaksal-sutra-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
+        "Content-Disposition": f'attachment; filename="baakshoili-sutra-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
 @router.post("/import")
@@ -813,7 +813,7 @@ async def logs_export(request: Request, user: User = Depends(current_user), db: 
     log_action(db, request, user, "sutra.logs.export", f"{n} log(s)")
     db.commit()
     return Response(buf.getvalue(), media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="baaksal-sutra-logs-{utcnow():%Y%m%d-%H%M}.zip"'})
+        "Content-Disposition": f'attachment; filename="baakshoili-sutra-logs-{utcnow():%Y%m%d-%H%M}.zip"'})
 
 
 @router.post("/logs/{name}/delete")

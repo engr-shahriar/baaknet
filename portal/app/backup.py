@@ -208,10 +208,10 @@ def loads(blob: bytes) -> dict:
     try:
         data = json.loads(blob.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError, EOFError, OSError):
-        raise ValueError("Not a Baak SAL backup file (not JSON or .json.gz). Server backups made by "
+        raise ValueError("Not a Baak SHOILI backup file (not JSON or .json.gz). Server backups made by "
                          "backup.sh (.tar.gz) are restored with restore.sh on the server.") from None
     if not isinstance(data, dict) or data.get("format") != "baaksal-backup":
-        raise ValueError("Not a Baak SAL backup file (missing format: baaksal-backup).")
+        raise ValueError("Not a Baak SHOILI backup file (missing format: baaksal-backup).")
     return data
 
 

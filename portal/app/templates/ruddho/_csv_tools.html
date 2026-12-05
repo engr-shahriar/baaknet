@@ -21,10 +21,10 @@
   <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import CSV</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body">
     <input type="file" name="file" accept=".csv,text/csv" class="form-control mb-1" multiple required>
-    <div class="form-text mb-2">You can pick several files at once (e.g. a policies file, a hosts file and a host groups file). They are imported in one go: policies first, then hosts, then host groups.</div>
+    <div class="form-text mb-2">You can pick several files at once (e.g. a policies file, a hosts file and a host groups file). They are imported in one go: scripts and policies first, then hosts, then host groups.</div>
     <div class="row g-2">
       <div class="col-md-4"><label class="form-label small">Files contain</label><select name="kind" class="form-select">
-        <option value="">Detect from each file's header</option><option value="hosts">Hosts</option><option value="profiles">Policies</option><option value="groups">Host groups</option></select></div>
+        <option value="">Detect from each file's header</option><option value="hosts">Hosts</option><option value="profiles">Policies</option><option value="groups">Host groups</option><option value="scripts">Preset scripts</option></select></div>
       <div class="col-md-8"><label class="form-label small">Existing items</label><select name="mode" class="form-select">
         <option value="add">Add new only (skip names that exist)</option>
         <option value="update">Add new and update existing (policies: rules are replaced by the file)</option></select></div>
@@ -37,6 +37,7 @@
         <li><b>hosts</b>: <code>groups</code> = <code>Softswitches;Dhaka</code> (created if missing). <code>policies</code> = <code>Web Servers;!Customer SIP</code> in order, <code>!</code> = applied but disabled. Policies are added, never removed. New hosts get an enrollment command on their host page.</li>
         <li><b>policies</b>: one row per rule; repeat the policy name on each row. <code>src_countries</code> = GeoIP country codes, e.g. <code>BD;SG</code> (INPUT / PREROUTING only). <code>date</code> = YYYY-MM-DD (empty = today).</li>
         <li><b>host groups</b>: <code>hosts</code> = <code>web-01;web-02</code> (the list replaces the members).</li>
+        <li><b>scripts</b>: <code>script</code> = the whole script in one cell (line breaks kept; spreadsheets keep them inside quotes), <code>timeout</code> = seconds (10, 30, 60, 120, 300, 600).</li>
       </ul></details>
   </div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak"><i class="bi bi-upload"></i> Import</button></div>

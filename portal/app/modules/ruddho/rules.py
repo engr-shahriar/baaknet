@@ -377,14 +377,14 @@ def _parse_save(text: str) -> tuple[list[str], dict]:
 
 def expected_save(host, desired: dict | None = None) -> str:
     """The host's iptables-save as it should look once `desired` is applied: the last ruleset the agent
-    reported, with every Baak Ruddho chain and jump replaced by the desired ones. An approximation of
+    reported, with every Baak Songjom chain and jump replaced by the desired ones. An approximation of
     what the agent does (same placement rules), used for approval emails and the approval page."""
     desired = desired if desired is not None else build_desired(host)
     order, tables = _parse_save(host.last_ruleset or "")
     head = ["# Expected iptables-save for %s after the change (based on the ruleset the agent last reported)"
             % host.name]
     if not order:
-        head.append("# The agent has not reported a ruleset yet: only the Baak Ruddho part is shown.")
+        head.append("# The agent has not reported a ruleset yet: only the Baak Songjom part is shown.")
     portal_top = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP} ")
                   and "Baak SAL portal" in l]
     portal_out = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP_OUT} ")]
@@ -481,7 +481,7 @@ BUILTIN_ORDER = ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"]
 
 
 def managed_lines(save_text: str) -> list[str]:
-    """Only the Baak Ruddho part of an iptables-save (BR_* chains, their rules, the jumps into them), in a
+    """Only the Baak Songjom part of an iptables-save (BR_* chains, their rules, the jumps into them), in a
     stable order (tables, chain names; rule order inside a chain kept) so a diff shows only real changes."""
     decl, rules, table = [], [], ""
     for line in (save_text or "").splitlines():

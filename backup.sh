@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SAL - full server backup: MariaDB dump + .env + certificates + stored
+#  Baak SHOILI - full server backup: MariaDB dump + .env + certificates + stored
 #  portal backups (+ Baakkalap session logs with --with-session-logs), in one tar.gz.
 #  Use restore.sh to restore it.
 #
@@ -33,7 +33,7 @@ if [ -n "$CRON" ]; then
   [[ "$CRON" =~ ^([0-2]?[0-9]):([0-5][0-9])$ ]] || { echo "--install-cron HH:MM"; exit 1; }
   H=$((10#${BASH_REMATCH[1]})) M=$((10#${BASH_REMATCH[2]}))
   cat > /etc/cron.d/baaksal-backup <<CRONEOF
-# Baak SAL nightly server backup (created by backup.sh)
+# Baak SHOILI nightly server backup (created by backup.sh)
 $M $H * * * root $SELF --dir $DEST --keep $KEEP --install-dir $INSTALL_DIR$( [ "$WITH_LOGS" = 1 ] && echo " --with-session-logs") >> /var/log/baaksal-backup.log 2>&1
 CRONEOF
   chmod 644 /etc/cron.d/baaksal-backup

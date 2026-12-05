@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baak Ruddho agent installer - served by the Baak SAL portal with values filled in.
+# Baak Songjom agent installer - served by the Baak SHOILI portal with values filled in.
 #   curl -fsSL 'https://PORTAL/agent/install.sh?token=TOKEN' | sudo bash
 set -euo pipefail
 
@@ -44,7 +44,7 @@ fi
 command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
 
 if systemctl is-active --quiet firewalld 2>/dev/null; then
-  say "WARNING: firewalld is active. Baak Ruddho manages iptables directly; firewalld reloads can remove its chains (the agent will detect and report that)."
+  say "WARNING: firewalld is active. Baak Songjom manages iptables directly; firewalld reloads can remove its chains (the agent will detect and report that)."
 fi
 
 mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"
