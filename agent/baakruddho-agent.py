@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.16.0"
+VERSION = "1.16.1"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -95,8 +95,27 @@ def run(cmd, data=None, check=True):
     return p
 
 
+_WAIT = None
+
+
+def ipt_wait():
+    """The lock-wait option this host's iptables accepts: '-w 5' (1.6+), '-w' (1.4.20-1.4.21, e.g. CentOS 7)
+    or nothing (older, e.g. CentOS 6). Probed once, then cached."""
+    global _WAIT
+    if _WAIT is None:
+        _WAIT = []
+        for opt in (["-w", "5"], ["-w"]):
+            try:
+                if run(["iptables"] + opt + ["-t", "filter", "-S", "INPUT"], check=False).returncode == 0:
+                    _WAIT = opt
+                    break
+            except Exception:
+                pass
+    return list(_WAIT)
+
+
 def ipt(table, *args, check=True):
-    return run(["iptables", "-w", "5", "-t", table] + list(args), check=check)
+    return run(["iptables"] + ipt_wait() + ["-t", table] + list(args), check=check)
 
 
 def read_json(path, default):
@@ -186,7 +205,7 @@ def iptables_listing():
     readable view. Asked for by the portal on demand (want_listing)."""
     out = []
     for table in ("filter", "nat", "mangle", "raw"):
-        p = run(["iptables", "-w", "5", "-t", table, "-nvL", "--line-numbers"], check=False)
+        p = run(["iptables"] + ipt_wait() + ["-t", table, "-nvL", "--line-numbers"], check=False)
         if p.returncode != 0:
             continue
         text = p.stdout.rstrip()
