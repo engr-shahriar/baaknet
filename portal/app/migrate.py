@@ -33,6 +33,7 @@ ADDED_COLUMNS = {
     "br_profile_rules": {
         "in_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
         "out_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
+        "src_geo": "VARCHAR(120) NOT NULL DEFAULT ''",   # 3.21.0 GeoIP
     },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",

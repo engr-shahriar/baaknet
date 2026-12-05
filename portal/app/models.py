@@ -341,8 +341,22 @@ class ProfileRule(Base):
     out_iface: Mapped[str] = mapped_column(String(16), default="")  # -o, empty = any interface
     rule_date: Mapped[dt.date] = mapped_column(Date)
     reference: Mapped[str] = mapped_column(String(160), default="")
+    src_geo: Mapped[str] = mapped_column(String(120), default="")   # 3.21.0 GeoIP: source countries "BD,SG"
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GeoList(Base):
+    """GeoIP (3.21.0): the IPv4 networks of one country, downloaded by the portal (or uploaded) and handed to the
+    agents of hosts whose rules use it; the agent loads them into ipset brgeo_<cc>."""
+    __tablename__ = "br_geo_lists"
+    cc: Mapped[str] = mapped_column(String(2), primary_key=True)
+    cidrs: Mapped[str] = mapped_column(LongText, default="")      # one network per line
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    sha: Mapped[str] = mapped_column(String(64), default="")
+    source: Mapped[str] = mapped_column(String(255), default="")
+    updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(String(500), default="")   # last download problem
 
 
 class ProfileEditor(Base):

@@ -206,6 +206,8 @@ def main() -> None:
                     auto_submit(db)
                     from .modules.ruddho.scriptruns import finish_runs
                     finish_runs(db)
+                    from .modules.ruddho.geoip import refresh_due
+                    refresh_due(db)
                 if "sutra" in config.modules:
                     rotate_sutra_logs(db)
                 if "boraddo" in config.modules:

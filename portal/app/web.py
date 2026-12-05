@@ -90,8 +90,9 @@ async def form_data(request: Request) -> dict:
     return data
 
 
-async def form_with_files(request: Request) -> tuple[dict, dict]:
-    """Like form_data() for multipart forms: returns (fields, {name: (filename, bytes)})."""
+async def form_with_files(request: Request, multi: bool = False) -> tuple[dict, dict]:
+    """Like form_data() for multipart forms: returns (fields, {name: (filename, bytes)}).
+    multi=True: {name: [(filename, bytes), ...]} with every file sent under that name (<input multiple>)."""
     form = await request.form()
     sent = form.get("csrf_token", "")
     if not sent or not secrets.compare_digest(str(sent), request.session.get("csrf", "")):
@@ -102,10 +103,13 @@ async def form_with_files(request: Request) -> tuple[dict, dict]:
         vals = form.getlist(k)
         uploads = [v for v in vals if hasattr(v, "read")]
         if uploads:
-            up = uploads[0]
-            content = await up.read()
-            if content:
-                files[k] = (up.filename or "upload", content)
+            got = []
+            for up in uploads if multi else uploads[:1]:
+                content = await up.read()
+                if content:
+                    got.append((up.filename or "upload", content))
+            if got:
+                files[k] = got if multi else got[0]
             continue
         data[k] = vals if len(vals) > 1 or k.endswith("[]") else str(vals[0])
     return data, files

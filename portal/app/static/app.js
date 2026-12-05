@@ -437,3 +437,27 @@ if (document.documentElement.classList.contains('in-frame')) {
 }
 // 3.15.0: Enter in a checklist filter box must not submit the form around it (e.g. "Apply on selected hosts")
 document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }));
+
+// 3.21.0: Import / export drop-down on the hosts, policies and host groups pages (templates/ruddho/_csv_tools.html).
+// [data-csv-export="shown"|"ticked"] links export the rows with data-id that the search / filters leave shown, or the
+// ticked ones among them; the counts are refreshed each time the drop-down opens.
+(function () {
+  const ids = a => {
+    const t = document.querySelector(a.dataset.table); if (!t) return [];
+    let rows = [...t.querySelectorAll('tbody tr[data-id]')].filter(r => r.style.display !== 'none');
+    if (a.dataset.csvExport === 'ticked') rows = rows.filter(r => { const b = r.querySelector('input.bulk-sel'); return b && b.checked; });
+    return rows.map(r => r.dataset.id);
+  };
+  document.querySelectorAll('[data-csv-menu]').forEach(btn => btn.addEventListener('show.bs.dropdown', () => {
+    btn.parentElement.querySelectorAll('[data-csv-export]').forEach(a => {
+      const n = ids(a).length;
+      a.querySelector('[data-n]').textContent = n;
+      a.classList.toggle('disabled', !n);
+    });
+  }));
+  document.querySelectorAll('[data-csv-export]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault();
+    const list = ids(a); if (!list.length) return;   // an empty list would mean "everything" to the server
+    location.href = a.getAttribute('href') + '?ids=' + list.join(',');
+  }));
+})();

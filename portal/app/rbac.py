@@ -27,6 +27,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.approvals.manage": ("ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
     "ruddho.scripts.manage": ("ruddho", "Add / edit / delete preset scripts (Baak Ruddho → Preset scripts)"),
     "ruddho.scripts.run": ("ruddho", "Run preset scripts as root on the hosts they may manage (Run preset script on the host page)"),
+    "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (Baak Ruddho → GeoIP countries)"),
     "ruddho.hosts.command": ("ruddho", "Run any shell command as root on the hosts they may manage (Run command on the host page; every command is audited)"),
 }
 
@@ -124,6 +125,11 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {"system.view"})
         set_setting(db, "roles_upgraded_v33", "true")
+    if get_setting(db, "roles_upgraded_v321") != "true":  # v3.21: new permission ruddho.geoip.manage for the built-in Admin, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {"ruddho.geoip.manage"})
+        set_setting(db, "roles_upgraded_v321", "true")
     db.commit()
 
 

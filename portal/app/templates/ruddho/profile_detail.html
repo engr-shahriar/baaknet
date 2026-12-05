@@ -32,7 +32,7 @@
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
 <thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
 {% for r in p.rules %}
-<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code></td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
+<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code>{% if r.src_geo %}<div>{% for cc in r.src_geo.split(',') %}<span class="badge text-bg-info" title="GeoIP: source in {{ geo_names.get(cc, cc) }}"><i class="bi bi-globe2"></i> {{ cc }}</span> {% endfor %}</div>{% endif %}</td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
 <td class="small"><code>/* {{ comment(r) }} */</code></td>
 <td class="text-end text-nowrap">{% if can_edit %}
   <a class="btn btn-outline-secondary btn-sm" href="?edit={{ r.id }}#ruleForm"><i class="bi bi-pencil"></i></a>
@@ -53,6 +53,8 @@
     <div class="col-6 col-md-2"><label class="form-label small">Chain</label>
       <select name="chain" class="form-select" id="chainSel" data-current="{{ r.chain if r else 'INPUT' }}"></select></div>
     <div class="col-6 col-md-3"><label class="form-label small">Source IP / CIDR *</label><input name="src" class="form-control" required placeholder="203.0.113.10 or 10.0.0.0/24" value="{{ r.src if r else '' }}"></div>
+    <div class="col-6 col-md-3"><label class="form-label small"><i class="bi bi-globe2"></i> Source countries <span class="text-secondary">(GeoIP)</span></label><input name="src_geo" class="form-control" list="geoCountries" maxlength="120" placeholder="any country, or e.g. BD, SG" value="{{ r.src_geo if r else '' }}" title="Two-letter country codes, comma between. The rule then only accepts sources in these countries (and in Source IP; use 0.0.0.0/0 for any IP). Needs agent 1.15.0 and the ipset program on the host.">
+      <datalist id="geoCountries">{% for cc, n in geo_names.items() %}<option value="{{ cc }}">{{ n }}</option>{% endfor %}</datalist></div>
     <div class="col-6 col-md-2"><label class="form-label small">Source port</label><input name="sport" class="form-control" placeholder="any" value="{{ r.sport if r else '' }}"></div>
     <div class="col-6 col-md-3"><label class="form-label small">Destination IP / CIDR</label><input name="dst" class="form-control" placeholder="any" value="{{ r.dst if r else '' }}"></div>
     <div class="col-6 col-md-2"><label class="form-label small">In interface <span class="text-secondary">(-i)</span></label><input name="in_iface" class="form-control" placeholder="any" maxlength="16" value="{{ r.in_iface if r else '' }}" title="INPUT, FORWARD, PREROUTING. Blank = any interface. eth0, ens192, bond0.100, ppp+"></div>
@@ -64,7 +66,7 @@
     <div class="col-12 col-md-4"><label class="form-label small">Reference *</label><input name="reference" class="form-control" required maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
     <div class="col-12 col-md-2 d-flex align-items-end gap-1"><button class="btn btn-baak w-100">{{ 'Save' if r else 'Add' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}</div>
   </div>
-  <div class="form-text">* required. Destination port is required for tcp/udp. Interfaces: blank = any; <code>-i</code> works in INPUT / FORWARD / PREROUTING, <code>-o</code> in OUTPUT / FORWARD / POSTROUTING; <code>ppp+</code> matches every ppp interface. Hosts need agent 1.7.0 or newer for interface rules (older agents skip them). The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
+  <div class="form-text"><b>GeoIP:</b> with <i>Source countries</i> the rule accepts only sources in those countries (Source IP <code>0.0.0.0/0</code> = any IP there). The portal downloads each country's networks (<a href="/ruddho/geoip">GeoIP countries</a>) and the agent (1.15.0+, needs <code>ipset</code>) loads them as <code>brgeo_&lt;cc&gt;</code>; older agents skip GeoIP rules.<br>* required. Destination port is required for tcp/udp. Interfaces: blank = any; <code>-i</code> works in INPUT / FORWARD / PREROUTING, <code>-o</code> in OUTPUT / FORWARD / POSTROUTING; <code>ppp+</code> matches every ppp interface. Hosts need agent 1.7.0 or newer for interface rules (older agents skip them). The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
 </form>
 <script>window.TABLE_CHAINS = {{ tables|tojson }};</script>
 {% endif %}

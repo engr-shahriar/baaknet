@@ -13,10 +13,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from ...config import config
-from ...core import audit, get_int, parse_subject, subject_matches_user
+from ...core import audit, get_int, get_setting, parse_subject, set_setting, subject_matches_user
 from ...db import get_db
-from ...models import (AccessGrant, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
+from ...models import (AccessGrant, GeoList, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
                        Role, User, utcnow)
+from . import geoip
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from .access import Access, describe
@@ -89,8 +90,14 @@ def hosts(request: Request, user: User = Depends(current_user), db: Session = De
     acc = Access(user, db)
     if not acc.can_see_module():
         raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
-    return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc,
+    return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc, **_csv_ctx(request),
                                                  "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all()})
+
+
+def _csv_ctx(request: Request) -> dict:
+    """3.21.0: what the Import / export drop-down and the import report need on a list page."""
+    from .csvio import COLUMNS
+    return {"csv_columns": COLUMNS, "import_report": request.session.pop("import_report", None)}
 
 
 def _bulk_ids(data: dict) -> list[int]:
@@ -867,7 +874,7 @@ def profiles(request: Request, user: User = Depends(current_user), db: Session =
     acc = Access(user, db)
     if not acc.can_see_module():
         raise PermissionDenied("Missing permission: ruddho.profiles.view (or a scoped access grant)")
-    return render(request, "ruddho/profiles.html", {"profiles": acc.visible_profiles()})
+    return render(request, "ruddho/profiles.html", {"profiles": acc.visible_profiles(), **_csv_ctx(request)})
 
 
 @router.post("/profiles")
@@ -911,7 +918,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
 
 
 RULE_COPY_FIELDS = ("table_name", "chain", "src", "sport", "dst", "protocol", "dport", "in_iface", "out_iface",
-                    "rule_date", "reference")
+                    "rule_date", "reference", "src_geo")
 
 
 def _unique_slug(db: Session, name: str) -> str:
@@ -989,7 +996,7 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
         "can_push_to": {a.id for a in p.assignments if acc.can_apply(a.host, p)}, "edit_rule": next((r for r in p.rules if r.id == edit), None),
         "can_acl": "ruddho.profiles.edit_all" in perms,
         "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(),
-        "comment": rule_comment, "chain_name": chain_name,
+        "comment": rule_comment, "chain_name": chain_name, "geo_names": geoip.COUNTRIES,
         # 3.14.0: hosts this user may apply this policy on (scoped grants / ruddho.apply), for "Apply on hosts"
         "hosts": [h for h in sorted(acc.visible_hosts(), key=lambda x: x.name.lower())
                   if h.id not in assigned_host_ids and acc.can_apply(h, p)],
@@ -1090,7 +1097,22 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
         msg += (f" Applied on {outdated} host(s): pushed automatically after {auto} quiet minute(s), or push now."
                 if auto > 0 else f" Applied on {outdated} host(s): use 'Push to all hosts' to deploy the change.")
     flash(request, msg)
+    _geo_notice(request, db, values.get("src_geo", ""))
     return back(f"/ruddho/profiles/{pid}")
+
+
+def _geo_notice(request: Request, db: Session, codes: str) -> None:
+    """3.21.0: tell the user about source countries with no list yet (the worker downloads them) or unknown codes."""
+    if not codes:
+        return
+    cc = codes.split(",")
+    unknown = [c for c in cc if c not in geoip.COUNTRIES]
+    if unknown:
+        flash(request, f"{', '.join(unknown)}: not a known country code; check it on the GeoIP countries page.", "warning")
+    missing = [c for c in cc if c not in unknown and not (db.get(GeoList, c) and db.get(GeoList, c).sha)]
+    if missing:
+        flash(request, f"The GeoIP list of {', '.join(missing)} is not downloaded yet. The portal downloads it within a "
+                       f"minute (see GeoIP countries); the hosts load it at their next sync.", "info")
 
 
 @router.post("/profiles/{pid}/rules/{rid}/{action}")
@@ -1274,7 +1296,7 @@ def access_page(request: Request, user: User = Depends(require("ruddho.access.ma
         "hosts": db.scalars(select(Host).order_by(Host.name)).all(),
         "profiles": db.scalars(select(Profile).order_by(Profile.name)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
-        "grants": [(g, describe(g, db)) for g in grants],
+        "grants": [(g, describe(g, db)) for g in grants], **_csv_ctx(request),
     })
 
 
@@ -1454,17 +1476,107 @@ def group_detail(gid: int, request: Request, user: User = Depends(require("ruddh
 
 
 # ============================================================ CSV import / export
-@router.get("/transfer")
-def transfer_page(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    acc = Access(user, db)
-    if not acc.can_see_module():
-        raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
-    from .csvio import COLUMNS
-    return render(request, "ruddho/transfer.html", {
-        "hosts": acc.visible_hosts(), "profiles": acc.visible_profiles(),
-        "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(), "columns": COLUMNS,
-        "report": request.session.pop("import_report", None),
+# ============================================================ GeoIP countries (3.21.0)
+@router.get("/geoip")
+def geoip_page(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    perms = user_permissions(user)
+    if "ruddho.geoip.manage" not in perms and not Access(user, db).can_see_module():
+        raise PermissionDenied("Missing permission: ruddho.geoip.manage or ruddho.profiles.view")
+    used: dict[str, list] = {}
+    for r in db.scalars(select(ProfileRule).where(ProfileRule.src_geo != "")):
+        for cc in (r.src_geo or "").split(","):
+            if cc and r.profile not in used.setdefault(cc, []):
+                used[cc].append(r.profile)
+    lists = {g.cc: g for g in db.scalars(select(GeoList))}
+    rows = [{"cc": cc, "name": geoip.COUNTRIES.get(cc, "?"), "row": lists.get(cc), "policies": used.get(cc, [])}
+            for cc in sorted(set(used) | set(lists))]
+    hosts = [h for h in db.scalars(select(Host).order_by(Host.name)) if geoip.host_geo(db, h)]
+    return render(request, "ruddho/geoip.html", {
+        "rows": rows, "countries": geoip.COUNTRIES, "can_manage": "ruddho.geoip.manage" in perms,
+        "geo_hosts": hosts, "agent_ok": geoip_agent_ok,
+        "geoip_url": get_setting(db, "geoip_url"), "default_url": geoip.DEFAULT_URL,
+        "refresh_days": get_int(db, "geoip_refresh_days", 7),
     })
+
+
+def geoip_agent_ok(host) -> bool:
+    from .rules import agent_supports_geo
+    return agent_supports_geo(host)
+
+
+@router.post("/geoip/update")
+async def geoip_update(request: Request, user: User = Depends(require("ruddho.geoip.manage")),
+                       db: Session = Depends(get_db)):
+    from starlette.concurrency import run_in_threadpool
+    data = await form_data(request)
+    cc = str(data.get("cc", ""))
+    codes = sorted(geoip.used_codes(db)) if cc == "all" else [cc.upper()]
+    ok, bad = [], []
+
+    def fetch():   # downloads block: run them off the event loop
+        for c in codes[:60]:
+            if c not in geoip.COUNTRIES:
+                bad.append(f"{c}: unknown country code")
+                continue
+            try:
+                geoip.download(db, c)
+                ok.append(c)
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{c}: {exc}")
+            db.commit()
+    await run_in_threadpool(fetch)
+    if ok:
+        log(db, request, user, "geoip.update", ",".join(ok))
+        db.commit()
+        flash(request, f"Downloaded: {', '.join(ok)}. Hosts load the new lists at their next sync.")
+    for b in bad:
+        flash(request, f"Download failed for {b}", "danger")
+    if not codes:
+        flash(request, "No policy rule uses a source country yet.", "info")
+    return back("/ruddho/geoip")
+
+
+@router.post("/geoip/upload")
+async def geoip_upload(request: Request, user: User = Depends(require("ruddho.geoip.manage")),
+                       db: Session = Depends(get_db)):
+    data, files = await form_with_files(request)
+    cc = str(data.get("cc", "")).upper()
+    if cc not in geoip.COUNTRIES or "file" not in files:
+        flash(request, "Pick a country and a file with one network (CIDR) per line.", "warning")
+        return back("/ruddho/geoip")
+    name, blob = files["file"]
+    nets = geoip.parse_networks(blob.decode("utf-8", "replace"))
+    if not nets:
+        flash(request, "The file has no IPv4 networks.", "danger")
+        return back("/ruddho/geoip")
+    geoip.store(db, cc, nets, f"upload {name} by {user.email}")
+    log(db, request, user, "geoip.upload", cc, f"{name}: {len(nets)} networks")
+    db.commit()
+    flash(request, f"{cc}: {len(nets)} networks loaded from {name}. Hosts load the new list at their next sync.")
+    return back("/ruddho/geoip")
+
+
+@router.post("/geoip/settings")
+async def geoip_settings(request: Request, user: User = Depends(require("ruddho.geoip.manage")),
+                         db: Session = Depends(get_db)):
+    data = await form_data(request)
+    url = str(data.get("geoip_url", "")).strip()
+    if url and (not url.startswith(("http://", "https://")) or "{cc}" not in url.lower()):
+        flash(request, "The address must start with http(s):// and contain {cc} (the country code).", "danger")
+        return back("/ruddho/geoip")
+    days = str(data.get("geoip_refresh_days", "7")).strip()
+    set_setting(db, "geoip_url", url)
+    set_setting(db, "geoip_refresh_days", str(max(0, min(365, int(days)))) if days.isdigit() else "7")
+    log(db, request, user, "geoip.settings", url or "default", f"refresh every {days} day(s)")
+    db.commit()
+    flash(request, "GeoIP settings saved.")
+    return back("/ruddho/geoip")
+
+
+@router.get("/transfer")
+def transfer_page():
+    """Until 3.20.0 a separate page; since 3.21.0 every list page has its own Import / export drop-down."""
+    return back("/ruddho/hosts")
 
 
 @router.get("/export/{kind}.csv")
@@ -1482,45 +1594,57 @@ def export_csv_route(kind: str, request: Request, ids: str = "", group: int = 0,
                     headers={"Content-Disposition": f'attachment; filename="baaksal-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
-@router.post("/transfer/export")
-async def export_selected(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    data = await form_data(request)
-    kind = data.get("kind", "hosts")
-    ids = data.get("ids[]", [])
-    ids = [ids] if isinstance(ids, str) else ids
-    group = data.get("group", "")
-    q = f"?ids={','.join(i for i in ids if i.isdigit())}" + (f"&group={group}" if group.isdigit() else "")
-    return back(f"/ruddho/export/{kind if kind in ('hosts', 'groups', 'profiles') else 'hosts'}.csv{q}")
+IMPORT_RETURN = {"/ruddho/hosts", "/ruddho/profiles", "/ruddho/access"}
+IMPORT_ORDER = {"profiles": 0, "hosts": 1, "groups": 2}   # policies first so hosts can name them, groups last
 
 
 @router.post("/import")
 async def import_csv_route(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from .csvio import import_csv
-    data, files = await form_with_files(request)
-    if "file" not in files:
-        flash(request, "Choose a CSV file.", "warning")
-        return back("/ruddho/transfer")
-    name, blob = files["file"]
-    try:
-        text = blob.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = blob.decode("latin-1")
+    """Import one or several CSV files at once (3.21.0: from the hosts / policies / host groups pages).
+    All files are imported in one go (policies, then hosts, then groups); a dry run rolls all of them back."""
+    from .csvio import detect_kind, import_csv, read_rows
+    data, files = await form_with_files(request, multi=True)
+    ret = str(data.get("return_to", ""))
+    ret = ret if ret in IMPORT_RETURN else "/ruddho/hosts"
+    uploads = files.get("file") or []
+    if not uploads:
+        flash(request, "Choose one or more CSV files.", "warning")
+        return back(ret)
     dry = data.get("dry_run") == "on"
-    kind = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles") else None
-    try:
-        rep = import_csv(text, "update" if data.get("mode") == "update" else "add", user, db, kind)
-    except (ValueError, PermissionDenied) as exc:
-        db.rollback()
-        flash(request, f"Import failed: {getattr(exc, 'message', exc)}", "danger")
-        return back("/ruddho/transfer")
+    forced = data.get("kind") if data.get("kind") in ("hosts", "groups", "profiles") else None
+    mode = "update" if data.get("mode") == "update" else "add"
+    jobs = []
+    for name, blob in uploads[:20]:
+        try:
+            text = blob.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = blob.decode("latin-1")
+        kind = forced or detect_kind(read_rows(text)[0])
+        jobs.append((IMPORT_ORDER.get(kind or "", 9), name, text, kind))
+    results = []
+    had_groups = set(db.scalars(select(HostGroup.name)))
+    new_groups: set[str] = set()
+    for _, name, text, kind in sorted(jobs, key=lambda j: j[0]):
+        if kind == "groups":   # groups a hosts file of this import created count as new for the groups file
+            new_groups = set(db.scalars(select(HostGroup.name))) - had_groups
+        try:   # import_csv raises only before it writes anything (unknown file type, missing permission)
+            rep = import_csv(text, mode, user, db, kind, new_groups)
+        except (ValueError, PermissionDenied) as exc:
+            results.append({"file": name[:80], "title": f"Not imported: {getattr(exc, 'message', exc)}", "messages": [], "bad": True})
+            continue
+        if not dry:
+            log(db, request, user, f"csv.import_{rep.kind}", name, rep.summary)
+        left = max(0, 40 - sum(len(r["messages"]) for r in results))   # the report travels in the session cookie
+        msgs = [m[:160] for m in rep.messages[:left]] + ([f"... and {len(rep.messages) - left} more"] if len(rep.messages) > left else [])
+        results.append({"file": name[:80], "title": rep.summary, "messages": msgs, "bad": False})
     if dry:
         db.rollback()
     else:
-        log(db, request, user, f"csv.import_{rep.kind}", name, rep.summary)
         db.commit()
-    request.session["import_report"] = {"title": ("Dry run (nothing saved): " if dry else "Imported: ") + rep.summary,
-                                        "messages": rep.messages, "file": name}
-    return back("/ruddho/transfer")
+    request.session["import_report"] = {
+        "title": ("Dry run (nothing saved)" if dry else "Imported") + f": {len(results)} file(s)",
+        "files": results}
+    return back(ret)
 
 
 __all__ = ["router", "build_desired", "func"]

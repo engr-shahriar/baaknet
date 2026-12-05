@@ -66,9 +66,9 @@ if "ruddho" in config.installed_modules:
         {"section": "ruddho", "label": "Whitelist policies", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
         {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
-        {"section": "ruddho", "label": "Import / export CSV", "url": "/ruddho/transfer", "perm_any": ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.scoped"], "icon": "filetype-csv"},
         {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
         {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
+        {"section": "ruddho", "label": "GeoIP countries", "url": "/ruddho/geoip", "perm_any": ["ruddho.geoip.manage", "ruddho.profiles.view"], "icon": "globe2"},
     ])
 
 # ---- Module 2: Baakkalap (installed when BAAKNET_MODULES contains "sutra")

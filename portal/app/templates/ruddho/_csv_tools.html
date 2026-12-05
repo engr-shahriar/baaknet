@@ -1,0 +1,56 @@
+{# 3.21.0: Import / export CSV on the hosts, policies and host groups pages (replaces the separate menu page).
+   csv_menu(): drop-down with Export all / the rows shown / the ticked rows, and Import (several files at once).
+   The table needs <tr data-id="..."> rows and input.bulk-sel tick boxes; app.js [data-csv-export] builds the link. #}
+{% macro csv_menu(kind, table, return_to, noun) %}
+<div class="dropdown">
+  <button class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" data-csv-menu="{{ table }}" type="button"><i class="bi bi-filetype-csv"></i> Import / export</button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><h6 class="dropdown-header">Export {{ noun }} to CSV</h6></li>
+    <li><a class="dropdown-item" href="/ruddho/export/{{ kind }}.csv"><i class="bi bi-download"></i> All {{ noun }}</a></li>
+    <li><a class="dropdown-item" href="/ruddho/export/{{ kind }}.csv" data-csv-export="shown" data-table="{{ table }}"><i class="bi bi-funnel"></i> The rows shown (search / filter) <span class="badge text-bg-secondary" data-n></span></a></li>
+    <li><a class="dropdown-item" href="/ruddho/export/{{ kind }}.csv" data-csv-export="ticked" data-table="{{ table }}"><i class="bi bi-check2-square"></i> The ticked rows <span class="badge text-bg-secondary" data-n></span></a></li>
+    <li><hr class="dropdown-divider"></li>
+    <li><button class="dropdown-item" type="button" data-bs-toggle="modal" data-bs-target="#csvImport"><i class="bi bi-upload"></i> Import CSV file(s)…</button></li>
+  </ul>
+</div>
+{% endmacro %}
+
+{% macro csv_import_modal(kind, return_to, columns) %}
+<div class="modal fade" id="csvImport" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
+<form method="post" action="/ruddho/import" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ return_to }}">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import CSV</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <input type="file" name="file" accept=".csv,text/csv" class="form-control mb-1" multiple required>
+    <div class="form-text mb-2">You can pick several files at once (e.g. a policies file, a hosts file and a host groups file). They are imported in one go: policies first, then hosts, then host groups.</div>
+    <div class="row g-2">
+      <div class="col-md-4"><label class="form-label small">Files contain</label><select name="kind" class="form-select">
+        <option value="">Detect from each file's header</option><option value="hosts">Hosts</option><option value="profiles">Policies</option><option value="groups">Host groups</option></select></div>
+      <div class="col-md-8"><label class="form-label small">Existing items</label><select name="mode" class="form-select">
+        <option value="add">Add new only (skip names that exist)</option>
+        <option value="update">Add new and update existing (policies: rules are replaced by the file)</option></select></div>
+    </div>
+    <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="dry_run" id="csvDry" checked><label class="form-check-label small" for="csvDry">Dry run: check the files and show what would happen, save nothing</label></div>
+    <details class="small mt-3"><summary>Columns</summary>
+      {% for k, cols in columns.items() %}<div><b>{{ {'profiles': 'policies'}.get(k, k) }}.csv</b>: <code>{{ cols|join(',')|replace('profile,', 'policy,')|replace(',profiles,', ',policies,') }}</code></div>{% endfor %}
+      <ul class="mt-2 mb-0">
+        <li>Lists inside a cell use <code>;</code>. Only what you may see is exported; imports respect your permissions.</li>
+        <li><b>hosts</b>: <code>groups</code> = <code>Softswitches;Dhaka</code> (created if missing). <code>policies</code> = <code>Web Servers;!Customer SIP</code> in order, <code>!</code> = applied but disabled. Policies are added, never removed. New hosts get an enrollment command on their host page.</li>
+        <li><b>policies</b>: one row per rule; repeat the policy name on each row. <code>src_countries</code> = GeoIP country codes, e.g. <code>BD;SG</code> (INPUT / PREROUTING only). <code>date</code> = YYYY-MM-DD (empty = today).</li>
+        <li><b>host groups</b>: <code>hosts</code> = <code>web-01;web-02</code> (the list replaces the members).</li>
+      </ul></details>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak"><i class="bi bi-upload"></i> Import</button></div>
+</form></div></div></div>
+{% endmacro %}
+
+{% macro csv_report(report) %}
+{% if report %}
+<div class="alert alert-info alert-dismissible"><button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+<b><i class="bi bi-filetype-csv"></i> {{ report.title }}</b>
+{% for f in report.files or [] %}
+  <div class="mt-2 small"><b>{{ f.file }}</b>: <span class="{{ 'text-danger' if f.bad else '' }}">{{ f.title }}</span>
+  {% if f.messages %}<ul class="mb-0">{% for m in f.messages %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</div>
+{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

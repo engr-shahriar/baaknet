@@ -26,14 +26,14 @@ COLUMNS = {
     "hosts": ["name", "ip", "description", "groups", "profiles", "baseline_drop", "accept_established",
               "accept_loopback", "accept_icmp"],
     "groups": ["name", "description", "hosts"],
-    "profiles": ["profile", "description", "enabled", "table", "chain", "src", "sport", "dst", "in_iface",
-                 "out_iface", "protocol", "dport", "date", "reference"],
+    "profiles": ["profile", "description", "enabled", "table", "chain", "src", "src_countries", "sport", "dst",
+                 "in_iface", "out_iface", "protocol", "dport", "date", "reference"],
 }
 
 
 # The UI calls profiles "policies" (v2.0): files use the new names, old names still import.
 HEADER_OUT = {"profile": "policy", "profiles": "policies"}
-HEADER_IN = {"policy": "profile", "policies": "profiles"}
+HEADER_IN = {"policy": "profile", "policies": "profiles", "src_geo": "src_countries", "countries": "src_countries"}
 
 
 def _yn(v: bool) -> str:
@@ -88,9 +88,9 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = []
         for p in profiles:
             if not p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 11)
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 12)
             for r in p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.sport, r.dst,
+                rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.src_geo or "", r.sport, r.dst,
                              r.in_iface, r.out_iface, r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
         return _csv(rows, COLUMNS["profiles"])
     raise ValueError("unknown export type")
@@ -136,8 +136,11 @@ def read_rows(text: str) -> tuple[list[str], list[dict]]:
     return header, [{k: (v or "").strip() for k, v in row.items() if k} for row in reader]
 
 
-def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None = None) -> ImportReport:
-    """mode: add (skip existing) | update (add + update existing). Caller commits or rolls back (dry run)."""
+def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None = None,
+               new_groups: set[str] | None = None) -> ImportReport:
+    """mode: add (skip existing) | update (add + update existing). Caller commits or rolls back (dry run).
+    new_groups: names of groups that did not exist before this import started (a hosts file imported in the same go
+    may have created them): a groups file fills them in even in mode 'add'."""
     header, rows = read_rows(text)
     kind = kind or detect_kind(header)
     if kind not in COLUMNS:
@@ -151,7 +154,7 @@ def import_csv(text: str, mode: str, user: User, db: Session, kind: str | None =
     elif kind == "hosts":
         _import_hosts(rows, update, acc, user, db, rep)
     else:
-        _import_groups(rows, update, acc, user, db, rep)
+        _import_groups(rows, update, acc, user, db, rep, new_groups or set())
     return rep
 
 
@@ -178,11 +181,11 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
             continue
         rules, bad = [], False
         for i, r in items:
-            if not r.get("src") and not r.get("dport") and not r.get("protocol"):
+            if not r.get("src") and not r.get("dport") and not r.get("protocol") and not r.get("src_countries"):
                 continue  # profile-only row
             try:
                 rules.append(validate_rule({"table_name": r.get("table") or "filter", "chain": (r.get("chain") or "INPUT").upper(),
-                                            "src": r.get("src", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
+                                            "src": r.get("src", ""), "src_geo": r.get("src_countries", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
                                             "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
                                             "in_iface": r.get("in_iface", ""), "out_iface": r.get("out_iface", ""),
                                             "rule_date": r.get("date", ""),
@@ -226,7 +229,7 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
         db.flush()
 
 
-def _import_groups(rows, update, acc: Access, user: User, db: Session, rep: ImportReport):
+def _import_groups(rows, update, acc: Access, user: User, db: Session, rep: ImportReport, new_groups: set[str]):
     if "ruddho.access.manage" not in acc.perms:
         raise ValueError("Importing host groups needs the permission ruddho.access.manage.")
     hmap = {h.name: h for h in db.scalars(select(Host))}
@@ -235,13 +238,15 @@ def _import_groups(rows, update, acc: Access, user: User, db: Session, rep: Impo
         if not name:
             continue
         g = db.scalar(select(HostGroup).where(HostGroup.name == name))
-        if g is not None and not update:
+        if g is not None and not update and name not in new_groups:
             rep.skipped += 1
             rep.msg(i, f"group '{name}' exists (mode 'add only')")
             continue
-        if g is None:
-            g = HostGroup(name=name[:64])
-            db.add(g)
+        if g is None or name in new_groups:
+            new_groups.discard(name)
+            if g is None:
+                g = HostGroup(name=name[:64])
+                db.add(g)
             rep.created += 1
         else:
             rep.updated += 1

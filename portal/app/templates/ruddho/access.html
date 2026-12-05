@@ -1,27 +1,35 @@
 {% extends "base.html" %}
 {% from "_subject_picker.html" import subject_picker %}
+{% from "ruddho/_csv_tools.html" import csv_menu, csv_import_modal, csv_report with context %}
 {% block content %}
-<h1 class="h4"><i class="bi bi-diagram-2"></i> Host groups &amp; scoped access</h1>
+<div class="d-flex justify-content-between align-items-center mb-2">
+<h1 class="h4 mb-0"><i class="bi bi-diagram-2"></i> Host groups &amp; scoped access</h1>
+{{ csv_menu('groups', '#groupTable', '/ruddho/access', 'host groups') }}
+</div>
+{{ csv_report(import_report) }}
 <p class="text-secondary small mb-4">Roles give rights on <b>all</b> hosts and policies. Use the grants below to let a role, a user group, a person or a whole domain
 <b>view</b>, <b>apply</b> (apply / remove / enable / disable / push) or <b>edit</b> only <b>some</b> policies on <b>some</b> hosts,
 for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.</p>
 
 <div class="row g-3">
 <div class="col-xl-5">
-<div class="card mb-3"><div class="card-header">Host groups</div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
+<div class="card mb-3"><div class="card-header d-flex align-items-center gap-2"><span>Host groups</span>
+  <input class="form-control form-control-sm ms-auto w-50" data-table-filter="#groupTable" data-unit="group(s)" placeholder="Search groups or hosts">
+  <form id="groupBulk" class="small text-secondary text-nowrap"><span data-bulk-count></span></form></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="groupTable" data-bulk="#groupBulk">
+<thead><tr><th style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Group</th><th></th></tr></thead><tbody>
 {% for g in groups %}
-<tr><td><a href="/ruddho/groups/{{ g.id }}" class="fw-bold">{{ g.name }}</a><div class="small text-secondary">{{ g.description }}</div>
+<tr data-id="{{ g.id }}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ g.id }}" aria-label="Select {{ g.name }}"></td><td><a href="/ruddho/groups/{{ g.id }}" class="fw-bold">{{ g.name }}</a><div class="small text-secondary">{{ g.description }}</div>
   <div>{% for h in g.hosts %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> {% else %}<span class="small text-secondary">no hosts</span>{% endfor %}</div></td>
 <td class="text-end text-nowrap"><a class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" href="#g{{ g.id }}"><i class="bi bi-pencil"></i></a>
   {{ post_button('/ruddho/access/groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete this group and the access grants that use it?', 'trash') }}</td></tr>
-<tr class="collapse" id="g{{ g.id }}"><td colspan="2">
+<tr class="collapse" id="g{{ g.id }}" data-filter-skip><td colspan="3">
   <form method="post" action="/ruddho/access/groups">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
     <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
     <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
     <select name="host_ids[]" class="form-select form-select-sm mb-1" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
     <button class="btn btn-baak btn-sm">Save group</button></form></td></tr>
-{% else %}<tr><td class="text-secondary p-3">No groups yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="3" class="text-secondary p-3">No groups yet.</td></tr>{% endfor %}
 </tbody></table></div>
 <form method="post" action="/ruddho/access/groups" class="border-top p-3">{{ csrf_field() }}
   <div class="fw-semibold small mb-2">New group</div>
@@ -66,4 +74,5 @@ for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i>
 Policies become visible to a user when they have any grant on them; creating policies still needs <code>ruddho.profiles.create</code>.</div>
 </div>
 </div>
+{{ csv_import_modal('groups', '/ruddho/access', csv_columns) }}
 {% endblock %}

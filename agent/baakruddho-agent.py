@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 CONF_FILE = "/etc/baakruddho/agent.conf"
 STATE_DIR = "/var/lib/baakruddho"
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
@@ -461,40 +461,110 @@ def validate_desired(desired):
             raise ValueError("invalid chain spec: %r" % ({k: c.get(k) for k in ("table", "parent", "name")},))
         rules = []
         for r in c.get("rules", []):
-            args = []
-            for key, flag in (("src", "-s"), ("dst", "-d")):
-                if r.get(key):
-                    net = ipaddress.ip_network(r[key], strict=False)
-                    if net.version != 4:
-                        raise ValueError("IPv6 not supported: %s" % r[key])
-                    args += [flag, str(net)]
-            for key, flag, ok in (("in_iface", "-i", IN_CHAINS), ("out_iface", "-o", OUT_CHAINS)):
-                v = r.get(key) or ""
-                if not v:
-                    continue
-                if not IFACE_RE.match(v) or parent not in ok:
-                    raise ValueError("bad %s %r for %s" % (key, v, parent))
-                args += [flag, v]
-            proto = r.get("protocol", "all")
-            if proto not in ("tcp", "udp", "icmp", "all"):
-                raise ValueError("bad protocol %r" % proto)
-            if proto != "all":
-                args += ["-p", proto]
-            for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
-                v = r.get(key) or ""
-                if not v:
-                    continue
-                if proto not in ("tcp", "udp") or not PORT_RE.match(v):
-                    raise ValueError("bad port %r" % v)
-                args += (["-m", "multiport", multi, v] if "," in v else [single, v])
-            comment = COMMENT_BAD.sub(" ", str(r.get("comment", "")))[:250].strip()
-            if comment:
-                args += ["-m", "comment", "--comment", comment]
-            args += ["-j", "ACCEPT"]
-            rules.append(args)
+            # 1.15.0 GeoIP: "src_geo" = country codes; one rule per country with -m set --match-set brgeo_<cc> src
+            geo = [x for x in str(r.get("src_geo") or "").upper().replace(" ", "").split(",") if x]
+            for cc in geo:
+                if not GEO_CC_RE.match(cc):
+                    raise ValueError("bad country code %r" % cc)
+            for cc in (geo or [None]):
+                rules.append(rule_args(r, parent, cc))
         chains.append({"table": table, "parent": parent, "name": name, "rules": rules})
     chains.extend(baseline_chains((desired or {}).get("baseline") or {}))
     return chains
+
+
+GEO_CC_RE = re.compile(r"^[A-Z]{2}$")
+GEO_PREFIX = "brgeo_"
+
+
+def geo_codes(desired):
+    out = set()
+    for c in (desired or {}).get("chains", []):
+        for r in c.get("rules", []):
+            out.update(x for x in str(r.get("src_geo") or "").upper().replace(" ", "").split(",") if GEO_CC_RE.match(x))
+    return sorted(out)
+
+
+def ipset_cmd():
+    p = shutil.which("ipset") or next((x for x in ("/usr/sbin/ipset", "/sbin/ipset") if os.path.exists(x)), None)
+    if not p:
+        raise RuntimeError("GeoIP rules need the 'ipset' program: install it (apt install ipset / yum install ipset)")
+    return p
+
+
+def geo_ensure(codes):
+    """Create the country sets the rules use (empty until the list arrives), so iptables-restore can refer to them."""
+    if not codes:
+        return
+    ips = ipset_cmd()
+    for cc in codes:
+        run([ips, "create", GEO_PREFIX + cc.lower(), "hash:net", "family", "inet", "maxelem", "1048576", "-exist"])
+
+
+def geo_load(cc, cidrs):
+    """Replace a country set's content atomically (temporary set + swap)."""
+    ips = ipset_cmd()
+    name, tmp = GEO_PREFIX + cc.lower(), GEO_PREFIX + cc.lower() + "_new"
+    lines = ["create %s hash:net family inet maxelem 1048576 -exist" % name,
+             "create %s hash:net family inet maxelem 1048576 -exist" % tmp, "flush %s" % tmp]
+    for n in cidrs:
+        try:
+            net = ipaddress.ip_network(str(n), strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            lines.append("add %s %s -exist" % (tmp, net))
+    lines += ["swap %s %s" % (tmp, name), "destroy %s" % tmp]
+    run([ips, "restore"], data="\n".join(lines) + "\n")
+
+
+def geo_cleanup(keep):
+    """Destroy country sets no rule uses any more (a set still referenced cannot be destroyed: ignored)."""
+    try:
+        ips = ipset_cmd()
+        names = run([ips, "list", "-n"], check=False).stdout.split()
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return
+    for n in names:
+        if n.startswith(GEO_PREFIX) and n[len(GEO_PREFIX):].upper() not in keep and not n.endswith("_new"):
+            run([ips, "destroy", n], check=False)
+
+
+def rule_args(r, parent, cc=None):
+    """iptables arguments of one validated rule (cc = a GeoIP country code, 1.15.0)."""
+    args = []
+    for key, flag in (("src", "-s"), ("dst", "-d")):
+        if r.get(key):
+            net = ipaddress.ip_network(r[key], strict=False)
+            if net.version != 4:
+                raise ValueError("IPv6 not supported: %s" % r[key])
+            args += [flag, str(net)]
+    for key, flag, ok in (("in_iface", "-i", IN_CHAINS), ("out_iface", "-o", OUT_CHAINS)):
+        v = r.get(key) or ""
+        if not v:
+            continue
+        if not IFACE_RE.match(v) or parent not in ok:
+            raise ValueError("bad %s %r for %s" % (key, v, parent))
+        args += [flag, v]
+    proto = r.get("protocol", "all")
+    if proto not in ("tcp", "udp", "icmp", "all"):
+        raise ValueError("bad protocol %r" % proto)
+    if proto != "all":
+        args += ["-p", proto]
+    for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
+        v = r.get(key) or ""
+        if not v:
+            continue
+        if proto not in ("tcp", "udp") or not PORT_RE.match(v):
+            raise ValueError("bad port %r" % v)
+        args += (["-m", "multiport", multi, v] if "," in v else [single, v])
+    if cc:
+        args += ["-m", "set", "--match-set", GEO_PREFIX + cc.lower(), "src"]
+    comment = COMMENT_BAD.sub(" ", str(r.get("comment", "")))[:250].strip()
+    if comment:
+        args += ["-m", "comment", "--comment", (comment + " [" + cc + "]")[:250] if cc else comment]
+    args += ["-j", "ACCEPT"]
+    return args
 
 
 BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
@@ -891,6 +961,7 @@ class Agent:
         self.last_check = time.time()
         self._actor = None
         self.want_desired = True   # ask for the full desired state once after every start / upgrade
+        self.geo_loaded, self.geo_failed = {}, {}   # GeoIP sets are (re)loaded after every start
         self.last_sync = 0.0
         self.last_enabled_check = 0.0
         self.audit_info = ""
@@ -1046,6 +1117,7 @@ class Agent:
         chains = validate_desired(desired)
         snapshot = iptables_save()
         try:
+            geo_ensure(geo_codes(desired))
             apply_chains(chains)
         except Exception as exc:
             run(["iptables-restore"], data=snapshot, check=False)
@@ -1055,6 +1127,7 @@ class Agent:
         self.state["desired"] = desired
         self.state["revision"] = revision
         self.state.pop("failed_revision", None)
+        geo_cleanup(set(geo_codes(desired)))
         st = self.baseline()
         if st["has_input_drop"]:
             self.save_last_good(st)
@@ -1265,6 +1338,8 @@ class Agent:
         self.upgrade_info = resp.get("agent")
         if isinstance(resp.get("settings"), dict):
             self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
+        if isinstance(resp.get("geo"), dict):
+            self.geo_sync(resp["geo"])
         rev = int(resp.get("revision", self.state["revision"]))
         if "desired" in resp:
             self.want_desired = False
@@ -1282,6 +1357,23 @@ class Agent:
             return True  # report result right away
         return self.listing_due or bool(self.diag_due)  # the portal asked for 'iptables -nvL' / ifconfig / route: send it right away
 
+    def geo_sync(self, want):
+        """1.15.0: load the country lists (GeoIP) the portal says this host's rules use, when they changed."""
+        for cc, digest in sorted(want.items()):
+            cc = str(cc).upper()
+            if not GEO_CC_RE.match(cc) or self.geo_loaded.get(cc) == digest:
+                continue
+            try:
+                data = self.post("/api/agent/geo", {"cc": cc}, timeout=120)
+                geo_ensure([cc])
+                geo_load(cc, data.get("cidrs") or [])
+                self.geo_loaded[cc] = digest
+                log.info("GeoIP list %s loaded (%d networks)", cc, len(data.get("cidrs") or []))
+            except Exception as exc:  # noqa: BLE001
+                if self.geo_failed.get(cc) != str(exc):
+                    self.geo_failed[cc] = str(exc)
+                    self.event("geoip_failed", "warning", "Could not load the GeoIP country list %s" % cc, str(exc)[:2000])
+
     def startup(self):
         self.audit_info = setup_audit()
         self.event("agent_started", "info", "Agent %s started on %s" % (VERSION, socket.getfqdn()),
@@ -1289,6 +1381,7 @@ class Agent:
         if self.state.get("desired") is not None:
             # e.g. after reboot the chains are gone: rebuild them before monitoring
             try:
+                geo_ensure(geo_codes(self.state["desired"]))   # empty after a reboot; filled at the next sync
                 apply_chains(validate_desired(self.state["desired"]))
             except Exception as exc:  # noqa: BLE001
                 self.event("apply_failed", "critical", "Re-applying cached rules at startup failed", str(exc))

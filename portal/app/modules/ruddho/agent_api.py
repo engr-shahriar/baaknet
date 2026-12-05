@@ -4,6 +4,7 @@
   GET  /agent/files/{name}           agent program + systemd unit + uninstaller
   POST /api/agent/enroll             exchange one-time enrollment token for an agent key
   POST /api/agent/sync               heartbeat: status + events up, desired state down
+  POST /api/agent/geo                one GeoIP country list (IPv4 networks) the host's rules use (agent 1.15.0+)
 """
 from __future__ import annotations
 
@@ -25,9 +26,10 @@ from ...core import get_bool, get_int, get_setting, queue_alert, queue_email
 from ...db import get_db
 import datetime as dt
 
-from ...models import Host, HostCommand, HostEvent, utcnow
+from ...models import GeoList, Host, HostCommand, HostEvent, utcnow
 from .approvals import held_desired
-from .rules import build_desired
+from .rules import agent_supports_geo, build_desired
+from . import geoip
 
 router = APIRouter()
 AGENT_FILES = {"baakruddho-agent.py", "baakruddho-agent.service", "uninstall.sh"}
@@ -317,7 +319,25 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     if host.applied_revision != host.desired_revision or data.get("want_desired"):
         # while a change request is open the agent keeps the last approved state
         resp["desired"] = held_desired(host) or build_desired(host)
+    if agent_supports_geo(host):
+        geo = {cc: digest for cc, digest in geoip.host_geo(db, host).items() if digest}
+        if geo:
+            resp["geo"] = geo
     return resp
+
+
+@router.post("/api/agent/geo")
+async def geo_list(request: Request, db: Session = Depends(get_db)):
+    """One country's networks, only for a country this host's rules use."""
+    host = _auth(request, db)
+    data = await request.json()
+    cc = str(data.get("cc", "")).upper()
+    if cc not in geoip.host_geo(db, host):
+        raise HTTPException(404, "country not used by this host")
+    row = db.get(GeoList, cc)
+    if row is None or not row.sha:
+        raise HTTPException(404, "country list not downloaded yet")
+    return {"cc": cc, "sha": row.sha, "cidrs": [x for x in (row.cidrs or "").split("\n") if x]}
 
 
 def _email_events(db: Session, host: Host, events: list[HostEvent]) -> None:

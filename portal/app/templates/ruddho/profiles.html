@@ -1,9 +1,14 @@
 {% extends "base.html" %}
+{% from "ruddho/_csv_tools.html" import csv_menu, csv_import_modal, csv_report with context %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h4 mb-0"><i class="bi bi-shield-check"></i> Whitelist policies</h1>
+  <div class="d-flex gap-2">
+  {{ csv_menu('profiles', '#profTable', '/ruddho/profiles', 'policies') }}
   {% if 'ruddho.profiles.create' in perms %}<button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addProfile"><i class="bi bi-plus-lg"></i> New policy</button>{% endif %}
+  </div>
 </div>
+{{ csv_report(import_report) }}
 {% if 'ruddho.profiles.create' in perms %}
 <div class="collapse {% if not profiles %}show{% endif %} mb-3" id="addProfile"><div class="card card-body">
 <form method="post" action="/ruddho/profiles" class="row g-2 align-items-end">{{ csrf_field() }}
@@ -17,19 +22,20 @@
 <div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
   <input class="form-control" data-unit="policy(ies)" data-table-filter="#profTable" placeholder="Search any text: policy name, description, chain, host, source IP, port, reference…" autofocus>
   <span class="input-group-text small text-secondary" data-filter-count="#profTable"></span></div>
-{% if bulk_ok %}
+{% if profiles %}
 <form method="post" action="/ruddho/profiles/bulk" id="profBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
   <span class="text-secondary" data-bulk-count></span>
-  <select name="action" class="form-select form-select-sm w-auto"><option value="delete" data-confirm="Delete {n} policy(ies) and remove their chains from ALL hosts using them?">Delete</option></select>
-  <button class="btn btn-sm btn-outline-danger">Apply to selected</button>
+  {% if bulk_ok %}<select name="action" class="form-select form-select-sm w-auto"><option value="delete" data-confirm="Delete {n} policy(ies) and remove their chains from ALL hosts using them?">Delete</option></select>
+  <button class="btn btn-sm btn-outline-danger">Apply to selected</button>{% endif %}
 </form>{% endif %}
-<div class="card"><table data-columns="ruddho-policies" class="table mb-0 align-middle" id="profTable" data-sortable{% if bulk_ok %} data-bulk="#profBulk"{% endif %}>
-<thead><tr>{% if bulk_ok %}<th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all"></th>{% endif %}<th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
+<div class="card"><table data-columns="ruddho-policies" class="table mb-0 align-middle" id="profTable" data-sortable data-bulk="#profBulk">
+<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
-<tr class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}">{% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td>{% endif %}<td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
+<tr data-id="{{ p.id }}" class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.src_geo }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td><td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
 <td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
 <td data-sort="{{ '%05d' % p.assignments|length }}">{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}bg-body-secondary text-body border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
 <td data-sort="{{ '%06d' % p.version }}">v{{ p.version }}</td><td class="small" data-sort="{{ p.updated_at.isoformat() if p.updated_at else '' }}">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>
-{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No policies yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No policies yet.</td></tr>{% endfor %}
 </tbody></table></div>
+{{ csv_import_modal('profiles', '/ruddho/profiles', csv_columns) }}
 {% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-globe2"></i> GeoIP countries</h1>
+  {% if can_manage and rows %}<form method="post" action="/ruddho/geoip/update">{{ csrf_field() }}<input type="hidden" name="cc" value="all">
+    <button class="btn btn-baak"><i class="bi bi-arrow-repeat"></i> Update all used lists now</button></form>{% endif %}
+</div>
+<p class="text-secondary small">A whitelist policy rule with <b>Source countries</b> (e.g. <code>BD, SG</code>) accepts traffic only from those countries.
+The portal downloads each country's IPv4 networks, keeps them up to date and hands them to the agents of the hosts that use them;
+the agent (1.15.0 or newer, needs the <code>ipset</code> program) loads them as the ipset <code>brgeo_&lt;cc&gt;</code> and the rule matches
+<code>-m set --match-set brgeo_&lt;cc&gt; src</code>. Older agents leave GeoIP rules out.</p>
+
+<div class="card mb-3"><div class="table-responsive"><table data-columns="ruddho-geoip" data-sortable class="table mb-0 align-middle">
+<thead><tr><th>Country</th><th>Used by policies</th><th>Networks</th><th>Updated (UTC)</th><th>Source</th><th>Problem</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+{% for x in rows %}{% set g = x.row %}
+<tr><td data-sort="{{ x.cc }}"><span class="badge text-bg-info"><i class="bi bi-globe2"></i> {{ x.cc }}</span> {{ x.name }}</td>
+  <td class="small">{% for p in x.policies %}<a href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="text-secondary">not used</span>{% endfor %}</td>
+  <td data-sort="{{ g.count if g else 0 }}">{% if g and g.sha %}{{ '{:,}'.format(g.count) }}{% else %}<span class="badge text-bg-warning">not downloaded</span>{% endif %}</td>
+  <td class="small text-nowrap">{{ g.updated_at.strftime('%Y-%m-%d %H:%M') if g and g.updated_at else '-' }}</td>
+  <td class="small text-break" style="max-width:22em">{{ g.source if g else '' }}</td>
+  <td class="small text-danger">{{ g.error if g else '' }}</td>
+  {% if can_manage %}<td class="text-end"><form method="post" action="/ruddho/geoip/update">{{ csrf_field() }}<input type="hidden" name="cc" value="{{ x.cc }}">
+    <button class="btn btn-outline-primary btn-sm" title="Download this country's list now"><i class="bi bi-arrow-repeat"></i></button></form></td>{% endif %}</tr>
+{% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No policy rule uses a source country yet. Add one on a policy page (<i>Source countries</i>).</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+{% if geo_hosts %}
+<div class="card mb-3"><div class="card-header">Hosts with GeoIP rules</div><div class="card-body small">
+{% for h in geo_hosts %}<a class="badge {{ 'bg-body-secondary text-body border' if agent_ok(h) else 'text-bg-warning' }} text-decoration-none" href="/ruddho/hosts/{{ h.id }}"
+  title="{{ 'agent ' ~ h.agent_version if agent_ok(h) else 'agent ' ~ (h.agent_version or '?') ~ ' is older than 1.15.0: GeoIP rules are left out until it upgrades' }}">{{ h.name }}</a> {% endfor %}
+<div class="text-secondary mt-1">Yellow = agent older than 1.15.0 (GeoIP rules are left out until it upgrades itself).</div></div></div>
+{% endif %}
+
+{% if can_manage %}
+<div class="row g-3">
+<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-upload"></i> Upload a country list</div><div class="card-body">
+<form method="post" action="/ruddho/geoip/upload" enctype="multipart/form-data" class="row g-2">{{ csrf_field() }}
+  <div class="col-md-5"><select name="cc" class="form-select" required><option value="">Country…</option>{% for cc, n in countries.items() %}<option value="{{ cc }}">{{ cc }} - {{ n }}</option>{% endfor %}</select></div>
+  <div class="col-md-7"><input type="file" name="file" class="form-control" required></div>
+  <div class="col-12 form-text">A text or CSV file with one IPv4 network per line (<code>103.4.144.0/22</code>), e.g. when the portal cannot reach the internet. It replaces the downloaded list until the next refresh (set <i>Refresh every</i> to 0 to keep it).</div>
+  <div class="col-12"><button class="btn btn-baak btn-sm">Upload</button></div>
+</form></div></div></div>
+<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-gear"></i> Download settings</div><div class="card-body">
+<form method="post" action="/ruddho/geoip/settings" class="row g-2">{{ csrf_field() }}
+  <div class="col-12"><label class="form-label small">List address (<code>{cc}</code> = country code)</label>
+    <input name="geoip_url" class="form-control" value="{{ geoip_url }}" placeholder="{{ default_url }}"></div>
+  <div class="col-md-6"><label class="form-label small">Refresh every (days, 0 = never)</label>
+    <input name="geoip_refresh_days" type="number" min="0" max="365" class="form-control" value="{{ refresh_days }}"></div>
+  <div class="col-12 form-text">Empty = the default, ipdeny.com aggregated zones. Any source with one network per line works. Lists in use are downloaded when a rule first uses a country and then refreshed in the background.</div>
+  <div class="col-12"><button class="btn btn-baak btn-sm">Save</button></div>
+</form></div></div></div>
+</div>
+{% endif %}
+{% endblock %}

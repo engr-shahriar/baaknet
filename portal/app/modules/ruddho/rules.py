@@ -24,6 +24,8 @@ SLUG_MAX = 18  # BR_ + 18 + _POST = 26 <= 28 (iptables chain name limit)
 IFACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,14}\+?$")  # eth0, ens192, bond0.100, ppp+
 IN_CHAINS = {"INPUT", "FORWARD", "PREROUTING"}     # chains where -i (in-interface) is allowed
 OUT_CHAINS = {"OUTPUT", "FORWARD", "POSTROUTING"}  # chains where -o (out-interface) is allowed
+GEO_AGENT_MIN = (1, 15, 0)  # GeoIP rules (src_geo, ipset brgeo_<cc>), 3.21.0
+GEO_CC_RE = re.compile(r"^[A-Z]{2}$")
 IFACE_AGENT_MIN = (1, 7, 0)  # first agent version that understands in_iface / out_iface
 PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?$")
 REF_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
@@ -80,6 +82,34 @@ def norm_ports(value: str, label: str) -> str:
 def clean_reference(value: str) -> str:
     v = REF_BAD.sub(" ", (value or "")).strip()
     return re.sub(r"\s+", " ", v)[:120]
+
+
+def norm_geo(value: str) -> str:
+    """Source countries (GeoIP, 3.21.0): ISO two-letter codes, e.g. "BD, SG" -> "BD,SG"; empty = any country."""
+    codes = [x for x in re.split(r"[\s,;|]+", (value or "").upper()) if x]
+    for c in codes:
+        if not GEO_CC_RE.match(c):
+            raise RuleError(f"Source country '{c}' is not a two-letter country code (e.g. BD, SG, US).")
+    codes = list(dict.fromkeys(codes))
+    if len(codes) > 20:
+        raise RuleError("At most 20 source countries per rule.")
+    return ",".join(codes)
+
+
+def agent_supports_geo(host) -> bool:
+    try:
+        return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= GEO_AGENT_MIN
+    except ValueError:
+        return False
+
+
+def geo_expand(rules: list[dict]) -> list[dict]:
+    """For previews: one rule per source country (the agent does the same), with "_cc" set."""
+    out = []
+    for r in rules:
+        codes = [c for c in (r.get("src_geo") or "").split(",") if c]
+        out.extend(dict(r, _cc=c) for c in codes) if codes else out.append(r)
+    return out
 
 
 def norm_iface(value: str, label: str) -> str:
@@ -139,7 +169,10 @@ def validate_rule(form: dict) -> dict:
         rule_date = dt.date.fromisoformat(raw_date) if raw_date else dt.date.today()
     except ValueError as exc:
         raise RuleError("Date must be YYYY-MM-DD.") from exc
-    return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst,
+    src_geo = norm_geo(form.get("src_geo", ""))
+    if src_geo and chain not in IN_CHAINS:
+        raise RuleError(f"Source countries need a chain that sees incoming traffic (INPUT, FORWARD, PREROUTING), not {chain}.")
+    return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst, "src_geo": src_geo,
             "sport": sport, "dport": dport, "in_iface": in_iface, "out_iface": out_iface, "rule_date": rule_date,
             "reference": clean_reference(form.get("reference", ""))}
 
@@ -157,7 +190,7 @@ def profile_snapshot(profile) -> list[dict]:
     return [{
         "table": r.table_name, "chain": r.chain, "protocol": r.protocol, "src": r.src, "dst": r.dst,
         "sport": r.sport, "dport": r.dport, "in_iface": r.in_iface or "", "out_iface": r.out_iface or "",
-        "comment": rule_comment(r),
+        "src_geo": r.src_geo or "", "comment": rule_comment(r),
     } for r in profile.rules]
 
 
@@ -165,6 +198,7 @@ def build_desired(host) -> dict:
     """Desired managed chains for a host, in apply order (first profile = first jump)."""
     chains: list[dict] = []
     iface_ok = agent_supports_iface(host)
+    geo_ok = agent_supports_geo(host)
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
         if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
             continue
@@ -178,9 +212,12 @@ def build_desired(host) -> dict:
                 "profile": hp.profile.name,
                 # An agent older than 1.7.0 ignores in/out interface and would accept on EVERY interface,
                 # so interface rules are held back from it (narrower, never wider than intended).
-                "rules": [{k: r.get(k, "") for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport",
-                                                     "dport", "comment")}
-                          for r in rs if iface_ok or not (r.get("in_iface") or r.get("out_iface"))],
+                # GeoIP rules likewise only go to agents 1.15.0+ (an older agent would accept every country)
+                "rules": [dict({k: r.get(k, "") for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport",
+                                                          "dport", "comment")},
+                               **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}))
+                          for r in rs if (iface_ok or not (r.get("in_iface") or r.get("out_iface")))
+                          and (geo_ok or not r.get("src_geo"))],
             })
     return {"chains": chains, "baseline": {
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
@@ -194,6 +231,8 @@ def ssh_allowed(host) -> bool:
         if not hp.active:
             continue
         for r in json.loads(hp.snapshot_json or "[]"):
+            if r.get("src_geo"):
+                continue   # only some countries: does not keep the admin's SSH open
             if r["table"] == "filter" and r["chain"] == "INPUT" and r["protocol"] in ("tcp", "all"):
                 if r["protocol"] == "all" or not r["dport"]:
                     return True
@@ -210,7 +249,7 @@ def preview_commands(host) -> list[str]:
     for c in build_desired(host)["chains"]:
         t, n = c["table"], c["name"]
         out.append(f"iptables -t {t} -N {n}  # policy: {c['profile']}")
-        for r in c["rules"]:
+        for r in geo_expand(c["rules"]):
             out.append(f"iptables -t {t} -A {n} " + " ".join(render_args(r)))
         out.append(f"iptables -t {t} -I {c['parent']} -j {n}")
     top = []
@@ -251,6 +290,8 @@ def render_args(r: dict) -> list[str]:
         a += ["-o", r["out_iface"]]
     if r.get("protocol") and r["protocol"] != "all":
         a += ["-p", r["protocol"]]
+    if r.get("_cc"):
+        a += ["-m", "set", "--match-set", "brgeo_" + r["_cc"].lower(), "src"]
     for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
         if r.get(key):
             if "," in r[key]:
@@ -282,8 +323,10 @@ def _save_args(r: dict) -> str:
     for key, single, multi in (("sport", "--sport", "--sports"), ("dport", "--dport", "--dports")):
         if r.get(key):
             a += (["-m", "multiport", multi, r[key]] if "," in r[key] else ["-m", proto, single, r[key]])
+    if r.get("_cc"):
+        a += ["-m", "set", "--match-set", "brgeo_" + r["_cc"].lower(), "src"]
     if r.get("comment"):
-        a += ["-m", "comment", "--comment", f'"{r["comment"]}"']
+        a += ["-m", "comment", "--comment", f'"{r["comment"]}"' if not r.get("_cc") else f'"{r["comment"]} [{r["_cc"]}]"']
     return " ".join(a + ["-j", "ACCEPT"])
 
 
@@ -363,7 +406,7 @@ def expected_save(host, desired: dict | None = None) -> str:
     for c in desired.get("chains", []):
         t = tbl(c["table"])
         t["decl"].append(f":{c['name']} - [0:0]")
-        body.setdefault(c["table"], []).extend(f"-A {c['name']} {_save_args(r)}" for r in c["rules"])
+        body.setdefault(c["table"], []).extend(f"-A {c['name']} {_save_args(r)}" for r in geo_expand(c["rules"]))
         insert_jump(t, c["parent"], c["name"])
     if out_rules:
         f["rules"].insert(0, f"-A OUTPUT -j {BASE_TOP_OUT}")
