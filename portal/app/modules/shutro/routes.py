@@ -71,9 +71,13 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
     before = {} if new else snapshot(task)
     old_lead = task.lead_id
     stake = str(data.get("stakeholder", "")).strip()
-    if not stake:
+    if stake == "__other__":   # 3.23.1: "Else Other" = a stakeholder typed in, not in the list
+        stake = " ".join(str(data.get("stakeholder_other", "")).split())[:128]
+        if not stake:
+            raise ValueError("Type the stakeholder for 'Else Other'.")
+    elif not stake:
         raise ValueError("Stakeholder is required.")
-    if stake != task.stakeholder and db.scalar(select(ShStakeholder).where(ShStakeholder.name == stake)) is None:
+    elif stake != task.stakeholder and db.scalar(select(ShStakeholder).where(ShStakeholder.name == stake)) is None:
         raise ValueError(f"Stakeholder '{stake}' is not in Stakeholder Management.")
     agenda = str(data.get("agenda", "")).strip()
     if not agenda:

@@ -55,6 +55,7 @@ ADDED_COLUMNS = {
         "base_loopback": "BOOLEAN NOT NULL DEFAULT 1",
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
         "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
+        "base_top": "BOOLEAN NOT NULL DEFAULT 1",
         "held_desired_json": "MEDIUMTEXT NULL",
         "listing_text": "MEDIUMTEXT NULL",
         "listing_at": "DATETIME NULL",

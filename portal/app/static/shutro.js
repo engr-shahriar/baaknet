@@ -89,3 +89,12 @@
     }
   });
 })();
+
+// 3.23.1: Stakeholder "Else Other": show a text box for a stakeholder that is not in the list
+(function () {
+  const sel = document.getElementById('shStake'), box = document.getElementById('shStakeOther');
+  if (!sel || !box) return;
+  const upd = () => { const o = sel.value === '__other__'; box.hidden = !o; box.required = o; if (o && !box.value) box.focus(); };
+  sel.addEventListener('change', upd);
+  box.hidden = sel.value !== '__other__'; box.required = !box.hidden;
+})();

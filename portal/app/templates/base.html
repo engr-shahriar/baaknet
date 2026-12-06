@@ -31,6 +31,14 @@
   {{ csrf_field() }}<button class="btn {{ cls }}" type="submit">{% if icon %}<i class="bi bi-{{ icon }}"></i> {% endif %}{{ label }}</button>
 </form>
 {% endmacro %}
+{% macro move_buttons(base, first=False, last=False) %}{# 3.23.1: to the top / one up / one down / to the bottom #}
+<span class="btn-group btn-group-sm" role="group">
+{% for act, icon, tip, off in (('top', 'chevron-bar-up', 'Move to the top', first), ('up', 'arrow-up', 'Move up one', first), ('down', 'arrow-down', 'Move down one', last), ('bottom', 'chevron-bar-down', 'Move to the bottom', last)) %}<form method="post" action="{{ base }}/{{ act }}" class="d-inline">{{ csrf_field() }}<button class="btn btn-outline-secondary btn-sm{{ ' rounded-0' if not loop.first and not loop.last }}" type="submit" title="{{ tip }}" {% if off %}disabled{% endif %}><i class="bi bi-{{ icon }}"></i></button></form>{% endfor %}
+</span>
+{% endmacro %}
+{% macro position_box(url, pos, total) %}{# 3.23.1: type a position number and press Enter (or leave the box) to move there #}
+<form method="post" action="{{ url }}" class="d-inline">{{ csrf_field() }}<input type="number" name="to" value="{{ pos }}" min="1" max="{{ total }}" class="form-control form-control-sm text-center px-1 pos-box" style="width:3.6em" title="Position {{ pos }} of {{ total }}: type a number and press Enter to move it there" onchange="if(this.value!=='{{ pos }}')this.form.submit()"></form>
+{% endmacro %}
 {% macro sev_badge(s) %}<span class="badge text-bg-{{ {'critical':'danger','warning':'warning','info':'secondary'}.get(s,'secondary') }}">{{ s }}</span>{% endmacro %}
 {% if user %}
 <nav class="navbar navbar-dark bg-baak px-2 px-md-3 sticky-top flex-nowrap">

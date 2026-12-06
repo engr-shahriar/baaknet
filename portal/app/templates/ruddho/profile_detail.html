@@ -32,13 +32,12 @@
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
 <thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th>Proto</th><th>Dst port</th><th>iptables comment</th><th></th></tr></thead><tbody>
 {% for r in p.rules %}
-<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{{ loop.index }}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code>{% if r.src_geo %}<div>{% for cc in r.src_geo.split(',') %}<span class="badge text-bg-info" title="GeoIP: source in {{ geo_names.get(cc, cc) }}"><i class="bi bi-globe2"></i> {{ cc }}</span> {% endfor %}</div>{% endif %}</td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
+<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{% if can_edit and p.rules|length > 1 %}{{ position_box('/ruddho/profiles/%d/rules/%d/move' % (p.id, r.id), loop.index, p.rules|length) }}{% else %}{{ loop.index }}{% endif %}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code>{% if r.src_geo %}<div>{% for cc in r.src_geo.split(',') %}<span class="badge text-bg-info" title="GeoIP: source in {{ geo_names.get(cc, cc) }}"><i class="bi bi-globe2"></i> {{ cc }}</span> {% endfor %}</div>{% endif %}</td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
 <td class="small"><code>/* {{ comment(r) }} */</code></td>
 <td class="text-end text-nowrap">{% if can_edit %}
   <a class="btn btn-outline-secondary btn-sm" href="?edit={{ r.id }}#ruleForm"><i class="bi bi-pencil"></i></a>
   <form method="post" action="/ruddho/profiles/{{ p.id }}/rules/{{ r.id }}/duplicate" class="d-inline">{{ csrf_field() }}<button class="btn btn-outline-secondary btn-sm" title="Duplicate this rule (the copy goes right below)"><i class="bi bi-copy"></i></button></form>
-  {{ post_button('/ruddho/profiles/%d/rules/%d/up' % (p.id, r.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-up') }}
-  {{ post_button('/ruddho/profiles/%d/rules/%d/down' % (p.id, r.id), '', 'btn-outline-secondary btn-sm', None, 'arrow-down') }}
+  {{ move_buttons('/ruddho/profiles/%d/rules/%d' % (p.id, r.id), loop.first, loop.last) }}
   {{ post_button('/ruddho/profiles/%d/rules/%d/delete' % (p.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this rule?', 'trash') }}
 {% endif %}</td></tr>
 {% else %}<tr><td colspan="10" class="text-secondary text-center py-3">No rules yet.</td></tr>{% endfor %}

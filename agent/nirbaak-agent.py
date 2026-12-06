@@ -44,7 +44,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
+# 1.18.0: baseline "top": false = no BR_BASE_TOP_IN; the portal is then accepted in BR_BASE_END_IN before its DROP.
 # 1.17.0: the agent is "NirBAAK-agent" (service), /opt/nirbaak, /etc/nirbaak, /var/lib/nirbaak. A copy still running
 # from the old place (/opt/baakruddho, service baakruddho-agent) uses the old paths and moves itself (rename_service).
 LEGACY_APP_DIR, APP_DIR = "/opt/baakruddho", "/opt/nirbaak"
@@ -627,24 +628,36 @@ def baseline_chains(b):
     BR_BASE_TOP_IN (first in INPUT): accept loopback / RELATED,ESTABLISHED / ICMP
     BR_BASE_END_IN (last in INPUT):  default DROP - mode 'always', or 'auto' = only when
                                      no other DROP/REJECT is reachable from INPUT
+    1.18.0: "top": false switches BR_BASE_TOP_IN off; the portal is then accepted inside
+    BR_BASE_END_IN just before its DROP, so the agent keeps reaching the portal. When no
+    BR_BASE_END_IN is placed, BR_BASE_TOP_IN stays with the portal rule only.
     """
     out = []
     top = []
+    top_on = b.get("top", True) is not False
+    portal_in = []
     tag = ["-m", "comment", "--comment", "Baak Songjom baseline"]
     portal_ips, portal_port = [], None
     if True:  # always: the agent must be able to reach the portal (older portals sent allow_portal=false)
         portal_ips, portal_port = resolve_portal()
         for ip in portal_ips:
-            top.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"],
-                        "-j", "ACCEPT"])
-    if b.get("loopback"):
-        top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
-    if b.get("established"):
-        top.append(["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"])
-    if b.get("icmp"):
-        top.append(["-p", "icmp"] + tag + ["-j", "ACCEPT"])
+            portal_in.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"],
+                              "-j", "ACCEPT"])
+    if top_on:
+        top.extend(portal_in)
+        if b.get("loopback"):
+            top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
+        if b.get("established"):
+            top.append(["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"])
+        if b.get("icmp"):
+            top.append(["-p", "icmp"] + tag + ["-j", "ACCEPT"])
     if top:
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": top, "position": "top"})
+    elif not top_on and portal_in:
+        # top off: used only when no BR_BASE_END_IN is placed (drop off, or 'auto' with INPUT dropping by itself),
+        # so the replies from the portal still get in and the agent can never lock itself out
+        out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": portal_in, "position": "top",
+                    "fallback": True})
     if portal_ips:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
         out.append({"table": "filter", "parent": "OUTPUT", "name": BASE_TOP_OUT, "position": "top",
                     "rules": [["-d", ip, "-p", "tcp", "--dport", str(portal_port), "-m", "comment", "--comment",
@@ -653,7 +666,8 @@ def baseline_chains(b):
     if mode in ("auto", "always"):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",
                     "conditional": mode == "auto",
-                    "rules": [["-m", "comment", "--comment", "Baak Songjom default DROP", "-j", "DROP"]]})
+                    "rules": ([] if top_on else portal_in)
+                    + [["-m", "comment", "--comment", "Baak Songjom default DROP", "-j", "DROP"]]})
     return out
 
 
@@ -759,6 +773,8 @@ def apply_chains(chains):
         # DROPs inside other chains (e.g. ISSABEL_INPUT) are ignored on purpose: those chains can be
         # unhooked by their owner at any time.
         chains = [c for c in chains if not c.get("conditional")]
+    if any(c["name"] == BASE_END for c in chains):   # 1.18.0: the portal is accepted in BR_BASE_END_IN instead
+        chains = [c for c in chains if not c.get("fallback")]
     by_table = {}
     for c in chains:
         by_table.setdefault(c["table"], []).append(c)

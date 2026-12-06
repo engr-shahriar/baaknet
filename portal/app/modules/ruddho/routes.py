@@ -202,7 +202,7 @@ async def host_duplicate(hid: int, request: Request, user: User = Depends(requir
         return back(f"/ruddho/hosts/{hid}")
     host = Host(name=name, ip=ip, description=src.description, created_by=user.email,
                 baseline_drop=src.baseline_drop, base_established=src.base_established,
-                base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True)
+                base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True, base_top=src.base_top)
     host.groups = list(src.groups)
     for a in sorted(src.assignments, key=lambda x: (x.position, x.id)):
         host.assignments.append(HostProfile(profile=a.profile, position=a.position, enabled=a.enabled,
@@ -759,10 +759,36 @@ def _apply_profiles(db, request, user, host: Host, profile_ids: list[int], acc: 
     return count
 
 
+MOVE_ACTIONS = ("up", "down", "top", "bottom", "move")
+
+
+def _reorder(ordered: list, item, action: str, to=None) -> list:
+    """Move item in ordered: up / down one place, to the top / bottom, or to position `to` (1-based, 3.23.1)."""
+    i = ordered.index(item)
+    ordered.pop(i)
+    if action == "up":
+        j = max(0, i - 1)
+    elif action == "down":
+        j = min(len(ordered), i + 1)
+    elif action == "top":
+        j = 0
+    elif action == "bottom":
+        j = len(ordered)
+    else:
+        try:
+            j = min(max(int(str(to).strip()) - 1, 0), len(ordered))
+        except (TypeError, ValueError):
+            j = i
+    ordered.insert(j, item)
+    for k, x in enumerate(ordered, 1):
+        x.position = k
+    return ordered
+
+
 @router.post("/hosts/{hid}/assignments/{aid}/{action}")
 async def assignment_action(hid: int, aid: int, action: str, request: Request,
                             user: User = Depends(current_user), db: Session = Depends(get_db)):
-    await form_data(request)
+    data = await form_data(request)
     acc = Access(user, db)
     host = _host(db, hid, acc)
     a = next((x for x in host.assignments if x.id == aid), None)
@@ -770,7 +796,7 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         return back(f"/ruddho/hosts/{hid}")
     if not acc.can_apply(host, a.profile):
         raise PermissionDenied(f"You are not allowed to change '{a.profile.name}' on {host.name}.")
-    if action not in ("remove", "up", "down", "disable", "enable", "push"):
+    if action not in ("remove", "disable", "enable", "push") + MOVE_ACTIONS:
         return back(f"/ruddho/hosts/{hid}")
     approval_guard(request, db, host, user)
     ordered = sorted(host.assignments, key=lambda x: (x.position, x.id))
@@ -778,14 +804,13 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         host.assignments.remove(a)
         log(db, request, user, "profile.remove", f"{a.profile.name} -> {host.name}")
         flash(request, f"Removing '{a.profile.name}' from {host.name}: its chains are deleted on next poll.")
-    elif action in ("up", "down"):
-        i = ordered.index(a)
-        j = i - 1 if action == "up" else i + 1
-        if 0 <= j < len(ordered):
-            ordered[i], ordered[j] = ordered[j], ordered[i]
-        for k, x in enumerate(ordered, 1):
-            x.position = k
-        log(db, request, user, "profile.reorder", host.name, action)
+    elif action in MOVE_ACTIONS:
+        before = ordered.index(a) + 1
+        _reorder(ordered, a, action, data.get("to"))
+        after = ordered.index(a) + 1
+        if after == before:
+            return back(f"/ruddho/hosts/{hid}")
+        log(db, request, user, "profile.reorder", host.name, f"{a.profile.name}: position {before} -> {after}")
     elif action in ("disable", "enable"):
         a.enabled = action == "enable"
         log(db, request, user, f"profile.{action}_on_host", f"{a.profile.name} -> {host.name}")
@@ -797,9 +822,9 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
         a.applied_version, a.applied_by, a.applied_at = a.profile.version, user.email, utcnow()
         log(db, request, user, "profile.push", f"{a.profile.name} -> {host.name}", f"v{a.profile.version}")
         flash(request, f"Pushing latest '{a.profile.name}' (v{a.profile.version}) to {host.name}.")
-    bump_host(host, user, {"remove": "remove policy", "up": "move up policy", "down": "move down policy",
-                           "disable": "disable policy", "enable": "enable policy",
-                           "push": f"push v{a.profile.version} of policy"}[action] + f" {a.profile.name}")
+    bump_host(host, user, {"remove": "remove policy", "disable": "disable policy", "enable": "enable policy",
+                           "push": f"push v{a.profile.version} of policy"}.get(action, "move policy")
+              + f" {a.profile.name}" + (f" to position {ordered.index(a) + 1}" if action in MOVE_ACTIONS else ""))
     db.commit()
     return back(f"/ruddho/hosts/{hid}")
 
@@ -812,16 +837,27 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
     approval_guard(request, db, host, user)
     mode = data.get("baseline_drop", "auto")
     host.baseline_drop = mode if mode in ("auto", "always", "off") else "auto"
+    if "base_end_switch" in data and data.get("base_end") != "on":   # 3.23.1: BR_BASE_END_IN switch
+        host.baseline_drop = "off"
+    if "base_top_switch" in data:                                      # 3.23.1: BR_BASE_TOP_IN switch
+        host.base_top = data.get("base_top") == "on"
     host.base_established = data.get("base_established") == "on"
     host.base_loopback = data.get("base_loopback") == "on"
     host.base_icmp = data.get("base_icmp") == "on"
     host.base_portal = True  # always on: the agent must keep reaching the portal
-    bump_host(host, user, f"baseline: default DROP {host.baseline_drop}, established {host.base_established}, "
+    bump_host(host, user, f"baseline: BR_BASE_TOP_IN {'on' if host.base_top else 'off'}, default DROP "
+                          f"{host.baseline_drop}, established {host.base_established}, "
                           f"loopback {host.base_loopback}, icmp {host.base_icmp}")
     log(db, request, user, "host.baseline", host.name,
-        f"drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} icmp={host.base_icmp}")
+        f"top={host.base_top} drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} "
+        f"icmp={host.base_icmp}")
     db.commit()
     flash(request, "Baseline saved. The agent applies it on its next poll.")
+    if not host.base_top:
+        flash(request, "BR_BASE_TOP_IN is off: loopback, RELATED,ESTABLISHED and ICMP are no longer accepted by "
+              "Baak Songjom; your own rules (policies or another firewall) must allow them. The portal stays reachable "
+              "(accepted just before the default DROP; with no default DROP the chain keeps only the portal rule). "
+              "Needs agent 1.18.0; older agents keep the chain.", "warning")
     if host.baseline_drop != "off" and not ssh_allowed(host):
         flash(request, "Warning: no applied policy allows SSH (tcp/22) in INPUT. Once the default DROP is "
               "active, NEW SSH sessions to this host will be dropped (open sessions stay up).", "warning")
@@ -1124,7 +1160,7 @@ def _geo_notice(request: Request, db: Session, codes: str) -> None:
 @router.post("/profiles/{pid}/rules/{rid}/{action}")
 async def rule_action(pid: int, rid: int, action: str, request: Request,
                       user: User = Depends(current_user), db: Session = Depends(get_db)):
-    await form_data(request)
+    data = await form_data(request)
     acc = Access(user, db)
     p = _profile(db, pid, acc)
     _editable(acc, p)
@@ -1146,14 +1182,15 @@ async def rule_action(pid: int, rid: int, action: str, request: Request,
         log(db, request, user, "rule.duplicate", p.name, f"rule {rid} -> {copy.id}")
         db.commit()
         return back(f"/ruddho/profiles/{pid}?edit={copy.id}#ruleForm")
-    elif action in ("up", "down"):
+    elif action in MOVE_ACTIONS:
         ordered = list(p.rules)
-        i = ordered.index(rule)
-        j = i - 1 if action == "up" else i + 1
-        if 0 <= j < len(ordered):
-            ordered[i], ordered[j] = ordered[j], ordered[i]
-        for k, r in enumerate(ordered, 1):
-            r.position = k
+        before = ordered.index(rule) + 1
+        _reorder(ordered, rule, action, data.get("to"))
+        if ordered.index(rule) + 1 == before:
+            return back(f"/ruddho/profiles/{pid}")
+        p.rules.sort(key=lambda r: r.position)
+    else:
+        return back(f"/ruddho/profiles/{pid}")
     bump_profile(p, user)
     log(db, request, user, f"rule.{action}", p.name, f"rule {rid}")
     db.commit()

@@ -12,8 +12,10 @@
   {% set ro = '' if editable else 'disabled' %}
   {% if not new %}<div class="col-md-2"><label class="form-label small">Taskid</label><input class="form-control" value="{{ t.taskid }}" disabled></div>{% endif %}
   <div class="col-md-{{ 4 if new else 3 }}"><label class="form-label small">Stakeholder <span class="text-danger">*</span></label>
-    <select name="stakeholder" class="form-select" required {{ ro }}><option value="">choose…</option>{% for s in stakeholders %}<option {{ 'selected' if s == t.stakeholder }}>{{ s }}</option>{% endfor %}</select>
-    {% if not stakeholders %}<div class="form-text text-danger">No stakeholder yet: add them under <a href="/shutro/stakeholders">Stakeholders</a>.</div>{% endif %}</div>
+    {% set other = t.stakeholder and t.stakeholder not in stakeholders %}
+    <select name="stakeholder" class="form-select" required {{ ro }} id="shStake"><option value="">choose…</option>{% for s in stakeholders %}<option {{ 'selected' if s == t.stakeholder }}>{{ s }}</option>{% endfor %}<option value="__other__" {{ 'selected' if other }}>Else Other (type it)…</option></select>
+    <input name="stakeholder_other" id="shStakeOther" class="form-control mt-1" maxlength="128" placeholder="Stakeholder not in the list" value="{{ t.stakeholder if other else '' }}" {{ ro }} {% if not other %}hidden{% endif %}>
+    {% if not stakeholders %}<div class="form-text">No stakeholder in the list yet: add them under <a href="/shutro/stakeholders">Stakeholders</a>, or choose <i>Else Other</i>.</div>{% endif %}</div>
   <div class="col-md-{{ 8 if new else 7 }}"><label class="form-label small">Agenda <span class="text-danger">*</span></label>
     <input name="agenda" class="form-control" required maxlength="255" value="{{ t.agenda or '' }}" placeholder="Issue / Task / Purpose" {{ ro }}></div>
   <div class="col-md-3"><label class="form-label small">Status <span class="text-danger">*</span></label>

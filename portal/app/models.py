@@ -292,6 +292,7 @@ class Host(Base):
     base_loopback: Mapped[bool] = mapped_column(Boolean, default=True)
     base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
     base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SHOILI portal IP
+    base_top: Mapped[bool] = mapped_column(Boolean, default=True)  # 3.23.1: BR_BASE_TOP_IN on / off (agent 1.18.0+)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     assignments: Mapped[list["HostProfile"]] = relationship(
