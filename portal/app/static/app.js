@@ -250,6 +250,11 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
 // Notifications bell: unread count + latest items, refreshed every 30 s; colours by severity (see app.css .sev-*).
 (function () {
   const btn = document.getElementById('bellBtn'); if (!btn) return;
+  // 3.25.3: phones - the menu is fixed to the screen edges (app.css), just under the navbar
+  document.getElementById('bellBox')?.addEventListener('show.bs.dropdown', () => {
+    const nav = btn.closest('nav') || btn;
+    document.documentElement.style.setProperty('--bell-top', Math.round(nav.getBoundingClientRect().bottom + 4) + 'px');
+  });
   const count = document.getElementById('bellCount'), list = document.getElementById('bellList');
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || document.querySelector('input[name="csrf_token"]')?.value || '';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

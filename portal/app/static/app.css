@@ -45,7 +45,11 @@ pre { white-space: pre-wrap; word-break: break-all; }
   .nb-right { gap: .35rem !important; }
   .nb-right .dropdown-toggle::after { display: none; }
   .sutra-statusbar .sb-mem { display: none; }
-  .bell-menu { max-width: calc(100vw - 16px); }
+  /* 3.25.3: on a phone the bell list is pinned to the screen edges (Popper aligned it to the bell and pushed it
+     off the left edge); app.js puts its top just under the navbar */
+  .bell-menu.show { position: fixed !important; inset: var(--bell-top, 56px) 8px auto 8px !important;
+                    transform: none !important; width: auto; max-width: none; }
+  .bell-menu .bell-list { max-height: calc(100vh - var(--bell-top, 56px) - 110px); }
   .modal-dialog { margin: .5rem; }
 }
 .apply-list { max-height: 260px; overflow-y: auto; background: var(--list-bg); }
