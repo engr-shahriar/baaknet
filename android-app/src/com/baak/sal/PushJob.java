@@ -10,7 +10,8 @@ public class PushJob extends JobService {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                if (!Push.check(PushJob.this)) Push.schedule(PushJob.this);
+                Push.check(PushJob.this);
+                Push.schedule(PushJob.this);  // restarts the Instant service if it was stopped
                 jobFinished(params, false);
             }
         }).start();

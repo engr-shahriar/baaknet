@@ -1,5 +1,7 @@
 """Baak Shutro emails (3.23.0): per event on / off, cc, bcc and subject in Settings (setting shutro_mail, JSON).
-Every email has a text part and a clean HTML table."""
+Every email has a text part and a clean HTML table.
+3.24.4: every event also rings the bell (and so the phone app) of the event's people ("push") and of the roles /
+user groups / users chosen per event ("push_to", e.g. ["role:Task Manager"]); whoever made the change is skipped."""
 from __future__ import annotations
 
 import html as _h
@@ -9,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import fmt_ts, get_setting, queue_email, set_setting
+from ...core import fmt_ts, get_setting, notify, queue_email, set_setting, subject_matches_user
 from ...models import ShTask, ShUpdate, User, utcnow
 from .common import FIELD_LABELS, MATRIX, STATUSES, fmt_d, fmt_dt, value_text
 
@@ -20,6 +22,7 @@ EVENTS = {
     "completed": ("Task completed (every field)", "the Lead and the creator", "[{taskid}] Completed: {agenda}"),
     "reminder": ("Reminder time reached", "the Lead", "[{taskid}] Reminder: {agenda}"),
 }
+SEVERITY = {"new_task": "info", "update": "info", "change": "info", "completed": "success", "reminder": "warning"}
 
 
 def settings(db: Session) -> dict[str, dict]:
@@ -30,8 +33,10 @@ def settings(db: Session) -> dict[str, dict]:
     out = {}
     for k, (_, _, subj) in EVENTS.items():
         v = raw.get(k) if isinstance(raw.get(k), dict) else {}
+        push_to = v.get("push_to") if isinstance(v.get("push_to"), list) else []
         out[k] = {"on": v.get("on", True), "cc": v.get("cc", ""), "bcc": v.get("bcc", ""),
-                  "subject": v.get("subject") or subj}
+                  "subject": v.get("subject") or subj, "push": v.get("push", True),
+                  "push_to": [str(x) for x in push_to if ":" in str(x)]}
     return out
 
 
@@ -115,9 +120,27 @@ def field_rows(task: ShTask, html: bool) -> list[tuple[str, str]]:
     return rows
 
 
+def push_targets(db: Session, people: list[str], s: dict, by: str = "") -> list[str]:
+    """Emails that get the bell for an event: its people (when "push" is on) plus every active user matching
+    one of the chosen roles / user groups / users; never the person who made the change."""
+    want = {e.lower() for e in people if e} if s.get("push", True) else set()
+    subjects = [x.split(":", 1) for x in s.get("push_to") or []]
+    if subjects:
+        for u in db.scalars(select(User).where(User.is_active.is_(True))):
+            if any(subject_matches_user(k, v, u) for k, v in subjects):
+                want.add(u.email.lower())
+    want.discard((by or "").lower())
+    return sorted(want)
+
+
 def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intro: str, tables_t, tables_h,
-          **subject_extra) -> None:
+          by: str = "", bell_people: list[str] | None = None, **subject_extra) -> None:
     s = settings(db)[event]
+    bell = push_targets(db, to if bell_people is None else bell_people, s, by)
+    if bell:
+        notify(db, bell, SEVERITY.get(event, "info"), _subject(s["subject"], task, **subject_extra),
+               "\n".join(x for x in (title, intro, f"Stakeholder: {task.stakeholder}") if x),
+               f"/shutro/tasks/{task.id}", module="shutro")
     if not s["on"]:
         return
     cc, bcc = addr_list(s["cc"]), addr_list(s["bcc"])
@@ -138,7 +161,8 @@ def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False) -> No
     title = f"{task.taskid}: {'task assigned to you' if reassigned else 'new task'}"
     intro = f"{'Assigned' if reassigned else 'Added'} by {by}."
     _send(db, "new_task", task, to, title, intro,
-          [(("Field", "Value"), field_rows(task, False))], [(("Field", "Value"), field_rows(task, True))])
+          [(("Field", "Value"), field_rows(task, False))], [(("Field", "Value"), field_rows(task, True))],
+          by=by, bell_people=[task.lead.email] if task.lead else [])
 
 
 def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_body: str = "") -> None:
@@ -164,7 +188,7 @@ def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_b
     _send(db, "update", task, _people(task), f"{task.taskid}: update {action}", f"Update {action} by {by}.",
           [(("Update", "Value"), [(key_t, val_t)]), (("Task", ""), head)],
           [(("Update", "Value"), [(key_h, val_h)]), (("Task", ""), [(k, _cell(v)) for k, v in head])],
-          action=action)
+          by=by, action=action)
 
 
 def changes(db: Session, task: ShTask, by: str, diff: list[tuple[str, str, str]]) -> None:
@@ -177,7 +201,7 @@ def changes(db: Session, task: ShTask, by: str, diff: list[tuple[str, str, str]]
     head = [("Taskid", task.taskid), ("Stakeholder", task.stakeholder), ("Agenda", task.agenda)]
     _send(db, "change", task, _people(task), f"{task.taskid}: changed by {by}", "",
           [(("Field", "Value"), rows_t), (("Task", ""), head)],
-          [(("Field", "Value"), rows_h), (("Task", ""), [(k, _cell(v)) for k, v in head])])
+          [(("Field", "Value"), rows_h), (("Task", ""), [(k, _cell(v)) for k, v in head])], by=by)
 
 
 def completed(db: Session, task: ShTask, by: str) -> None:
@@ -187,7 +211,7 @@ def completed(db: Session, task: ShTask, by: str) -> None:
             for u in ups]
     tt = [(("Field", "Value"), field_rows(task, False))] + ([(("Update", "Value"), up_t)] if up_t else [])
     th = [(("Field", "Value"), field_rows(task, True))] + ([(("Update", "Value"), up_h)] if up_h else [])
-    _send(db, "completed", task, _people(task), f"{task.taskid}: completed", f"Marked completed by {by}.", tt, th)
+    _send(db, "completed", task, _people(task), f"{task.taskid}: completed", f"Marked completed by {by}.", tt, th, by=by)
 
 
 def reminder(db: Session, task: ShTask) -> None:
@@ -195,7 +219,8 @@ def reminder(db: Session, task: ShTask) -> None:
             ("Start Time", fmt_dt(task.start_at)), ("Deadline", fmt_d(task.deadline)),
             ("Priority Matrix", MATRIX.get(task.matrix, ""))]
     _send(db, "reminder", task, _mailable(task.lead.email if task.lead else ""), f"Reminder: {task.taskid}", "",
-          [(("Reminder", ""), rows)], [(("Reminder", ""), [(k, _cell(v)) for k, v in rows])])
+          [(("Reminder", ""), rows)], [(("Reminder", ""), [(k, _cell(v)) for k, v in rows])],
+          bell_people=[task.lead.email] if task.lead else [])
 
 
 def digest_html(title: str, tasks: list[ShTask], url: str) -> tuple[str, str]:

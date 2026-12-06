@@ -6,7 +6,7 @@
 # Keep the same key for every release, otherwise Android refuses to update the installed app.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.2.0}"
 VERSION_CODE="${VERSION_CODE:-$(echo "$VERSION" | awk -F. '{print $1*10000 + $2*100 + $3}')}"
 SDK="${ANDROID_SDK:-/usr/lib/android-sdk}"
 # Compiles against the Android 14 (API 34) framework from Maven Central (Robolectric's android-all, about 140 MB,

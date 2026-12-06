@@ -20,6 +20,7 @@ public class PushService extends Service {
                 stopSelf();
                 return;
             }
+            Push.alive(PushService.this);
             handler.postDelayed(this, Push.INSTANT_MS);
         }
     };
@@ -43,8 +44,16 @@ public class PushService extends Service {
         return START_STICKY;
     }
 
+    /** Swiped away from the recent apps: come back in a minute (some phones stop the service with the app). */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Push.armWatchdog(this, 60 * 1000L);
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override
     public void onDestroy() {
+        if (Push.registered(this) && "instant".equals(Push.mode(this))) Push.armWatchdog(this, 60 * 1000L);
         if (handler != null) handler.removeCallbacksAndMessages(null);
         if (thread != null) thread.quitSafely();
         super.onDestroy();

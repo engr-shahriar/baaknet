@@ -324,12 +324,22 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
 
 
 # ================================================================== settings: emails + scheduled lists
+def push_choices(db: Session) -> list[tuple[str, str]]:
+    """Roles, user groups and users that can be chosen per event for the bell / phone app (3.24.4)."""
+    from ...models import Role, UserGroup
+    out = [(f"role:{r.name}", f"Role: {r.name}") for r in db.scalars(select(Role).order_by(Role.name))]
+    out += [(f"group:{g.name}", f"Group: {g.name}") for g in db.scalars(select(UserGroup).order_by(UserGroup.name))]
+    out += [(f"email:{u.email.lower()}", f"User: {u.email}") for u in users(db) if not u.email.endswith("@local")]
+    return out
+
+
 @router.get("/settings")
 def settings_page(request: Request, user: User = Depends(_any), db: Session = Depends(get_db)):
     _need(user, "shutro.settings")
     return render(request, "shutro/settings.html", {
         "events": mail.EVENTS, "mail": mail.settings(db), "digests": db.scalars(select(ShDigest).order_by(ShDigest.name)).all(),
         "statuses": STATUSES, "matrix": MATRIX, "users": users(db), "days": DAYS,
+        "push_choices": push_choices(db),
         "mail_from": get_setting(db, "mail_from_shutro"), "mail_prefix": get_setting(db, "mail_prefix_shutro"),
         "smtp_from": get_setting(db, "smtp_from")})
 
@@ -342,7 +352,9 @@ async def settings_save(request: Request, user: User = Depends(_any), db: Sessio
     for k in mail.EVENTS:
         out[k] = {"on": data.get(f"{k}_on") == "on", "cc": ", ".join(mail.addr_list(str(data.get(f"{k}_cc", "")))),
                   "bcc": ", ".join(mail.addr_list(str(data.get(f"{k}_bcc", "")))),
-                  "subject": str(data.get(f"{k}_subject", "")).strip()[:200]}
+                  "subject": str(data.get(f"{k}_subject", "")).strip()[:200],
+                  "push": data.get(f"{k}_push") == "on",   # 3.24.4: bell + phone app
+                  "push_to": [x for x in _csv_list(data.get(f"{k}_push_to")) if x.split(":", 1)[0] in ("role", "group", "email")]}
     mail.save_settings(db, out)
     # 3.24.3: this module's From address and subject prefix (also in Settings -> Email per module)
     if "mail_from" in data:

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ...core import audit, notify
+from ...core import audit
 from ...db import get_db
 from ...models import ShChange, ShStakeholder, ShTask, ShUpdate, ShWidget, User, utcnow
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render
@@ -128,10 +128,7 @@ def after_save(db: Session, task: ShTask, by: str, diff, new: bool, old_lead: in
     """Change log, emails and the bell after a task was created / changed."""
     if new:
         log_change(db, task, by, "created")
-        mail.new_task(db, task, by)
-        if task.lead and task.lead.email != by:
-            notify(db, [task.lead.email], "info", f"New task {task.taskid}: {task.agenda}", f"From {by}",
-                   f"/shutro/tasks/{task.id}", module="shutro")
+        mail.new_task(db, task, by)   # email + bell (3.24.4: bell also to the roles chosen per event)
         return
     for f, o, n in diff:
         log_change(db, task, by, "field", f, o, n)
@@ -141,9 +138,6 @@ def after_save(db: Session, task: ShTask, by: str, diff, new: bool, old_lead: in
         rest = [d for d in rest if d[0] != "status"]
     if task.lead_id != old_lead:
         mail.new_task(db, task, by, reassigned=True)
-        if task.lead and task.lead.email != by:
-            notify(db, [task.lead.email], "info", f"Task {task.taskid} assigned to you: {task.agenda}", f"By {by}",
-                   f"/shutro/tasks/{task.id}", module="shutro")
     if rest:
         mail.changes(db, task, by, rest)
 
@@ -485,10 +479,7 @@ def fire_reminders(db: Session) -> int:
             t.reminder_state = "done"
             continue
         t.reminder_state = "open"
-        notify(db, [t.lead.email], "warning", f"Reminder {t.taskid}: {t.agenda}",
-               f"Stakeholder: {t.stakeholder}\nStart: {fmt_dt(t.start_at)} · Deadline: {fmt_d(t.deadline)}",
-               f"/shutro/tasks/{t.id}", module="shutro")
-        mail.reminder(db, t)
+        mail.reminder(db, t)   # email + bell (phone app) for the lead and the roles chosen for "reminder"
         logx.info("reminder %s sent to %s", t.taskid, t.lead.email)
         n += 1
     if n:

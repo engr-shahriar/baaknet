@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
         public void setClipboard(String text) {
             if (!fromServer()) return;
             ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            cb.setPrimaryClip(ClipData.newPlainText("Baak SAL", text));
+            cb.setPrimaryClip(ClipData.newPlainText("Baak SHOILI", text));
         }
 
         @JavascriptInterface
@@ -433,7 +433,7 @@ public class MainActivity extends Activity {
     private void showMenu() {
         final String[] items = {"Reload", "Home (dashboard)", "Notifications on this phone…", "Change server", "Sign out and clear app data", "About the app"};
         new AlertDialog.Builder(this)
-                .setTitle("Baak SAL app")
+                .setTitle("Baak SHOILI app")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
@@ -450,7 +450,7 @@ public class MainActivity extends Activity {
 
     private void about() {
         new AlertDialog.Builder(this)
-                .setTitle("বাক SAL · Secure, Access & Log")
+                .setTitle("বাক SHOILI · System Hardening, Orchestration, Inventory & Lifecycle Integration")
                 .setMessage("Android app " + BuildInfo.VERSION + "\nServer: " + server
                         + "\nPortal version: " + Tls.prefs(this).getString("portal_version", "?")
                         + "\n\nDeveloped by github.com/engr-shahriar · linkedin.com/in/engrshahriar")
@@ -461,8 +461,72 @@ public class MainActivity extends Activity {
     private void askNotificationPermission() {
         if (android.os.Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8);
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8);  // battery question follows
+        } else {
+            firstBatteryQuestion();
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 8) firstBatteryQuestion();
+    }
+
+    /** Once after sign-in: without this Android stops the background check while the app is closed. */
+    private void firstBatteryQuestion() {
+        if (Tls.prefs(this).getBoolean("battery_asked", false) || "off".equals(Push.mode(this)) || Push.batteryFree(this)) return;
+        Tls.prefs(this).edit().putBoolean("battery_asked", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Notifications while the app is closed")
+                .setMessage("To show reminders and alerts when Baak SHOILI is closed, Android must let the app run in the "
+                        + "background. On the next screen choose Allow.\n\nSome phones (Xiaomi, Samsung, Oppo, Vivo, Huawei) "
+                        + "also need Autostart or Battery: No restrictions for Baak SHOILI in the phone settings.")
+                .setPositiveButton("Continue", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        askBatteryExemption();
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void openAppSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception ignored) { }
+    }
+
+    private void showPushStatus() {
+        new AlertDialog.Builder(this).setTitle("Notifications")
+                .setMessage(Push.status(this)
+                        + "\n\nThe bell's notifications of the signed-in user appear here, also while the app is closed. "
+                        + "If they only come when you open the app: allow Battery settings, and on Xiaomi / Samsung / Oppo / "
+                        + "Vivo / Huawei phones also Autostart or No restrictions under App settings. Remove a phone under Account on the portal.")
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Battery settings", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        if (Push.batteryFree(MainActivity.this)) {
+                            try {
+                                startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                            } catch (Exception e) {
+                                openAppSettings();
+                            }
+                        } else {
+                            askBatteryExemption();
+                        }
+                    }
+                })
+                .setNegativeButton("App settings", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openAppSettings();
+                    }
+                })
+                .show();
     }
 
     private void pushSettings() {
@@ -486,10 +550,7 @@ public class MainActivity extends Activity {
                 .setNeutralButton("Status", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        new AlertDialog.Builder(MainActivity.this).setTitle("Notifications")
-                                .setMessage(Push.status(MainActivity.this)
-                                        + "\n\nThe bell's notifications of the signed-in user appear here. Remove a phone under Account on the portal.")
-                                .setPositiveButton("OK", null).show();
+                        showPushStatus();
                     }
                 })
                 .setNegativeButton("Close", null)
@@ -530,7 +591,7 @@ public class MainActivity extends Activity {
         box.setBackgroundColor(Color.parseColor("#070b18"));
         box.setClickable(true);
         TextView t = new TextView(this);
-        t.setText("Cannot reach the Baak SAL portal\n\n" + server + "\n" + why);
+        t.setText("Cannot reach the Baak SHOILI portal\n\n" + server + "\n" + why);
         t.setTextColor(Color.parseColor("#e7ecf6"));
         t.setTextSize(15);
         t.setGravity(Gravity.CENTER);
@@ -693,6 +754,6 @@ public class MainActivity extends Activity {
             return;
         }
         backAt = System.currentTimeMillis();
-        Toast.makeText(this, "Press back again to leave Baak SAL", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Press back again to leave Baak SHOILI", Toast.LENGTH_SHORT).show();
     }
 }

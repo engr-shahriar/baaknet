@@ -28,7 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 
-/** First screen: which Baak SAL portal to connect to. Checks /healthz and, for a self-signed certificate, asks once. */
+/** First screen: which Baak SHOILI portal to connect to. Checks /healthz and, for a self-signed certificate, asks once. */
 public class SetupActivity extends Activity {
     static final String MIN_PORTAL = "3.4.0";
 
@@ -64,17 +64,17 @@ public class SetupActivity extends Activity {
         waves.setImageResource(R.drawable.logo_waves);
         logo.addView(waves, new LinearLayout.LayoutParams(dp(96), dp(96)));
         TextView sal = new TextView(this);
-        sal.setText("SAL");
+        sal.setText("SHOILI");
         sal.setTextColor(Color.WHITE);
         sal.setTypeface(Typeface.DEFAULT_BOLD);
         sal.setTextSize(28);
         sal.setGravity(Gravity.CENTER);
         logo.addView(sal);
         TextView tag = new TextView(this);
-        tag.setText("SECURE, ACCESS & LOG");
+        tag.setText("HARDENING · ORCHESTRATION · INVENTORY · LIFECYCLE");
         tag.setTextColor(Color.parseColor("#34b3d8"));
         tag.setTypeface(Typeface.MONOSPACE);
-        tag.setTextSize(11);
+        tag.setTextSize(9);
         tag.setLetterSpacing(0.12f);
         tag.setGravity(Gravity.CENTER);
         logo.addView(tag);
@@ -89,7 +89,7 @@ public class SetupActivity extends Activity {
         box.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("Address of your Baak SAL portal, as you open it in a browser.");
+        hint.setText("Address of your Baak SHOILI portal, as you open it in a browser.");
         hint.setTextColor(Color.parseColor("#a7b0c8"));
         hint.setTextSize(14);
         hint.setGravity(Gravity.CENTER);
@@ -208,7 +208,7 @@ public class SetupActivity extends Activity {
                 if (!"ok".equals(j.optString("status"))) throw new Exception("not ok");
                 version = j.optString("version", "");
             } catch (Exception e) {
-                throw new Exception("This address answers, but it is not a Baak SAL portal (HTTP " + code + ").");
+                throw new Exception("This address answers, but it is not a Baak SHOILI portal (HTTP " + code + ").");
             }
             final String v = version;
             runOnUiThread(new Runnable() {

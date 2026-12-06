@@ -51,6 +51,34 @@ final class Push {
         schedule(c);
     }
 
+    /** Background check heartbeat: the service writes it on every tick, the status screen shows it. */
+    static void alive(Context c) {
+        p(c).edit().putLong("push_alive", System.currentTimeMillis()).apply();
+    }
+
+    static boolean batteryFree(Context c) {
+        android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+    }
+
+    /**
+     * Watchdog (app 1.2.0): an alarm that also fires while the phone sleeps (Doze, at most about every 9-15 min).
+     * It checks the portal itself, so a notification arrives even when Android or the phone maker killed the
+     * service, and then starts the service again. Re-armed every time.
+     */
+    static void armWatchdog(Context c, long inMs) {
+        Context app = c.getApplicationContext();
+        android.app.AlarmManager am = (android.app.AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent pi = PendingIntent.getBroadcast(app, 7, new Intent(app, WatchdogReceiver.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        am.cancel(pi);
+        if (!registered(app) || "off".equals(mode(app))) return;
+        am.setAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + inMs, pi);
+    }
+
+    static final long WATCHDOG_MS = 10 * 60 * 1000L;
+
     static void forget(Context c) {
         p(c).edit().remove("push_token").remove("push_user").remove("push_server").remove("push_last").apply();
         schedule(c);
@@ -67,25 +95,27 @@ final class Push {
         JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         boolean on = registered(app) && !"off".equals(mode(app));
         boolean instant = on && "instant".equals(mode(app));
-        if (on && !instant) {
-            JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(app, PushJob.class))
-                    .setPeriodic(15 * 60 * 1000L)
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setPersisted(true)
-                    .build();
-            js.schedule(job);
+        if (on) {  // the 15-minute job runs in both modes: in Instant mode it is a second safety net
+            if (js.getPendingJob(JOB_ID) == null) {
+                JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(app, PushJob.class))
+                        .setPeriodic(15 * 60 * 1000L)
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setPersisted(true)
+                        .build();
+                js.schedule(job);
+            }
         } else {
             js.cancel(JOB_ID);
         }
+        armWatchdog(app, WATCHDOG_MS);
         Intent svc = new Intent(app, PushService.class);
         if (instant) {
             try {
                 if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(svc);
                 else app.startService(svc);
-            } catch (Exception e) {  // not allowed from the background right now: the 15-minute job covers it
-                JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(app, PushJob.class))
-                        .setPeriodic(15 * 60 * 1000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build();
-                js.schedule(job);
+            } catch (Exception e) {
+                // Android 12+ does not let a sleeping app start it (unless battery optimisation is off for the app):
+                // the watchdog alarm and the 15-minute job keep checking and try again
             }
         } else {
             app.stopService(svc);
@@ -96,13 +126,13 @@ final class Push {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         NotificationChannel a = new NotificationChannel(CH_ALERT, "Critical and approvals", NotificationManager.IMPORTANCE_HIGH);
-        a.setDescription("Critical events and approval requests from the Baak SAL bell");
+        a.setDescription("Critical events and approval requests from the Baak SHOILI bell");
         a.enableLights(true);
         a.setLightColor(Color.RED);
         a.enableVibration(true);
         nm.createNotificationChannel(a);
         NotificationChannel n = new NotificationChannel(CH_NOTE, "Other notifications", NotificationManager.IMPORTANCE_DEFAULT);
-        n.setDescription("Warnings, information and results from the Baak SAL bell");
+        n.setDescription("Warnings, information and results from the Baak SHOILI bell");
         nm.createNotificationChannel(n);
         NotificationChannel w = new NotificationChannel(CH_WATCH, "Background check", NotificationManager.IMPORTANCE_MIN);
         w.setDescription("Shown while the app checks for notifications every 30 seconds");
@@ -127,7 +157,7 @@ final class Push {
         channels(c);
         return builder(c, CH_WATCH)
                 .setSmallIcon(R.drawable.ic_stat_bell)
-                .setContentTitle("Baak SAL notifications on")
+                .setContentTitle("Baak SHOILI notifications on")
                 .setContentText("Checking " + Tls.server(c).replaceFirst("^https?://", "") + " every 30 s")
                 .setContentIntent(open(c, "/notifications", 2))
                 .setOngoing(true)
@@ -195,7 +225,7 @@ final class Push {
         Notification.Builder nb = builder(c, alert ? CH_ALERT : CH_NOTE)
                 .setSmallIcon(R.drawable.ic_stat_bell)
                 .setColor(color)
-                .setContentTitle(it.optString("title", "Baak SAL"))
+                .setContentTitle(it.optString("title", "Baak SHOILI"))
                 .setContentText(body.length() > 0 ? body : sev)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setSubText(sev + (unread > 1 ? " · " + unread + " unread" : ""))
@@ -219,8 +249,14 @@ final class Push {
         if (!registered(c)) return "not set up yet: sign in to the portal in the app";
         long at = p(c).getLong("push_checked", 0);
         String m = mode(c);
+        long alive = p(c).getLong("push_alive", 0);
+        boolean running = "instant".equals(m) && System.currentTimeMillis() - alive < 2 * INSTANT_MS + 5000;
         return ("off".equals(m) ? "off" : "instant".equals(m) ? "instant (every 30 s)" : "every 15 minutes")
                 + " for " + p(c).getString("push_user", "?")
-                + (at > 0 ? "\nLast check: " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", at) : "");
+                + (at > 0 ? "\nLast check: " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", at) : "")
+                + ("instant".equals(m) ? "\nBackground service: " + (running ? "running" : "not running now (the watchdog checks every 10-15 min and restarts it)") : "")
+                + "\nBattery optimisation: " + (batteryFree(c) ? "off for this app (good)" : "ON: Android may stop the background check. Tap Battery settings")
+                + (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED ? "\nNotifications: NOT allowed. Tap App settings" : "");
     }
 }

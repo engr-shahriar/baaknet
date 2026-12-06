@@ -144,11 +144,11 @@ rand() { head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c "${1:-48}
 
 echo -e "${C_B}"
 cat <<'BANNER'
-  ____              _      ____    _    _
- | __ )  __ _  __ _| | __ / ___|  / \  | |
- |  _ \ / _` |/ _` | |/ / \___ \ / _ \ | |       Baak SHOILI - System Hardening, Orchestration, Inventory & Lifecycle Integration
- | |_) | (_| | (_| |   <   ___) / ___ \| |___    Module 1: Baak Songjom
- |____/ \__,_|\__,_|_|\_\ |____/_/   \_\_____|   (centralized iptables manager)
+  ____              _       ____   _   _   ___   ___  _      ___  
+ | __ )  __ _  __ _| | __  / ___| | | | | / _ \ |_ _|| |    |_ _|    Baak SHOILI - System Hardening, Orchestration,
+ |  _ \ / _` |/ _` | |/ /  \___ \ | |_| || | | | | | | |     | |     Inventory & Lifecycle Integration
+ | |_) | (_| | (_| |   <    ___) ||  _  || |_| | | | | |___  | |     Modules: Baak Songjom | Baakkalap | Baak Boraddo | Baak Shutro
+ |____/ \__,_|\__,_|_|\_\  |____/ |_| |_| \___/ |___||_____||___|    A Project of BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)
 BANNER
 echo -e "${C_0}"
 echo "Started : $(date -Is)"

@@ -26,9 +26,9 @@ import java.net.HttpURLConnection;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Saves files into the phone's Downloads/Baak SAL folder (MediaStore on Android 10+, the folder itself before). */
+/** Saves files into the phone's Downloads/Baak SHOILI folder (MediaStore on Android 10+, the folder itself before). */
 final class Downloads {
-    static final String FOLDER = "Baak SAL";
+    static final String FOLDER = "Baak SHOILI";
     private final Activity act;
     private final Map<String, Sink> open = new HashMap<>();
     private int seq = 0;
@@ -87,7 +87,7 @@ final class Downloads {
             } else {
                 DownloadManager dm = (DownloadManager) act.getSystemService(Context.DOWNLOAD_SERVICE);
                 @SuppressWarnings("deprecation")
-                long id = dm.addCompletedDownload(file.getName(), "Baak SAL", true, mime, file.getAbsolutePath(), size, true);
+                long id = dm.addCompletedDownload(file.getName(), "Baak SHOILI", true, mime, file.getAbsolutePath(), size, true);
                 uri = dm.getUriForDownloadedFile(id);
             }
         }
