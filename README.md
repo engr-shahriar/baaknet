@@ -7,11 +7,10 @@
 | **1 · Baak Songjom** (রুদ্ধ) · *Securing Remote Host* | v2.0.0 | Centralized iptables whitelist manager with a watchdog agent on every server |
 | **2 · Baakkalap** (বাককলাপ) · *Accessing Remote Host* | v2.0.0 (new) | Central access terminal in the browser: SSH (colour terminal + SFTP), RDP and VNC, tabbed sessions, session logs, private saved credentials |
 | **3 · Baak Boraddo** (বাক বরাদ্দ) · *Search, Book, Allot* | v3.0.0 (new) | Number pool booking for an ANS operator: search any number or range of the allowed prefix(es), see Free / Prebooked / Allotted / Discontinued with client, by, on and remarks, bulk changes with approval (email link + bell), CSV import / export |
-| **4 · Baak Shutro** (বাক সূত্র) · *Agile Task, Ticket & Workflow Tracker* | v3.23.0 (new) | Tasks with a Taskid (T-00001), stakeholder, agenda, status, Eisenhower priority, weight, lead, dates and a reminder; timestamped updates; an email for every new task, update and change (previous → current); reminder box with Complete / Postpone on the web and as a phone notification; personal dashboard with resizable drag-and-drop boards; Eisenhower matrix; stakeholders typed in, from CSV or from an API / curl; scheduled task-list emails (§22) |
 | **Administration** · *common to all modules* | v2.0.0 | Login, users, user groups, roles (per-module permissions), settings, backup, audit |
 | **Android app** · *Baak SHOILI on the phone* | app 1.1.0 (portal 3.6.0) | Every module of your portal on an Android phone, with push notifications from the bell: Google or password sign-in, SSH / RDP / VNC / WinBox with a key bar, downloads and uploads, self-signed certificates (§21) |
 
-`install.sh` asks on every run which modules this server runs: any mix of Baak Songjom, Baakkalap, Baak Boraddo and Baak Shutro, all, or none (Administration only).
+`install.sh` asks on every run which modules this server runs: any mix of Baak Songjom, Baakkalap and Baak Boraddo, all, or none (Administration only).
 
 Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedin.com/in/engrshahriar](https://www.linkedin.com/in/engrshahriar) · Repository: [github.com/engr-shahriar/baaknet](https://github.com/engr-shahriar/baaknet)
 
@@ -40,7 +39,6 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 19. [Docker / container operations](#19-docker--container-operations)
 20. [Baak Boraddo: number pool booking (module 3)](#20-baak-boraddo-number-pool-booking-module-3)
 21. [Android app](#21-android-app)
-22. [Baak Shutro: tasks, tickets and workflow (module 4)](#22-baak-shutro-tasks-tickets-and-workflow-module-4)
 
 ---
 
@@ -64,14 +62,6 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Self-signed certificate**: the app shows its SHA-256 fingerprint once; after *Trust* it accepts exactly that certificate (pinned per address).
 - **Downloads** (CSV exports, backups, session logs, SFTP files) are saved in *Downloads/Baak SHOILI* with *Open* / *Share*; **uploads** (CSV import, restore, SFTP) use the phone's file picker.
 - **Phones in any browser too**: menu button with a slide-in sidebar, compact navbar, wide tables scroll sideways; **key bar** under SSH (Esc, Tab, Ctrl, Alt, arrows, Home/End, PgUp/PgDn, `| / ~ -`, Paste) and RDP / VNC / WinBox (also Win, Del, Enter); on RDP / VNC a tap clicks, a long press right-clicks, and the keyboard button opens the phone keyboard.
-
-**Baak Shutro (module 4), details in §22**
-- **Tasks** with a unique **Taskid** (`T-00001`, …): Stakeholder (drop-down), Agenda, Status (Pending → In Progress / On Hold / Completed), Priority matrix (the four Eisenhower squares), Priority weight 1–5, Lead (any user), Details, Reference, Start time, Deadline, Reminder; Created time (UTC+6) and Created by are filled in by the portal. Dates are shown as `DD-MMM-YY` (e.g. `06-Dec-26`) with a pop-up calendar.
-- **Updates**: any number of timestamped notes per task (who and when kept); each can be edited or deleted later, keeping who changed it last. Every field change is kept in the task's **History**.
-- **Emails** (each event on / off with its own cc / bcc and subject): new task or new lead (to the lead), update added / edited / deleted, field changed (*previous → current*), task completed (every field in a clean table), reminder. **Scheduled task-list emails**: chosen statuses, priorities, leads and stakeholders, on chosen days at a chosen time.
-- **Reminder box** at the reminder time, for the lead, on every portal page and in the Android app (bell → phone notification): Agenda, Stakeholder, **Complete** or **Postpone** 5 / 10 / 15 / 30 min / 1 h / 3 h (15 min preselected); it comes back after the postponed time.
-- **My dashboard**: the tasks you lead first, then the rest (stakeholder, agenda, status, priority, lead, start, deadline); add any number of **boards** (widgets) with four columns by priority, or columns by lead / status / stakeholder, sortable by any field, **resizable**, cards **movable by drag and drop** between columns. **Eisenhower matrix** page with drag and drop between the squares.
-- **Stakeholder Management**: a typed-in list, CSV import / export, and API sources (URL or a pasted `curl` command, JSON or CSV, pulled on demand or every N minutes).
 
 **Baak Boraddo (module 3), details in §20**
 - **Number pools**: allowed prefixes with their number length (e.g. `09609` and 11 digits = `09609000000`–`09609999999`); every number starts Free.
@@ -146,7 +136,6 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
-| **3.23.0** | 2026-12-06 | **New module 4: Baak Shutro — Agile Task, Ticket & Workflow Tracker** (§22). Tasks with a Taskid, stakeholder, agenda, status, Eisenhower priority, weight, lead, details, reference, start time, deadline and reminder; timestamped updates (edit / delete kept with who and when); history of every change; emails per event (new task / new lead, update, change *previous → current*, completed, reminder) with on / off, cc, bcc and subject per event; scheduled task-list emails; reminder box with Complete / Postpone (web, and as a phone notification through the bell); personal dashboard with resizable drag-and-drop boards; Eisenhower matrix; Stakeholder Management (typed in, CSV, API / curl). New roles **Task User** and **Task Manager**; Admin gets every `shutro.*` permission. The installer offers it as module **4**. Emails can now carry **Cc** (`email_outbox.cc_addrs` / `bcc_addrs`). Portal backup has a `shutro` section. Sidebar: only the best-matching link of a section is highlighted. Agent unchanged (1.17.0) |
 | **3.22.2** | 2026-12-06 | **The agent is now NirBAAK-agent** (agent **1.17.0**): service `NirBAAK-agent`, program `/opt/nirbaak/nirbaak-agent.py`, settings `/etc/nirbaak`, state `/var/lib/nirbaak`. Hosts running `baakruddho-agent` move by themselves after their self-upgrade (§9.1): enrollment, key, pinned certificate and rules are kept; if the new service does not come up, the old one is put back and it retries a day later. Comments on the hosts' managed rules now say *Baak Songjom baseline*, *Baak Songjom default DROP* and *Baak SHOILI portal*. **Preset scripts from files**: Import accepts any `.sh`, `.txt`, `.md`, `.py`... file (one script per file, named after the file; a `.md` gives its first code block), and the script editor has *Load from file*. |
 | **3.22.1** | 2026-12-06 | **Agent 1.16.1**: works with older iptables. Hosts with iptables 1.4.20 / 1.4.21 (CentOS 7 and similar) failed every apply with *iptables -w 5 … Bad argument `5'* and rolled back; the agent now checks once which lock-wait option the host's iptables takes (`-w 5`, `-w`, or none on 1.4.7 and older) and uses it. Agents upgrade themselves; nothing else to do. |
 | **3.22.0** | 2026-12-05 | **New names**: the product is now **Baak SHOILI** (*System Hardening, Orchestration, Inventory & Lifecycle Integration*) and module 1 is **Baak Songjom** (was Baak Ruddho). New login page: বাক **SHOILI** in large letters (the *SECURE, ACCESS & LOG* line is gone), the full name under the logo on one line, and *A Project of BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)* above the time-zone line; navbar, About box, emails and scripts use the new names. Code keys, URLs (`/ruddho/...`), permissions (`ruddho.*`), the agent's service and paths (`baakruddho-agent`, `/etc/baakruddho`) and the iptables comments on the hosts (*Baak Ruddho baseline*, *Baak SAL portal*) stay as they are, so nothing changes on the hosts. **Installer asks which modules to install again** (it stopped in 3.20.0); the WinBox gateway is still not asked (portal setting). **Preset scripts**: a third email choice **one email, comparison table (script x host)** (a row per script, a column per host, each cell the exit code and output, cut at 4,000 characters per cell), and a **List / Compare** switch on the results page. **Preset scripts import / export**: *Import / export* button on the Preset scripts page (all, the shown or the ticked scripts; several files at once; columns `name,description,timeout,script`). **Moving the portal to a new name without losing agents**: agent **1.16.0** learns the portal's other addresses and the coming certificate on every sync, moves to the new address by itself and falls back to the old one; `reconfigure.sh --prepare` announces the change first (§6.2). |
@@ -217,8 +206,6 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 - The **Android app** (§21) is a WebView of the same portal plus a small bridge (`window.BaakSALApp`): it talks to nginx like a browser (HTTPS and WSS), so the server needs nothing extra. Only Google sign-in takes a detour through the phone's browser.
 
 - **Baak Boraddo** runs entirely inside the portal and the database (no extra container, no agent, no outside connection); its emails go through the worker like every other email.
-
-- **Baak Shutro** also runs inside the portal and the database. The worker (every 20 s) opens due reminders (bell + email), sends scheduled task lists and pulls stakeholder API sources; the browser polls `/shutro/api/reminders` every 30 s for the reminder box.
 
 - Agents **only connect out** to the portal. Nothing listens on a client host, so it needs no inbound port.
 - The agent is a single Python 3.6+ standard-library file, so it needs no pip on client hosts.
@@ -299,7 +286,6 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
-- **3.23.0**: run `sudo ./install.sh`. The module question now has **4) Baak Shutro**; a server that ran 1, 2 and 3 gets `1,2,3,4` as the default (answer `1,2,3` to leave it out; with `-y` every module is installed). New tables `sh_*` and two columns (`email_outbox.cc_addrs`, `bcc_addrs`) are added at start. Only Admin has the Baak Shutro permissions at first: give users the new **Task User** or **Task Manager** role (Users page). The task pages load the date picker (flatpickr) and drag and drop (SortableJS) from cdn.jsdelivr.net, like Bootstrap. Ctrl+F5 once. Agents stay 1.17.0; the Android app needs no update (reminders come as bell notifications).
 - **3.22.2**: just run `sudo ./install.sh`. Agents upgrade themselves to **1.17.0** and then move to the service name `NirBAAK-agent` (§9.1); each host reports *agent_renamed* in its events. From now on use `systemctl status NirBAAK-agent` and `journalctl -u NirBAAK-agent`. If you use the Windows bulk installer, use the copy from this release (`tools/ruddho-bulk-agent`).
 - **3.22.1**: just run `sudo ./install.sh`. Agents upgrade themselves to **1.16.1**; a host that kept failing with *Bad argument `5'* applies its rules after that (press *Push* on it if you do not want to wait for the next change).
 - **3.22.0**: run `sudo ./install.sh`; it asks which modules to install again (Enter keeps the current ones). Two columns are added at start (`email_outbox.html`, `br_script_runs.email_mode`). Agents upgrade themselves to **1.16.0**; let them do that before you ever change the portal's name (§6.2). The agent service was still `baakruddho-agent` in 3.22.0 (renamed to `NirBAAK-agent` in 3.22.2). Ctrl+F5 once (new logo and login page). The Android app keeps working unchanged; it still shows its old name until its next build.
@@ -841,17 +827,6 @@ Browser side: `templates/sutra/*.html` and `static/sutra-console.js` (tabs, new-
 
 Tables (in `models.py`): `boraddo_numbers` (one row per number somebody has set; no row = Free), `boraddo_requests` (`fields_json` = values for every number, `requested_fields_json` = what the requester asked), `boraddo_request_items` (per number: own values for imports, `before_json`, `after_json`). Templates: `templates/boraddo/*.html` (`search`, `requests`, `request`, `number`, `transfer`, `settings`); the selection / *select all results* / bulk-change dialog script is inline in `search.html`.
 
-### 11.3c Module 4: `portal/app/modules/shutro/`
-
-| File | Responsibility |
-|---|---|
-| `common.py` | Constants (`STATUSES`, `MATRIX` 1–4 with badges, `WEIGHTS`, `SNOOZE_MINUTES`, `FIELD_LABELS`, `EDIT_FIELDS`, `SORTS`, `GROUPS`), time helpers (`local()` / `to_utc()` in the portal time zone, `fmt_d()` = `DD-MMM-YY`, `fmt_dt()`, `parse_local()`, `default_start()` = next quarter hour + 15 min), access (`perms_of`, `can_see`, `can_edit` = `shutro.edit` or lead / creator, `can_delete`, `can_update`, `visible_query`), `snapshot()` / `value_text()` for the change log, `log_change()`, `sort_key()` |
-| `mail.py` | Emails per event (`EVENTS`: `new_task`, `update`, `change`, `completed`, `reminder`), settings in the setting `shutro_mail` (JSON: on, cc, bcc, subject per event), `html_page()` / `text_page()` (two-column tables), `field_rows()`, `_send()`, and `digest_html()` for scheduled lists |
-| `routes.py` | Router `/shutro`: dashboard (`board_columns()`, widgets), `/matrix`, `/tasks/new`, `POST /tasks`, `/tasks/<id>` (view / save, `apply_form()` validates and returns the diff, `after_save()` writes the history and sends the emails: completed → completed email; new lead → new-task email + bell), `/tasks/<id>/delete`, updates (`/tasks/<id>/updates`, `/updates/<id>`, `/updates/<id>/delete`), widgets (`POST /widgets`, `/api/widgets/<id>/size`, `/api/widgets/<id>/sort`), drag and drop `POST /api/move` (field matrix / status / lead / stakeholder + new order), reminders `GET /api/reminders` and `POST /api/reminders/<id>` (complete / snooze / dismiss), worker `fire_reminders()`, `dashboard_summary()` for the portal dashboard card |
-| `admin.py` | Stakeholder Management (`/stakeholders`, CSV import / export, `POST /sources`: `parse_curl()` reads `-X -H -d/--data*/--json -u -k --url`, `fetch_names()` reuses Boraddo's `apisync.fetch()`, `merge()`, `run_source()`, worker `run_due_sources()`; sources in the setting `shutro_sources`), email settings (`/settings`) and scheduled lists (`POST /digests`, `digest_tasks()`, `send_digest()`, worker `run_due_digests()`) |
-
-Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 5 digits; `reminder_state` "" waiting / open (box shown) / done; `position` = order in a board column), `sh_updates`, `sh_changes` (kind created / field / update_add / update_edit / update_del, old → new), `sh_widgets` (per user: group_by, scope, show_done, sort, width / height in px), `sh_digests`. Templates `templates/shutro/*.html` (`dashboard`, `task`, `matrix`, `stakeholders`, `settings`, `_macros` with the card); `static/shutro.js` (flatpickr date fields, reminder follows start − 15 min until edited, SortableJS boards, widget resize saved by a ResizeObserver) and `static/shutro-reminder.js` (loaded on every page for users with a `shutro.*` permission: polls reminders, shows the box).
-
 ### 11.4 Agent (`agent/`)
 
 | File | Responsibility |
@@ -871,7 +846,6 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 - `static/app.js` also makes tables sortable (3.11.0): `<table data-sortable id=…>`; a cell's `data-sort` wins over its text, IPv4 addresses and numbers sort by value, empty cells last, `<th data-nosort>` stays fixed, the last sort is kept in `localStorage` (`sort:<table id>`). Used on both Hosts pages.
 - Column chooser (3.17.0, top of `static/app.js`): add `data-columns="<key>"` to a list `<table>` (key unique per table, e.g. `ruddho-hosts`) and it gets a *Columns* button. Each header cell is named by its `data-col` or, if absent, its text (`Last seen` → `last-seen`); header cells without text (tick box, buttons) stay put. The script moves the cells of every full row (rows with `colspan` are left alone) and hides columns with the `.col-off` class, before the search / sort / bulk code runs. It sets `data-col` on every header cell; the sort (`localStorage` `sort:<table id or key>`) and the *Filter by* ticks are stored by that name. Renaming a header's text therefore resets that column's saved position for users, so give a renamed column a fixed `data-col`.
 - `static/app.js` also has a generic table filter: an input with `data-table-filter="#tableId"` hides rows that match none of the comma-separated values (each value: every word must be in the row text or its `data-search` attribute); `data-filter-count` shows *n / total*. Since 3.16.0 a header cell with `data-facet` gets a multi-select drop-down, built into `[data-facets="#tableId"]`, from the cells' `data-facet` values (`|` between several, else the cell text). Search text and ticks are kept in `sessionStorage` per page.
-- `shutro/*` (3.23.0): see §11.3c. Colour of the module: `.mod-shutro` (`#ef6c00`) in `static/app.css`, with the board / matrix styles (`.sh-*`).
 - `sutra/*`: `hosts`, `host_detail`, `access`, `credentials`, `console` (tab bar + panes, data in `#sutraData`), `sessions`.
 - `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `listing` (iptables -nvL view), `net` (ifconfig / route -n / ping -4 view, 3.9.0), `command` (Run command and, with `mode = 'script'`, Run preset script page, 3.10.0 / 3.13.0), `scripts` (Preset scripts list and editor, 3.13.0), `approvals`, `approval_detail`, `transfer`, `_macros`.
 - Themes: `base.html` sets `data-bs-theme` (Bootstrap light/dark) and `data-theme` (system/light/dark/midnight) from `users.theme`; a small inline script follows the OS for *system*. Colours are CSS variables at the top of `static/app.css` (one block per theme). The navbar *Theme* menu posts to `/account/theme` (`core_routes.py`).
@@ -921,7 +895,6 @@ sudo docker compose logs -f guacd              # RDP / VNC gateway (connection r
 ls -lt /opt/baaknet/sutra-logs | head          # SSH session logs (<host>-<YYYYmmdd-HHMMSS>.log)
 sudo less -R /opt/baaknet/sutra-logs/<file>.log  # replay a session log with its colours
 sudo docker compose logs worker | grep -i rotated  # session log rotation
-sudo docker compose logs worker | grep -i shutro   # Baak Shutro: reminders sent, scheduled task lists, stakeholder API pulls
 ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.sh safety dumps
 ```
 In the portal: **Firewall events** (per host and global), **Audit log** (Baakkalap actions are `sutra.*`, incl. every SFTP upload / download / delete), **Baakkalap → Sessions & logs**, and **Settings → Email delivery** (outbox, status and last error).
@@ -1055,11 +1028,6 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | A multi-host script run stays *waiting* | The agent picks commands up on its next poll; offline hosts are shown *expired* after 10 minutes and the run closes then (email sent). Agents older than 1.12.0 are skipped when you start the run |
 | Someone gets too many / no host notifications | Check Settings → *Notification rules* (who × severity × hosts × channel) and the two *alerts.receive* switches above it; a user can see their roles on *Users* |
 | A list page shows columns in an odd order, or the *Columns* button is missing | Open *Columns* → *Default* to clear your saved layout for that list. No button: press Ctrl+F5 once after an upgrade (old `app.js` in the browser cache). If *Columns* turns red, the save failed (session expired): reload and save again |
-| Baak Shutro: no reminder box | The box is for the task's **lead** only and opens within 30 s after the worker reaches the reminder time (`docker compose logs worker \| grep -i reminder`). A reminder time that is already past when you save the task is not fired. A completed task gets no reminder. Closing the box with ✕ asks again after 5 minutes; *Postpone* sets a new reminder time |
-| Baak Shutro: the date fields are plain text boxes, or cards cannot be dragged | The browser could not load flatpickr / SortableJS from cdn.jsdelivr.net (same as Bootstrap): allow that site, then Ctrl+F5. Dates can still be typed as `2026-12-06 09:30` |
-| Baak Shutro: an email did not come | Administration → Settings → *Email delivery* for SMTP errors; Baak Shutro → *Emails & schedules*: the event must be ticked. Update / change emails go to the lead and the creator, not to the person who made the change unless cc'd |
-| Baak Shutro: a scheduled task list did not go | It goes on the ticked days at the time set (portal time zone), at most 2 hours late (e.g. after a restart); a list made after its time today first goes the next day. *Save and send now* sends at once |
-| Baak Shutro: a user cannot see a task | Without `shutro.view` a user sees only the tasks they lead or created. Give the *Task User* / *Task Manager* role |
 | `docker compose` says *no configuration file provided* | Run it from `/opt/baaknet` (`cd /opt/baaknet`) or add `-f /opt/baaknet/docker-compose.yml` |
 | A user cannot open sessions though they see the host | Seeing needs `sutra.hosts.view` or a *view* grant; opening needs `sutra.connect` or a *connect* grant that includes that protocol |
 
@@ -1120,7 +1088,7 @@ Permission: what you can see is what you can export. Importing hosts needs `rudd
 
 Administration → **Backup & restore** (permission `backup.manage`).
 
-- **Sections**: `settings`, `roles`, `users`, `allowlist`, `profiles` (policies), `hosts` (baseline, applied policies with their snapshots and order, enabled flag, agent identity), `groups`, `grants`, `shutro` (Baak Shutro tasks with the same Taskid, their updates and history, stakeholders, boards, scheduled lists; leads matched by email), `sutra` (Baakkalap hosts with their trusted SSH keys, host groups, grants; never users' saved credentials or session logs), `boraddo` (stored numbers and all number change requests; prefixes and approvers are in `settings`), `events`, `audit`. Events and audit can be large and are limited to the last *N* days (0 = all).
+- **Sections**: `settings`, `roles`, `users`, `allowlist`, `profiles` (policies), `hosts` (baseline, applied policies with their snapshots and order, enabled flag, agent identity), `groups`, `grants`, `sutra` (Baakkalap hosts with their trusted SSH keys, host groups, grants; never users' saved credentials or session logs), `boraddo` (stored numbers and all number change requests; prefixes and approvers are in `settings`), `events`, `audit`. Events and audit can be large and are limited to the last *N* days (0 = all).
 - **Secrets** (off by default): SMTP password, users' password hashes and agent keys. With secrets, restored hosts keep talking to the portal without re-enrolling and local users keep their passwords. Treat such a file like a password.
 - **Download** (`.json.gz` or `.json`) or **Save on server** (`/opt/baaknet/backups`, listed on the page with download / delete).
 - **Restore**: upload a file or choose a stored one; tick sections (none = all in the file).
@@ -1476,54 +1444,4 @@ Without Google's Firebase (it would need a Google project and its libraries), th
 | No notifications | App menu → *Notifications on this phone…* → *Status*: mode and last check. Android 13+: allow notifications (*Settings → Apps → Baak SHOILI → Notifications*). The phone must reach the portal address. Phones from some makers (Xiaomi, Huawei, Oppo, Vivo, Samsung "sleeping apps") stop background apps: allow *Autostart* / *No restrictions* for Baak SHOILI |
 | Notifications late | *Every 15 minutes* mode, or the phone was asleep: switch to *Instant* |
 | *Account* shows an old phone | Remove it; it registers again when it signs in |
-
-## 22. Baak Shutro: tasks, tickets and workflow (module 4)
-
-*Baak Shutro — Agile Task, Ticket & Workflow Tracker* (3.23.0). Install it with module **4** in `install.sh`, switch it on / off under Settings → Modules, give users a role (below).
-
-### 22.1 Roles and who sees what
-
-| Permission | Allows |
-|---|---|
-| `shutro.view` | See every task, the dashboard, the Eisenhower matrix and the history |
-| `shutro.create` | Add tasks; edit / delete the tasks they created |
-| `shutro.edit` | Edit any task (fields, lead, status, priority, drag and drop) |
-| `shutro.delete` | Delete any task |
-| `shutro.update` | Add updates to any task and edit / delete any update |
-| `shutro.stakeholders` | Stakeholder Management (list, CSV, API sources) |
-| `shutro.settings` | Emails & schedules |
-
-Built-in roles: **Task User** (view, create, update) and **Task Manager** (all but settings); Admin has all. Without `shutro.view` a user sees only the tasks they lead or created. The lead and the creator of a task can always edit it, and the lead can always add updates.
-
-### 22.2 A task
-
-**New task** (sidebar or dashboard). Fields: **Stakeholder** (drop-down from Stakeholder Management), **Agenda** (*Issue / Task / Purpose*), **Status** (Pending at first, In Progress, On Hold, Completed), **Priority matrix** (*Urgent & Important*, *Urgent & Less Important*, *Important & Less Urgent*, *Less Important & Less Urgent*, sorted in that order), **Priority weight** 1–5, **Lead** (any active user), **Details**, **Reference** (*TT No. / Email Sub / Any Source*), **Start time** (calendar; default today at the next quarter hour + 15 min), **Deadline** (calendar; default today), **Reminder** (date and time; default 15 minutes before the start time, and it follows the start time until you change it yourself). Dates show as `DD-MMM-YY` (`06-Dec-26`), times as `HH:MM`, in the portal time zone (UTC+6). On save the portal gives the **Taskid** (`T-00001`, `T-00002`, …) and records **Created time** and **Created by**.
-
-**Updates**: on a task page, *Add update* opens a large text box. Each update keeps who added it and when; *Edit* / *Delete* on an update keeps who changed it last and when. There is no limit. **History** (bottom of the task page) lists every field change (previous → current), update added / edited / deleted, and postponed reminders.
-
-### 22.3 Emails
-
-Baak Shutro → **Emails & schedules** (`shutro.settings`): every event can be switched on / off and gets its own **Cc**, **Bcc** and subject (placeholders `{taskid}` `{agenda}` `{stakeholder}` `{status}` `{lead}`, and `{action}` for updates).
-
-| Event | To | Body |
-|---|---|---|
-| New task, or the lead changed (drag to another lead too) | the lead | table *Field / Value* with every field that has a value |
-| Update added / edited / deleted | lead + creator | *Update / Value*: *At (time) by (user)* and the text (old → new for an edit) |
-| Field changed | lead + creator | *Field / Value*: `"previous" -> "current"` per changed field |
-| Status set to Completed | lead + creator | every field with its value and all updates, in a clean table |
-| Reminder time reached | the lead | agenda, stakeholder, start, deadline, priority |
-
-**Scheduled task-list emails**: name, To / Cc / Bcc, which statuses, priorities, leads (none = everyone) and stakeholders, which days and at what time. *Save and send now* sends one at once. The worker sends each on its days at the set time (at most 2 hours late).
-
-### 22.4 Reminders
-
-At the reminder time the worker opens the reminder for the **lead**: a bell notification (which the Android app shows as a phone notification; tapping it opens the task) and an email. Every portal page the lead has open shows the **Reminder box** within 30 seconds: Taskid, status, Agenda, Stakeholder, start and deadline, with **Complete** (sets the task to Completed and sends the completed email) and **Postpone** by 5 / 10 / 15 / 30 min / 1 h / 3 h (15 min preselected); a postponed reminder comes back after that time. ✕ hides it for 5 minutes. A reminder time that is already past when you save the task does not fire.
-
-### 22.5 Dashboard, boards and matrix
-
-**My dashboard**: counters, then the task list with the tasks you lead first (Taskid, Stakeholder, Agenda, Status, Priority, Lead, Start, Deadline; sortable, searchable, *Columns*; Open / Completed / All). **Add widget** adds a board: four columns by priority, or columns by lead, status or stakeholder; all tasks or only yours; with or without completed ones; sorted by any field. Drag a board's bottom-right corner to resize it (kept per user). Drag a card to another column to change its priority / lead / status / stakeholder (an email and a history line follow, as for an edit), or within a column to change the order. **Eisenhower matrix**: the four squares (*Do now*, *Schedule*, *Delegate*, *Eliminate*), with drag and drop between them; all tasks or only yours.
-
-### 22.6 Stakeholder Management
-
-Baak Shutro → **Stakeholders** (`shutro.stakeholders`): add / edit / switch off / delete (a stakeholder used by a task is switched off instead of deleted, and switched-off ones leave the drop-down). **CSV**: export, import (`name,description`; *add new only* or *add and update descriptions*). **API sources**: a URL (GET / POST, headers, body) or a pasted `curl` command (`-X`, `-H`, `-d` / `--data*` / `--json`, `-u`, `-k`, `--url` are read), JSON (records at a dot path such as `data.items`) or CSV, the name field and an optional description field, *Add new* or *Sync* (also switches off stakeholders of this source that disappeared), pulled with *Pull now* or every N minutes by the worker. *Test* shows the names it would get and saves nothing. The portal server must reach the API address.
 

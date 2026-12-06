@@ -254,15 +254,13 @@ def notify_perm(db: Session, perm: str, severity: str, title: str, body: str = "
 
 
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
-                html: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
-    """html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text.
-    cc / bcc (3.23.0): bcc goes to the envelope only."""
+                html: str | None = None) -> None:
+    """html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text."""
     to = to if to is not None else alert_recipients(db)
-    if not to and not cc and not bcc:
+    if not to:
         return
     subject = f"[{config.app_name}] {subject}" if prefix else subject
-    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html,
-                       cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None))
+    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html))
 
 
 def smtp_target(db: Session) -> str:
@@ -336,8 +334,7 @@ def _link(escaped: str) -> str:
     return _re.sub(r"(https?://[^\s<]+)", r'<a href="\1" style="color:#1d4ed8">\1</a>', escaped)
 
 
-def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None,
-              cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
+def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None) -> None:
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -347,12 +344,7 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
     helo = get_setting(db, "smtp_helo").strip() or None
     msg = EmailMessage()
     msg["From"] = get_setting(db, "smtp_from") or "baaknet@localhost"
-    to = [a for a in to if a]
-    cc, bcc = [a for a in (cc or []) if a], [a for a in (bcc or []) if a]
-    if to:
-        msg["To"] = ", ".join(to)
-    if cc:
-        msg["Cc"] = ", ".join(cc)
+    msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     msg.set_content(body)
     if get_setting(db, "email_format").strip().lower() != "text":
@@ -372,7 +364,7 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
             s.ehlo()
         if user:
             s.login(user, pwd)
-        s.send_message(msg, to_addrs=to + cc + bcc)
+        s.send_message(msg)
 
 
 def process_outbox(db: Session, limit: int = 50) -> int:
@@ -381,8 +373,7 @@ def process_outbox(db: Session, limit: int = 50) -> int:
                       .order_by(EmailOutbox.id).limit(limit)).all()
     for row in rows:
         try:
-            smtp_send(db, (row.to_addrs or "").split(","), row.subject, row.body, row.html,
-                      (row.cc_addrs or "").split(","), (row.bcc_addrs or "").split(","))
+            smtp_send(db, row.to_addrs.split(","), row.subject, row.body, row.html)
             row.status, row.sent_at = "sent", utcnow()
             sent += 1
         except Exception as exc:  # noqa: BLE001

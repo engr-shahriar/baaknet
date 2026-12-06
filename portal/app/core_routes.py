@@ -41,13 +41,8 @@ def dashboard(request: Request, user: User = Depends(current_user), db: Session 
     if module_enabled("boraddo"):
         from .modules.boraddo.routes import dashboard_summary as boraddo_summary
         boraddo = boraddo_summary(user, db)
-    shutro = None
-    if module_enabled("shutro"):
-        from .modules.shutro.routes import dashboard_summary as shutro_summary
-        shutro = shutro_summary(user, db)
     return render(request, "dashboard.html", {
         "widgets": widgets, "has_module": has_module, "types": WIDGET_TYPES, "sutra": sutra, "boraddo": boraddo,
-        "shutro": shutro,
         "editing": request.query_params.get("edit") == "1",
         "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
         "all_hosts": db.scalars(select(Host).order_by(Host.name)).all(),
@@ -524,7 +519,7 @@ def role_edit_page(request: Request, rid: int, user: User = Depends(require("rol
                    db: Session = Depends(get_db)):
     role = db.get(Role, rid) if rid else None
     groups: dict[str, list] = {}
-    for mod in ("ruddho", "sutra", "boraddo", "shutro", "admin"):  # one card per installed module, Administration last
+    for mod in ("ruddho", "sutra", "boraddo", "admin"):  # one card per installed module, Administration last
         items = [(k, d) for k, (m, d) in enabled_permissions().items() if m == mod]
         if items:
             groups[mod] = items
@@ -683,7 +678,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
     return render(request, "settings.html", {
         "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
-        "mod_installed": [(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo", "shutro") if k in config.installed_modules],
+        "mod_installed": [(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo") if k in config.installed_modules],
         "mod_on": config.modules, "winbox_installed": bool(config.winbox_installed), "winbox_on": bool(config.winbox_gateway),
     })
 

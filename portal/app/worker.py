@@ -214,12 +214,6 @@ def main() -> None:
                     generate_pools(db)
                     from .modules.boraddo.apisync import run_due
                     run_due(db)
-                if "shutro" in config.modules:
-                    from .modules.shutro.routes import fire_reminders
-                    fire_reminders(db)
-                    from .modules.shutro.admin import run_due_digests, run_due_sources
-                    run_due_digests(db)
-                    run_due_sources(db)
                 if "ruddho" in config.modules and "sutra" in config.modules:
                     from .hostsync import sync as host_sync
                     host_sync(db)

@@ -28,7 +28,7 @@ from .config import config
 from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
                      ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
-SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "boraddo", "shutro", "events", "audit"]
+SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "boraddo", "events", "audit"]
 SECTION_LABELS = {
     "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
     "roles": "Roles and their permissions",
@@ -42,8 +42,6 @@ SECTION_LABELS = {
              "Users' saved credentials and session logs are never in a backup",
     "boraddo": "Baak Boraddo: stored numbers (every number that is not plainly Free) and all change requests with "
                "their numbers. Prefixes and approvers are in Settings",
-    "shutro": "Baak Shutro: tasks (same Taskid) with all updates and change history, stakeholders, dashboard widgets "
-              "and scheduled task-list emails. Email settings and API sources are in Settings",
     "events": "Firewall events (can be large)",
     "audit": "Audit log (can be large)",
 }
@@ -181,8 +179,6 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                           "items": [[i.number, i.values_json, i.before_json, i.after_json] for i in q.items]}
                          for q in db.scalars(select(BoraddoRequest).order_by(BoraddoRequest.id))],
         }
-    if "shutro" in sections:
-        out["shutro"] = _export_shutro(db)
     if "events" in sections:
         stmt = select(HostEvent).order_by(HostEvent.id)
         if event_days > 0:
@@ -569,9 +565,6 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
     if "boraddo" in sections:
         _restore_boraddo(db, data.get("boraddo") or {}, replace, rep)
 
-    if "shutro" in sections:
-        _restore_shutro(db, data.get("shutro") or {}, replace, rep)
-
     if "events" in sections:
         c = d = 0
         if replace:
@@ -732,134 +725,3 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
         c += 1
     db.flush()
     rep.add("boraddo requests", c, 0, 0, sk)
-
-
-# ---------------------------------------------------------------- Baak Shutro (3.23.0)
-_SH_TASK = ("stakeholder", "agenda", "status", "matrix", "weight", "details", "reference", "start_at", "deadline",
-            "reminder_at", "reminder_state", "position", "created_at", "created_by", "updated_at", "updated_by",
-            "completed_at")
-_SH_DT = {"start_at", "deadline", "reminder_at", "created_at", "updated_at", "completed_at", "at", "edited_at", "last_sent"}
-
-
-def _row(obj, keys) -> dict:
-    return {k: (_ts(getattr(obj, k)) if k in _SH_DT else getattr(obj, k)) for k in keys}
-
-
-def _export_shutro(db: Session) -> dict:
-    from .models import ShChange, ShDigest, ShStakeholder, ShTask, ShUpdate, ShWidget
-    emails = {u.id: u.email for u in db.scalars(select(User))}
-    ups, chs = {}, {}
-    for x in db.scalars(select(ShUpdate).order_by(ShUpdate.id)):
-        ups.setdefault(x.task_id, []).append(_row(x, ("body", "created_at", "created_by", "edited_at", "edited_by")))
-    for x in db.scalars(select(ShChange).order_by(ShChange.id)):
-        chs.setdefault(x.task_id, []).append(_row(x, ("at", "by", "kind", "field", "old", "new")))
-    return {
-        "stakeholders": [_row(x, ("name", "description", "source", "active")) for x in
-                         db.scalars(select(ShStakeholder).order_by(ShStakeholder.name))],
-        "tasks": [{"id": t.id, **_row(t, _SH_TASK), "lead": emails.get(t.lead_id, ""),
-                   "updates": ups.get(t.id, []), "changes": chs.get(t.id, [])}
-                  for t in db.scalars(select(ShTask).order_by(ShTask.id))],
-        "widgets": [{"user": emails.get(w.user_id, ""), **_row(w, ("title", "group_by", "scope", "show_done", "sort",
-                                                                   "width", "height", "position"))}
-                    for w in db.scalars(select(ShWidget).order_by(ShWidget.id))],
-        "digests": [{**_row(g, ("name", "enabled", "to_addrs", "cc_addrs", "bcc_addrs", "statuses", "matrices",
-                                "stakeholders", "days", "at_time", "last_sent", "created_by")),
-                     "leads": [emails[int(i)] for i in (g.lead_ids or "").split(",") if i.strip().isdigit()
-                               and int(i) in emails]}
-                    for g in db.scalars(select(ShDigest).order_by(ShDigest.id))],
-    }
-
-
-def _restore_shutro(db: Session, data: dict, replace: bool, rep: Report) -> None:
-    """Tasks keep their Taskid (row id). Merge: a task whose id is taken by a different task (other creator or
-    creation time) is skipped; the same task is updated, its updates and history replaced from the backup."""
-    from .models import ShChange, ShDigest, ShStakeholder, ShTask, ShUpdate, ShWidget
-    users = {u.email: u for u in db.scalars(select(User))}
-    d = 0
-    if replace:
-        d = len(db.scalars(select(ShTask.id)).all())
-        for m in (ShChange, ShUpdate, ShTask, ShWidget, ShDigest, ShStakeholder):
-            db.execute(delete(m))
-        db.flush()
-    have = {x.name: x for x in db.scalars(select(ShStakeholder))}
-    c = u = 0
-    for r in data.get("stakeholders") or []:
-        name = str(r.get("name") or "").strip()
-        if not name:
-            continue
-        x = have.get(name)
-        if x is None:
-            x = ShStakeholder(name=name)
-            db.add(x)
-            have[name] = x
-            c += 1
-        else:
-            u += 1
-        x.description, x.source, x.active = r.get("description") or "", r.get("source") or "manual", bool(r.get("active", True))
-    db.flush()
-    rep.add("shutro stakeholders", c, u)
-    c = u = sk = 0
-    for r in data.get("tasks") or []:
-        tid = int(r.get("id") or 0)
-        t = db.get(ShTask, tid) if tid else None
-        if t is not None and (t.created_by != r.get("created_by") or _ts(t.created_at) != r.get("created_at")):
-            sk += 1
-            rep.warn(f"shutro: T-{tid:05d} is a different task here; the backup's task was skipped")
-            continue
-        if t is None:
-            t = ShTask(id=tid) if tid else ShTask()
-            db.add(t)
-            c += 1
-        else:
-            u += 1
-            db.execute(delete(ShUpdate).where(ShUpdate.task_id == t.id))
-            db.execute(delete(ShChange).where(ShChange.task_id == t.id))
-        for k in _SH_TASK:
-            v = r.get(k)
-            if k in _SH_DT:
-                v = _dt(v)
-            if v is not None or k in ("weight", "start_at", "deadline", "reminder_at", "completed_at"):
-                setattr(t, k, v)
-        lead = users.get(r.get("lead") or "")
-        t.lead_id = lead.id if lead else None
-        if r.get("lead") and not lead:
-            rep.warn(f"shutro: lead {r.get('lead')} of T-{tid:05d} is not a user here; the task has no lead")
-        db.flush()
-        for x in r.get("updates") or []:
-            db.add(ShUpdate(task_id=t.id, body=x.get("body") or "", created_at=_dt(x.get("created_at")) or utcnow(),
-                            created_by=x.get("created_by") or "", edited_at=_dt(x.get("edited_at")),
-                            edited_by=x.get("edited_by") or ""))
-        for x in r.get("changes") or []:
-            db.add(ShChange(task_id=t.id, at=_dt(x.get("at")) or utcnow(), by=x.get("by") or "", kind=x.get("kind") or "field",
-                            field=x.get("field") or "", old=x.get("old") or "", new=x.get("new") or ""))
-    db.flush()
-    rep.add("shutro tasks", c, u, d, sk)
-    c = sk = 0
-    mine = {(w.user_id, w.title) for w in db.scalars(select(ShWidget))}
-    for r in data.get("widgets") or []:
-        usr = users.get(r.get("user") or "")
-        if usr is None or (usr.id, r.get("title", "")) in mine:
-            sk += 1
-            continue
-        db.add(ShWidget(user_id=usr.id, **{k: r[k] for k in ("title", "group_by", "scope", "show_done", "sort", "width",
-                                                              "height", "position") if k in r}))
-        c += 1
-    rep.add("shutro widgets", c, 0, 0, sk)
-    c = u = 0
-    digs = {g.name: g for g in db.scalars(select(ShDigest))}
-    for r in data.get("digests") or []:
-        g = digs.get(r.get("name") or "")
-        if g is None:
-            g = ShDigest(name=r.get("name") or "Task list")
-            db.add(g)
-            c += 1
-        else:
-            u += 1
-        for k in ("enabled", "to_addrs", "cc_addrs", "bcc_addrs", "statuses", "matrices", "stakeholders", "days",
-                  "at_time", "created_by"):
-            if k in r:
-                setattr(g, k, r[k])
-        g.last_sent = _dt(r.get("last_sent"))
-        g.lead_ids = ",".join(str(users[e].id) for e in r.get("leads") or [] if e in users)
-    db.flush()
-    rep.add("shutro schedules", c, u)
