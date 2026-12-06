@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "shutro/_macros.html" import card %}
+{% block title %}Eisenhower matrix · Baak Shutro{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-grid-fill"></i> Eisenhower matrix</h1>
+  <div class="d-flex gap-2 align-items-center">
+    <div class="btn-group btn-group-sm"><a class="btn btn-outline-secondary {{ 'active' if scope != 'mine' }}" href="?scope=all&done={{ done }}">All tasks</a><a class="btn btn-outline-secondary {{ 'active' if scope == 'mine' }}" href="?scope=mine&done={{ done }}">Led by me</a></div>
+    <a class="btn btn-sm btn-outline-secondary {{ 'active' if done }}" href="?scope={{ scope }}&done={{ 0 if done else 1 }}"><i class="bi bi-check2-all"></i> {{ 'Hide' if done else 'Show' }} completed</a>
+    <a class="btn btn-sm btn-outline-secondary" href="/shutro"><i class="bi bi-kanban"></i> Dashboard</a></div>
+</div>
+<p class="small text-secondary mb-2">Drag a card to another square to change its priority. Within a square, tasks are sorted by weight, then deadline.</p>
+<div class="sh-matrix">
+  <div class="sh-axis sh-axis-top"><span>Urgent</span><span>Less urgent</span></div>
+  <div class="sh-axis-side"><span>Important</span><span>Less important</span></div>
+  {% for k in [1, 3, 2, 4] %}
+  <div class="sh-quad sh-q{{ k }}">
+    <div class="sh-quad-head"><span class="badge text-bg-{{ matrix_badges[k] }}">{{ matrix_short[k] }}</span> <b>{{ matrix[k] }}</b> <span class="small text-secondary">{{ quads[k]|length }}</span></div>
+    <div class="sh-drop sh-quad-body" data-field="matrix" data-value="{{ k }}" data-group="matrix">
+      {% for t in quads[k] %}{{ card(t, now, fmt_d, short_user, matrix_badges, statuses, status_badges, can_move(t)) }}{% endfor %}</div>
+  </div>{% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script src="/static/shutro.js?v={{ version }}"></script>
+{% endblock %}

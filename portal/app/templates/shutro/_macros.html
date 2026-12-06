@@ -1,0 +1,15 @@
+{# Baak Shutro: shared bits #}
+{% macro status_badge(t, statuses, status_badges) %}<span class="badge text-bg-{{ status_badges.get(t.status, 'secondary') }}">{{ statuses.get(t.status, t.status) }}</span>{% endmacro %}
+{% macro matrix_badge(t, matrix, matrix_badges) %}<span class="badge text-bg-{{ matrix_badges.get(t.matrix, 'secondary') }}" title="{{ matrix.get(t.matrix) }}">{{ matrix.get(t.matrix) }}</span>{% endmacro %}
+{% macro card(t, now, fmt_d, short_user, matrix_badges, statuses, status_badges, movable) %}
+<div class="sh-card border rounded p-2 mb-2 bg-body{% if t.status == 'completed' %} opacity-75{% endif %}" data-id="{{ t.id }}"{% if not movable %} data-locked="1"{% endif %}>
+  <div class="d-flex justify-content-between gap-1 small">
+    <a class="fw-semibold text-decoration-none" href="/shutro/tasks/{{ t.id }}">{{ t.taskid }}</a>
+    <span><span class="badge text-bg-{{ status_badges.get(t.status) }}">{{ statuses.get(t.status) }}</span>{% if t.weight %} <span class="badge text-bg-light border" title="Priority weight">W{{ t.weight }}</span>{% endif %}</span></div>
+  <div class="sh-agenda">{{ t.agenda }}</div>
+  <div class="d-flex justify-content-between small text-secondary mt-1">
+    <span class="text-truncate" title="Stakeholder"><i class="bi bi-building"></i> {{ t.stakeholder }}</span>
+    <span class="text-nowrap ms-1" title="Lead"><i class="bi bi-person"></i> {{ short_user(t.lead) }}</span></div>
+  {% if t.deadline %}<div class="small {{ 'text-danger fw-semibold' if t.deadline < now and t.status != 'completed' else 'text-secondary' }}"><i class="bi bi-flag"></i> {{ fmt_d(t.deadline) }}</div>{% endif %}
+</div>
+{% endmacro %}

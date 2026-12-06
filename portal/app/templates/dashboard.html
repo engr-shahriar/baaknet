@@ -75,9 +75,22 @@
     <div class="small text-secondary"><i class="bi bi-{{ icon }} text-{{ cls }}"></i> {{ st|capitalize }}</div><div class="fs-5 fw-semibold text-body">{{ '{:,}'.format(c[st]) }}</div></div></a></div>
 {% endfor %}</div></div>{% endfor %}</div></div>
 {% endif %}
+{% if shutro %}
+<div class="card mb-3 mod-card mod-shutro"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-kanban"></i> <span class="mod-name">Baak Shutro -</span> My tasks</span>
+  <span class="d-flex gap-2">{% if 'shutro.create' in perms %}<a class="btn btn-sm btn-outline-secondary" href="/shutro/tasks/new"><i class="bi bi-plus-lg"></i> New task</a>{% endif %}
+  <a class="btn btn-baak btn-sm" href="/shutro"><i class="bi bi-kanban"></i> My dashboard</a></span></div>
+<div class="card-body"><div class="row g-2 mb-2">
+  <div class="col-6 col-md-3"><div class="border rounded p-2 h-100"><div class="small text-secondary">Open, led by me</div><div class="fs-4 fw-semibold">{{ shutro.mine }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="border rounded p-2 h-100 {{ 'border-danger' if shutro.overdue }}"><div class="small text-secondary">Overdue</div><div class="fs-4 fw-semibold {{ 'text-danger' if shutro.overdue }}">{{ shutro.overdue }}</div></div></div>
+  {% for k, n in shutro.by_matrix.items() if k <= 2 %}<div class="col-6 col-md-3"><a class="text-decoration-none" href="/shutro/matrix?scope=mine"><div class="border rounded p-2 h-100"><div class="small text-secondary">{{ shutro.matrix[k] }}</div><div class="fs-4 fw-semibold text-body">{{ n }}</div></div></a></div>{% endfor %}</div>
+{% if shutro.top %}<table class="table table-sm mb-0"><tbody>{% for t in shutro.top %}<tr><td><a href="/shutro/tasks/{{ t.id }}">{{ t.taskid }}</a></td><td>{{ t.agenda }}</td><td class="small">{{ t.stakeholder }}</td>
+  <td><span class="badge text-bg-{{ shutro.matrix_badges[t.matrix] }}">{{ shutro.matrix[t.matrix] }}</span></td><td class="small text-nowrap">{{ shutro.fmt_d(t.deadline) }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<span class="small text-secondary">No open task led by you.</span>{% endif %}</div></div>
+{% endif %}
 {% if not has_module %}
 {% if not config.modules %}<div class="alert alert-light border"><i class="bi bi-info-circle"></i> This server runs <b>Administration only</b>: no module is installed. Re-run <code>sudo ./install.sh</code> and choose Baak Songjom, Baakkalap and / or Baak Boraddo to add one.</div>
-{% elif not sutra and not boraddo and 'system.view' not in perms %}<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>{% endif %}
+{% elif not sutra and not boraddo and not shutro and 'system.view' not in perms %}<p class="text-secondary">Your account has no access to any module yet. Ask an admin for a role or a scoped access grant.</p>{% endif %}
 {% else %}
 {% if editing %}
 <div class="card mb-3 border-primary"><div class="card-header">Add a widget</div><div class="card-body">

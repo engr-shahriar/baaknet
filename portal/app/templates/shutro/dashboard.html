@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "shutro/_macros.html" import card %}
+{% block title %}My dashboard · Baak Shutro{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-kanban"></i> My dashboard <small class="text-secondary fs-6">Baak Shutro</small></h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="/shutro/matrix"><i class="bi bi-grid-fill"></i> Eisenhower matrix</a>
+    {% if can_create %}<a class="btn btn-baak" href="/shutro/tasks/new"><i class="bi bi-plus-lg"></i> New task</a>{% endif %}</div>
+</div>
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-3"><div class="border rounded p-2 h-100"><div class="small text-secondary">Open, led by me</div><div class="fs-4 fw-semibold">{{ mine_open }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="border rounded p-2 h-100 {{ 'border-danger' if overdue }}"><div class="small text-secondary">Mine overdue</div><div class="fs-4 fw-semibold {{ 'text-danger' if overdue }}">{{ overdue }}</div></div></div>
+</div>
+
+<div class="card mb-3"><div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+  <span><i class="bi bi-list-task"></i> Tasks <span class="small text-secondary">(led by you first)</span></span>
+  <div class="btn-group btn-group-sm">{% for k, v in [('open', 'Open'), ('done', 'Completed'), ('all', 'All')] %}<a class="btn btn-outline-secondary {{ 'active' if show == k }}" href="/shutro?show={{ k }}">{{ v }}</a>{% endfor %}</div></div>
+<div class="p-2 pb-0"><div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span>
+  <input class="form-control" data-table-filter="#shTasks" data-unit="task(s)" placeholder="Search: Taskid, stakeholder, agenda, lead, reference..."><span class="input-group-text small text-secondary" data-filter-count="#shTasks"></span></div></div>
+<div class="table-responsive"><table class="table table-sm table-hover mb-0 align-middle" id="shTasks" data-sortable data-columns="shutro-tasks">
+<thead><tr><th>Taskid</th><th>Stakeholder</th><th>Agenda</th><th>Status</th><th>Priority</th><th>Lead</th><th>Start</th><th>Deadline</th></tr></thead><tbody>
+{% for t in tasks %}<tr class="{{ 'table-primary' if t.lead_id == user.id and t.status != 'completed' }}" data-search="{{ t.reference }} {{ t.details[:300] }}">
+  <td data-sort="{{ '%06d' % t.id }}"><a href="/shutro/tasks/{{ t.id }}" class="fw-semibold text-decoration-none">{{ t.taskid }}</a></td>
+  <td>{{ t.stakeholder }}</td><td>{{ t.agenda }}</td>
+  <td data-sort="{{ {'pending': 1, 'progress': 2, 'hold': 3, 'completed': 4}.get(t.status, 9) }}"><span class="badge text-bg-{{ status_badges.get(t.status) }}">{{ statuses.get(t.status) }}</span></td>
+  <td data-sort="{{ t.matrix }}{{ 9 - (t.weight or 0) }}"><span class="badge text-bg-{{ matrix_badges.get(t.matrix) }}">{{ matrix.get(t.matrix) }}</span>{% if t.weight %} <span class="small text-secondary">W{{ t.weight }}</span>{% endif %}</td>
+  <td>{{ short_user(t.lead) }}</td>
+  <td class="small text-nowrap" data-sort="{{ t.start_at.isoformat() if t.start_at else '' }}">{{ fmt_dt(t.start_at) }}</td>
+  <td class="small text-nowrap {{ 'text-danger fw-semibold' if t.deadline and t.deadline < now and t.status != 'completed' }}" data-sort="{{ t.deadline.isoformat() if t.deadline else '9' }}">{{ fmt_d(t.deadline) }}</td></tr>
+{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No task here.{% if can_create %} <a href="/shutro/tasks/new">Add one</a>.{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<div id="boards" class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h5 mb-0"><i class="bi bi-columns-gap"></i> Boards</h2>
+  <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#widgetModal" data-widget="{}"><i class="bi bi-plus-lg"></i> Add widget</button></div>
+{% if not boards %}<p class="text-secondary small">Add a widget to see tasks in columns by priority, lead, status or stakeholder. Drag a card to another column to change it; drag the widget's bottom-right corner to resize it.</p>{% endif %}
+<div class="d-flex flex-wrap gap-3 align-items-start">
+{% for w, cols in boards %}
+<div class="card sh-widget" data-widget-id="{{ w.id }}" style="{% if w.width %}width:{{ w.width }}px;{% else %}width:100%;{% endif %}height:{{ w.height }}px">
+  <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center py-1">
+    <span class="fw-semibold">{{ w.title }} <span class="small text-secondary fw-normal">· by {{ groups[w.group_by]|lower }}{{ ' · mine' if w.scope == 'mine' }}</span></span>
+    <span class="d-flex gap-1 align-items-center">
+      <select class="form-select form-select-sm w-auto" data-widget-sort="{{ w.id }}" title="Sort the cards">{% for k, v in sorts.items() %}<option value="{{ k }}" {{ 'selected' if w.sort == k }}>{{ v }}</option>{% endfor %}</select>
+      <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#widgetModal" data-widget='{{ {"id": w.id, "title": w.title, "group_by": w.group_by, "scope": w.scope, "show_done": w.show_done, "sort": w.sort}|tojson }}' title="Edit widget"><i class="bi bi-pencil"></i></button></span></div>
+  <div class="sh-board" style="grid-template-columns: repeat({{ cols|length or 1 }}, minmax(210px, 1fr))">
+  {% for c in cols %}<div class="sh-col"><div class="sh-col-head"><span class="badge text-bg-{{ c.badge }}">{{ c.label }}</span> <span class="small text-secondary">{{ c.tasks|length }}</span></div>
+    <div class="sh-drop" data-field="{{ 'lead' if w.group_by == 'lead' else w.group_by }}" data-value="{{ c.value }}" data-group="w{{ w.id }}">
+    {% for t in c.tasks %}{{ card(t, now, fmt_d, short_user, matrix_badges, statuses, status_badges, can_move(t)) }}{% endfor %}</div></div>{% endfor %}
+  </div>
+</div>
+{% endfor %}
+</div>
+
+<div class="modal fade" id="widgetModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content">
+<form method="post" action="/shutro/widgets">{{ csrf_field() }}<input type="hidden" name="id">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-columns-gap"></i> Widget</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body row g-2">
+    <div class="col-12"><label class="form-label small">Title</label><input name="title" class="form-control" maxlength="64" placeholder="e.g. Team by priority"></div>
+    <div class="col-6"><label class="form-label small">Columns by</label><select name="group_by" class="form-select">{% for k, v in groups.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="col-6"><label class="form-label small">Sort cards by</label><select name="sort" class="form-select">{% for k, v in sorts.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="col-6"><label class="form-label small">Tasks</label><select name="scope" class="form-select"><option value="all">All I can see</option><option value="mine">Led by me</option></select></div>
+    <div class="col-6 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="show_done" id="wDone"><label class="form-check-label small" for="wDone">Show completed tasks</label></div></div>
+  </div>
+  <div class="modal-footer"><button name="action" value="delete" class="btn btn-outline-danger me-auto d-none" data-delete onclick="return confirm('Remove this widget?')"><i class="bi bi-trash"></i> Remove</button>
+    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Save</button></div>
+</form></div></div></div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script src="/static/shutro.js?v={{ version }}"></script>
+{% endblock %}

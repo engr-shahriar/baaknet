@@ -59,7 +59,7 @@ BIND="0.0.0.0"
 NON_INTERACTIVE=0
 SKIP_FIREWALL=0
 SMTP_HOST="" SMTP_PORT="587" SMTP_USER="" SMTP_PASSWORD="" SMTP_FROM="" SMTP_TLS="starttls"
-MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo (default: all; switch them on/off in the portal)
+MODULES_ARG=""       # all | none | a list of ruddho,sutra,boraddo,shutro (default: all; switch them on/off in the portal)
 WINBOX_ARG=""        # yes | no: WinBox gateway for MikroTik (default: yes; switch it on/off in the portal)
 CHOOSE_MODULES=0     # --choose-modules: accepted for old scripts; the module question is asked again by default (3.22.0)
 
@@ -80,12 +80,13 @@ Baak SHOILI installer
   --bind IP                Address to publish the port on (default 0.0.0.0)
   --install-dir DIR        Where the stack lives (default /opt/baaknet)
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
-  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo to install (no question; with -y: all).
+  --modules WHICH          all | none | one or more of ruddho,sutra,boraddo,shutro to install (no question; with -y: all).
                            Installed modules are switched on / off in the portal: Settings -> Modules.
                            The WinBox gateway is never asked: it comes with Baakkalap and is switched in the portal
                              ruddho  = Baak Songjom  (Securing Remote Host, iptables manager)
                              sutra   = Baakkalap    (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
                              boraddo = Baak Boraddo (Search, Book, Allot: number pool booking)
+                             shutro = Baak Shutro (Agile Task, Ticket & Workflow Tracker)
                              none    = Administration only. Administration is always installed.
   --winbox yes|no          Baakkalap: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
   --skip-firewall          Do not open the port in ufw / firewalld
@@ -322,11 +323,11 @@ else
 fi
 
 # ----------------------------------------------------------------- modules (asked on every run)
-normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,boraddo" (any subset, fixed order) | "" ; "?" when invalid
-  local v t r="" s="" b="" bad=""
+normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,boraddo,shutro" (any subset, fixed order) | "" ; "?" when invalid
+  local v t r="" s="" b="" t4="" bad=""
   v="$(echo "$1" | tr 'A-Z' 'a-z' | tr ',;+' '   ')"
   case "$(echo "$v" | tr -d ' ')" in
-    a|all) echo "ruddho,sutra,boraddo"; return;;
+    a|all) echo "ruddho,sutra,boraddo,shutro"; return;;
     n|0|none|admin|administration) echo ""; return;;
     both) echo "ruddho,sutra"; return;;   # 2.x wording
     "") echo "?"; return;;
@@ -336,17 +337,19 @@ normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,b
       1|ruddho|baakruddho|module1) r=1;;
       2|sutra|baakkalap|kalap|baaksutra|module2) s=1;;
       3|boraddo|baakboraddo|module3) b=1;;
+      4|shutro|baakshutro|tasks|module4) t4=1;;
       *) bad=1;;
     esac
   done
   [ -n "$bad" ] && { echo "?"; return; }
-  echo "${r:+ruddho,}${s:+sutra,}${b:+boraddo,}" | sed 's/,$//'
+  echo "${r:+ruddho,}${s:+sutra,}${b:+boraddo,}${t4:+shutro,}" | sed 's/,$//'
 }
 modules_label() {  # "ruddho,boraddo" -> "Baak Songjom + Baak Boraddo"
   local out=""
   case ",$1," in *,ruddho,*) out="Baak Songjom";; esac
   case ",$1," in *,sutra,*) out="${out:+$out + }Baakkalap";; esac
   case ",$1," in *,boraddo,*) out="${out:+$out + }Baak Boraddo";; esac
+  case ",$1," in *,shutro,*) out="${out:+$out + }Baak Shutro";; esac
   echo "${out:-none}"
 }
 modules_numbers() {  # "ruddho,boraddo" -> "1,3" (default answer of the question)
@@ -354,17 +357,20 @@ modules_numbers() {  # "ruddho,boraddo" -> "1,3" (default answer of the question
   case ",$1," in *,ruddho,*) out="1";; esac
   case ",$1," in *,sutra,*) out="${out:+$out,}2";; esac
   case ",$1," in *,boraddo,*) out="${out:+$out,}3";; esac
+  case ",$1," in *,shutro,*) out="${out:+$out,}4";; esac
   echo "${out:-none}"
 }
 step "Modules"
-CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo}"
+CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo,shutro}"
+# 3.23.0: a server that ran every module of 3.22 (1,2,3) is offered module 4 too (answer 1,2,3 to leave it out)
+[ "$CURRENT_MODULES" = "ruddho,sutra,boraddo" ] && CURRENT_MODULES="ruddho,sutra,boraddo,shutro"
 if [ -n "$MODULES_ARG" ]; then
   MODULES="$(normalize_modules "$MODULES_ARG")"
-  [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | none | ruddho,sutra,boraddo or a part of it)"
+  [ "$MODULES" = "?" ] && die "Invalid --modules '$MODULES_ARG' (all | none | ruddho,sutra,boraddo,shutro or a part of it)"
 elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
   # -y / no terminal: every module is installed; a superadmin switches them on / off in the portal
   # (Administration -> Settings -> Modules). Modules this server did not run before start switched off there.
-  MODULES="ruddho,sutra,boraddo"
+  MODULES="ruddho,sutra,boraddo,shutro"
   if [ "$UPGRADE" = 1 ] && [ "$CURRENT_MODULES" != "$MODULES" ] && ! grep -q "^BAAKNET_MODULES_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null; then
     MODULES_INITIAL="$CURRENT_MODULES"
   fi
@@ -374,13 +380,14 @@ else
   echo "    1) Baak Songjom   - Securing Remote Host (centralized iptables manager with agents)"
   echo "    2) Baakkalap     - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
   echo "    3) Baak Boraddo  - Search, Book, Allot (number pool booking with approval)"
+  echo "    4) Baak Shutro   - Agile Task, Ticket & Workflow Tracker (tasks, updates, reminders, Eisenhower matrix)"
   echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current / default: $(modules_label "$CURRENT_MODULES")"
   echo "    (Installed modules can also be switched on / off later in the portal: Administration -> Settings -> Modules.)"
   while :; do
     MOD_CHOICE=""; ask MOD_CHOICE "Modules" "$(modules_numbers "$CURRENT_MODULES")"
     MODULES="$(normalize_modules "$MOD_CHOICE")"
     [ "$MODULES" != "?" ] && break
-    warn "Please answer numbers 1-3 (e.g. 1,2,3), all or none"
+    warn "Please answer numbers 1-4 (e.g. 1,2,3,4), all or none"
   done
 fi
 if [ -n "$MODULES" ]; then ok "modules: $(modules_label "$MODULES") (+ Administration)"; else ok "Administration only (no module)"; fi

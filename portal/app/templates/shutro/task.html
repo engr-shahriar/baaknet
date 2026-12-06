@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New task' if new else t.taskid ~ ' · ' ~ t.agenda }} · Baak Shutro{% endblock %}
+{% block head %}<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h1 class="h4 mb-0"><i class="bi bi-card-checklist"></i> {% if new %}New task{% else %}{{ t.taskid }} <span class="badge text-bg-{{ status_badges.get(t.status) }} fs-6 align-middle">{{ statuses.get(t.status) }}</span>{% endif %}</h1>
+  <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="/shutro"><i class="bi bi-arrow-left"></i> Dashboard</a>
+  {% if not new and deletable %}{{ post_button('/shutro/tasks/' ~ t.id ~ '/delete', 'Delete task', 'btn-outline-danger btn-sm', confirm='Delete ' ~ t.taskid ~ ' with all its updates?', icon='trash') }}{% endif %}</div>
+</div>
+<form method="post" action="{{ '/shutro/tasks' if new else '/shutro/tasks/' ~ t.id }}" class="card mb-3" id="taskForm">{{ csrf_field() }}
+<div class="card-body row g-3">
+  {% set ro = '' if editable else 'disabled' %}
+  {% if not new %}<div class="col-md-2"><label class="form-label small">Taskid</label><input class="form-control" value="{{ t.taskid }}" disabled></div>{% endif %}
+  <div class="col-md-{{ 4 if new else 3 }}"><label class="form-label small">Stakeholder <span class="text-danger">*</span></label>
+    <select name="stakeholder" class="form-select" required {{ ro }}><option value="">choose…</option>{% for s in stakeholders %}<option {{ 'selected' if s == t.stakeholder }}>{{ s }}</option>{% endfor %}</select>
+    {% if not stakeholders %}<div class="form-text text-danger">No stakeholder yet: add them under <a href="/shutro/stakeholders">Stakeholders</a>.</div>{% endif %}</div>
+  <div class="col-md-{{ 8 if new else 7 }}"><label class="form-label small">Agenda <span class="text-danger">*</span></label>
+    <input name="agenda" class="form-control" required maxlength="255" value="{{ t.agenda or '' }}" placeholder="Issue / Task / Purpose" {{ ro }}></div>
+  <div class="col-md-3"><label class="form-label small">Status <span class="text-danger">*</span></label>
+    <select name="status" class="form-select" {{ ro }}>{% for k, v in statuses.items() %}<option value="{{ k }}" {{ 'selected' if t.status == k }}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Priority matrix</label>
+    <select name="matrix" class="form-select" {{ ro }}>{% for k, v in matrix.items() %}<option value="{{ k }}" {{ 'selected' if t.matrix == k }}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label class="form-label small">Priority weight</label>
+    <select name="weight" class="form-select" {{ ro }}><option value="">-</option>{% for w in weights %}<option {{ 'selected' if t.weight == w }}>{{ w }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small">Lead <span class="text-danger">*</span></label>
+    <select name="lead_id" class="form-select" required {{ ro }}><option value="">choose…</option>{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if t.lead_id == u.id }}>{{ user_label(u) }}</option>{% endfor %}
+    {% if t.lead and t.lead not in users %}<option value="{{ t.lead.id }}" selected>{{ user_label(t.lead) }} (inactive)</option>{% endif %}</select></div>
+  <div class="col-md-3"><label class="form-label small">Start time</label>
+    <input name="start_at" class="form-control sh-date" data-time="1" value="{{ iso_local(t.start_at) }}" {{ ro }}></div>
+  <div class="col-md-3"><label class="form-label small">Deadline</label>
+    <input name="deadline" class="form-control sh-date" value="{{ iso_local(t.deadline, false) }}" {{ ro }}></div>
+  <div class="col-md-3"><label class="form-label small">Reminder</label>
+    <input name="reminder_at" class="form-control sh-date" data-time="1" data-reminder value="{{ iso_local(t.reminder_at) }}" {{ ro }}>
+    <div class="form-text">{% if new %}15 min before the start time{% elif t.reminder_state == 'open' %}<span class="text-danger">reminding now</span>{% elif t.reminder_state == 'done' %}done / passed{% elif t.reminder_at %}waiting{% endif %}</div></div>
+  <div class="col-md-3"><label class="form-label small">Reference</label>
+    <input name="reference" class="form-control" maxlength="255" value="{{ t.reference or '' }}" placeholder="TT No. / Email Sub / Any Source" {{ ro }}></div>
+  <div class="col-12"><label class="form-label small">Details</label>
+    <textarea name="details" rows="6" class="form-control" {{ ro }}>{{ t.details or '' }}</textarea></div>
+  {% if not new %}<div class="col-12 small text-secondary">Created {{ t.created_at|ts }} by {{ t.created_by }}{% if t.updated_by %} · last changed {{ t.updated_at|ts }} by {{ t.updated_by }}{% endif %}{% if t.completed_at %} · completed {{ t.completed_at|ts }}{% endif %}</div>{% endif %}
+</div>
+{% if editable %}<div class="card-footer d-flex justify-content-end gap-2"><button class="btn btn-baak"><i class="bi bi-check-lg"></i> {{ 'Add task' if new else 'Save' }}</button></div>{% endif %}
+</form>
+
+{% if not new %}
+<div class="card mb-3" id="updates"><div class="card-header d-flex justify-content-between align-items-center">
+  <span><i class="bi bi-chat-left-text"></i> Updates <span class="badge text-bg-secondary">{{ updates|length }}</span></span>
+  {% if can_update %}<button class="btn btn-sm btn-baak" data-bs-toggle="modal" data-bs-target="#updModal" data-upd-new><i class="bi bi-plus-lg"></i> Add update</button>{% endif %}</div>
+<div class="list-group list-group-flush">
+{% for u in updates %}<div class="list-group-item">
+  <div class="d-flex justify-content-between gap-2 small text-secondary mb-1"><span><b>{{ u.created_by }}</b> · {{ u.created_at|ts }}{% if u.edited_at %} · edited {{ u.edited_at|ts }} by {{ u.edited_by }}{% endif %}</span>
+  {% if can_update %}<span class="text-nowrap"><button class="btn btn-sm btn-link p-0 me-2" data-bs-toggle="modal" data-bs-target="#updModal" data-upd-id="{{ u.id }}" data-upd-body="{{ u.body }}"><i class="bi bi-pencil"></i> Edit</button>
+    {{ post_button('/shutro/updates/' ~ u.id ~ '/delete', 'Delete', 'btn-link btn-sm p-0 text-danger', confirm='Delete this update?', icon='trash') }}</span>{% endif %}</div>
+  <div class="sh-update">{{ u.body }}</div></div>
+{% else %}<div class="list-group-item text-secondary small">No update yet.</div>{% endfor %}
+</div></div>
+
+<div class="card mb-3"><div class="card-header"><i class="bi bi-clock-history"></i> History</div>
+<div class="table-responsive"><table class="table table-sm mb-0 small align-middle"><thead><tr><th>When</th><th>By</th><th>What</th><th>Previous</th><th>Current</th></tr></thead><tbody>
+{% for h in history %}<tr><td class="text-nowrap">{{ h.at|ts }}</td><td>{{ h.by }}</td>
+  <td>{{ {'created': 'Task created', 'update_add': 'Update added', 'update_edit': 'Update edited', 'update_del': 'Update deleted'}.get(h.kind) or field_labels.get(h.field, h.field) }}</td>
+  <td class="text-danger sh-pre">{{ h.old }}</td><td class="text-success sh-pre">{{ h.new }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<div class="modal fade" id="updModal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
+<form method="post" action="/shutro/tasks/{{ t.id }}/updates" data-new-action="/shutro/tasks/{{ t.id }}/updates">{{ csrf_field() }}
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-chat-left-text"></i> <span data-title>Add update</span> · {{ t.taskid }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body"><textarea name="body" rows="10" class="form-control" required placeholder="What happened, what is next..."></textarea>
+    <div class="form-text">Saved with the time and your name; the lead and the creator get an email.</div></div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Save update</button></div>
+</form></div></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
+<script src="/static/shutro.js?v={{ version }}"></script>
+{% endblock %}

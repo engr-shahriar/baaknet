@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Emails & schedules · Baak Shutro{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3"><i class="bi bi-envelope-paper"></i> Baak Shutro: emails &amp; schedules</h1>
+<form method="post" action="/shutro/settings" class="card mb-4">{{ csrf_field() }}
+<div class="card-header">Email per event</div>
+<div class="card-body small text-secondary pb-0">Each event can be switched on or off and copied (cc) or blind copied (bcc) to fixed addresses. Subject placeholders: <code>{taskid}</code> <code>{agenda}</code> <code>{stakeholder}</code> <code>{status}</code> <code>{lead}</code> (<code>{action}</code> for updates). The body is a fixed table (field / value; previous → current for changes).</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>On</th><th>Event</th><th>To</th><th>Cc</th><th>Bcc</th><th>Subject</th></tr></thead><tbody>
+{% for k, (label, to, _) in events.items() %}{% set m = mail[k] %}<tr>
+  <td><input class="form-check-input" type="checkbox" name="{{ k }}_on" {{ 'checked' if m.on }}></td><td class="fw-semibold">{{ label }}</td><td class="small text-secondary">{{ to }}</td>
+  <td><input name="{{ k }}_cc" class="form-control form-control-sm" value="{{ m.cc }}" placeholder="a@x.com, b@y.com"></td>
+  <td><input name="{{ k }}_bcc" class="form-control form-control-sm" value="{{ m.bcc }}"></td>
+  <td><input name="{{ k }}_subject" class="form-control form-control-sm" value="{{ m.subject }}" style="min-width:18em"></td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card-footer d-flex justify-content-end"><button class="btn btn-baak btn-sm">Save email settings</button></div></form>
+
+<h2 class="h5" id="digests"><i class="bi bi-calendar-week"></i> Scheduled task-list emails</h2>
+<p class="small text-secondary">A list of the chosen tasks (a clean table) emailed on the chosen days at the chosen time ({{ 'portal time zone' }}).</p>
+{% for d in digests + [None] %}{% set new = d is none %}
+<form method="post" action="/shutro/digests" class="card mb-3">{{ csrf_field() }}<input type="hidden" name="id" value="{{ d.id if d else '' }}">
+<div class="card-header d-flex justify-content-between"><span>{{ 'New scheduled email' if new else d.name }}</span>{% if d and d.last_sent %}<span class="small text-secondary">last sent {{ d.last_sent|ts }}</span>{% endif %}</div>
+<div class="card-body row g-2">
+  <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" value="{{ d.name if d else '' }}" placeholder="e.g. Morning open tasks"></div>
+  <div class="col-md-3"><label class="form-label small">To</label><input name="to" class="form-control form-control-sm" value="{{ d.to_addrs if d else '' }}"></div>
+  <div class="col-md-3"><label class="form-label small">Cc</label><input name="cc" class="form-control form-control-sm" value="{{ d.cc_addrs if d else '' }}"></div>
+  <div class="col-md-3"><label class="form-label small">Bcc</label><input name="bcc" class="form-control form-control-sm" value="{{ d.bcc_addrs if d else '' }}"></div>
+  <div class="col-md-3"><label class="form-label small">Status</label><div>{% set st = (d.statuses if d else 'pending,progress,hold').split(',') %}{% for k, v in statuses.items() %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="statuses[]" value="{{ k }}" {{ 'checked' if k in st }}><label class="form-check-label small">{{ v }}</label></div>{% endfor %}</div></div>
+  <div class="col-md-5"><label class="form-label small">Priority matrix</label><div>{% set mx = (d.matrices if d else '1,2,3,4').split(',') %}{% for k, v in matrix.items() %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="matrices[]" value="{{ k }}" {{ 'checked' if k|string in mx }}><label class="form-check-label small">{{ v }}</label></div>{% endfor %}</div></div>
+  <div class="col-md-4"><label class="form-label small">Leads (none ticked = everyone)</label>{% set ls = (d.lead_ids if d else '').split(',') %}
+    <select name="leads[]" class="form-select form-select-sm" multiple size="3">{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id|string in ls }}>{{ u.name or u.email }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Stakeholders (names with ; between, empty = all)</label><input name="stakeholders" class="form-control form-control-sm" value="{{ d.stakeholders if d else '' }}"></div>
+  <div class="col-md-5"><label class="form-label small">Days</label><div>{% set ds = (d.days if d else '0,1,2,3,4,5,6').split(',') %}{% for n in days %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="days[]" value="{{ loop.index0 }}" {{ 'checked' if loop.index0|string in ds }}><label class="form-check-label small">{{ n }}</label></div>{% endfor %}</div></div>
+  <div class="col-md-2"><label class="form-label small">At</label><input name="at_time" type="time" class="form-control form-control-sm" value="{{ d.at_time if d else '09:00' }}"></div>
+  <div class="col-md-1 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="enabled" {{ 'checked' if new or d.enabled }}><label class="form-check-label small">On</label></div></div>
+</div>
+<div class="card-footer d-flex gap-2 justify-content-end">{% if d %}<button name="action" value="delete" class="btn btn-sm btn-outline-danger me-auto" onclick="return confirm('Remove this scheduled email?')"><i class="bi bi-trash"></i></button>{% endif %}
+  <button name="action" value="send" class="btn btn-sm btn-outline-primary"><i class="bi bi-send"></i> Save and send now</button><button name="action" value="save" class="btn btn-sm btn-baak">Save</button></div>
+</form>{% endfor %}
+{% endblock %}

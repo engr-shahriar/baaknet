@@ -1,0 +1,220 @@
+"""Baak Shutro emails (3.23.0): per event on / off, cc, bcc and subject in Settings (setting shutro_mail, JSON).
+Every email has a text part and a clean HTML table."""
+from __future__ import annotations
+
+import html as _h
+import json
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...config import config
+from ...core import fmt_ts, get_setting, queue_email, set_setting
+from ...models import ShTask, ShUpdate, User, utcnow
+from .common import FIELD_LABELS, MATRIX, STATUSES, fmt_d, fmt_dt, value_text
+
+EVENTS = {
+    "new_task": ("New task / new lead", "the Lead", "[{taskid}] New task: {agenda} ({stakeholder})"),
+    "update": ("Update added / edited / deleted", "the Lead and the creator", "[{taskid}] Update {action}: {agenda}"),
+    "change": ("A field changed (previous → current)", "the Lead and the creator", "[{taskid}] Changed: {agenda}"),
+    "completed": ("Task completed (every field)", "the Lead and the creator", "[{taskid}] Completed: {agenda}"),
+    "reminder": ("Reminder time reached", "the Lead", "[{taskid}] Reminder: {agenda}"),
+}
+
+
+def settings(db: Session) -> dict[str, dict]:
+    try:
+        raw = json.loads(get_setting(db, "shutro_mail") or "{}")
+    except ValueError:
+        raw = {}
+    out = {}
+    for k, (_, _, subj) in EVENTS.items():
+        v = raw.get(k) if isinstance(raw.get(k), dict) else {}
+        out[k] = {"on": v.get("on", True), "cc": v.get("cc", ""), "bcc": v.get("bcc", ""),
+                  "subject": v.get("subject") or subj}
+    return out
+
+
+def save_settings(db: Session, data: dict) -> None:
+    set_setting(db, "shutro_mail", json.dumps(data))
+
+
+def addr_list(text: str) -> list[str]:
+    out = []
+    for a in (text or "").replace(";", ",").replace("\n", ",").split(","):
+        a = a.strip()
+        if "@" in a and not a.endswith("@local") and a.lower() not in {x.lower() for x in out}:
+            out.append(a)
+    return out
+
+
+def _mailable(*emails) -> list[str]:
+    return addr_list(",".join(e for e in emails if e))
+
+
+def _subject(tpl: str, task: ShTask, **extra) -> str:
+    vals = {"taskid": task.taskid, "agenda": task.agenda, "stakeholder": task.stakeholder,
+            "status": STATUSES.get(task.status, task.status), "lead": value_text(task, "lead"), **extra}
+    try:
+        return tpl.format(**vals)
+    except (KeyError, IndexError, ValueError):
+        return f"[{task.taskid}] {task.agenda}"
+
+
+def link(task: ShTask) -> str:
+    return f"{config.public_url}/shutro/tasks/{task.id}"
+
+
+# ------------------------------------------------------------------ html / text
+CSS_TABLE = "border-collapse:collapse;width:100%;max-width:820px;font:14px Arial,Helvetica,sans-serif"
+CSS_TH = "background:#0f172a;color:#fff;text-align:left;padding:8px 10px;border:1px solid #0f172a"
+CSS_TD = "padding:7px 10px;border:1px solid #d0d7de;vertical-align:top"
+CSS_TDK = CSS_TD + ";background:#f6f8fa;font-weight:bold;white-space:nowrap;width:28%"
+
+
+def _cell(v: str) -> str:
+    return _h.escape(v or "").replace("\n", "<br>")
+
+
+def html_page(title: str, intro: str, tables: list[tuple[tuple[str, str], list[tuple[str, str]]]], url: str) -> str:
+    parts = [f'<div style="font:14px Arial,Helvetica,sans-serif;color:#1f2328">',
+             f'<h2 style="font-size:18px;margin:0 0 6px">{_h.escape(title)}</h2>']
+    if intro:
+        parts.append(f'<p style="margin:0 0 12px;color:#57606a">{_cell(intro)}</p>')
+    for (h1, h2), rows in tables:
+        parts.append(f'<table style="{CSS_TABLE};margin-bottom:14px"><tr><th style="{CSS_TH}">{_h.escape(h1)}</th>'
+                     f'<th style="{CSS_TH}">{_h.escape(h2)}</th></tr>')
+        for k, v in rows:
+            parts.append(f'<tr><td style="{CSS_TDK}">{k}</td><td style="{CSS_TD}">{v}</td></tr>')
+        parts.append("</table>")
+    parts.append(f'<p><a href="{_h.escape(url)}" style="background:#4f46e5;color:#fff;padding:8px 14px;border-radius:6px;'
+                 f'text-decoration:none">Open the task</a></p>'
+                 f'<p style="color:#8c959f;font-size:12px">{_h.escape(config.app_name)} · Baak Shutro · automatic message</p></div>')
+    return "".join(parts)
+
+
+def text_page(title: str, intro: str, tables, url: str) -> str:
+    out = [title, "=" * min(len(title), 70)]
+    if intro:
+        out += [intro]
+    for (h1, h2), rows in tables:
+        out += ["", f"{h1} | {h2}", "-" * 40]
+        for k, v in rows:
+            out.append(f"{k} | {v}")
+    out += ["", f"Open: {url}"]
+    return "\n".join(out)
+
+
+def field_rows(task: ShTask, html: bool) -> list[tuple[str, str]]:
+    rows = []
+    for f in ("taskid", "stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "reference",
+              "start_at", "deadline", "reminder_at", "created_at", "created_by"):
+        v = value_text(task, f)
+        if v:
+            rows.append((FIELD_LABELS[f], _cell(v) if html else v))
+    return rows
+
+
+def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intro: str, tables_t, tables_h,
+          **subject_extra) -> None:
+    s = settings(db)[event]
+    if not s["on"]:
+        return
+    cc, bcc = addr_list(s["cc"]), addr_list(s["bcc"])
+    if not to and not cc and not bcc:
+        return
+    url = link(task)
+    queue_email(db, _subject(s["subject"], task, **subject_extra), text_page(title, intro, tables_t, url),
+                to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc)
+
+
+def _people(task: ShTask) -> list[str]:
+    return _mailable(task.lead.email if task.lead else "", task.created_by)
+
+
+# ------------------------------------------------------------------ events
+def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False) -> None:
+    to = _mailable(task.lead.email if task.lead else "")
+    title = f"{task.taskid}: {'task assigned to you' if reassigned else 'new task'}"
+    intro = f"{'Assigned' if reassigned else 'Added'} by {by}."
+    _send(db, "new_task", task, to, title, intro,
+          [(("Field", "Value"), field_rows(task, False))], [(("Field", "Value"), field_rows(task, True))])
+
+
+def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_body: str = "") -> None:
+    """action: added | edited | deleted."""
+    when = fmt_ts(upd.edited_at or upd.created_at, short=True) if action == "edited" else fmt_ts(
+        upd.created_at, short=True)
+    who = upd.edited_by if action == "edited" else upd.created_by
+    if action == "deleted":
+        when, who = fmt_ts(utcnow(), short=True), by
+    key_t = f"At {when}\nby {who}"
+    key_h = f"At {_h.escape(when)}<br>by {_h.escape(who)}"
+    if action == "edited":
+        val_t = f'"{old_body}" -> "{upd.body}"'
+        val_h = (f'<span style="color:#cf222e;text-decoration:line-through">{_cell(old_body)}</span><br>&rarr; '
+                 f'<span style="color:#1a7f37">{_cell(upd.body)}</span>')
+    elif action == "deleted":
+        val_t = f"(deleted) {upd.body}"
+        val_h = f'<span style="color:#cf222e">(deleted)</span> <span style="text-decoration:line-through">{_cell(upd.body)}</span>'
+    else:
+        val_t, val_h = upd.body, _cell(upd.body)
+    head = [("Taskid", task.taskid), ("Stakeholder", task.stakeholder), ("Agenda", task.agenda),
+            ("Status", STATUSES.get(task.status, task.status))]
+    _send(db, "update", task, _people(task), f"{task.taskid}: update {action}", f"Update {action} by {by}.",
+          [(("Update", "Value"), [(key_t, val_t)]), (("Task", ""), head)],
+          [(("Update", "Value"), [(key_h, val_h)]), (("Task", ""), [(k, _cell(v)) for k, v in head])],
+          action=action)
+
+
+def changes(db: Session, task: ShTask, by: str, diff: list[tuple[str, str, str]]) -> None:
+    """diff: (field, previous, current)."""
+    if not diff:
+        return
+    rows_t = [(FIELD_LABELS.get(f, f), f'"{o}" -> "{n}"') for f, o, n in diff]
+    rows_h = [(FIELD_LABELS.get(f, f), f'<span style="color:#cf222e">&quot;{_cell(o)}&quot;</span> &rarr; '
+                                       f'<span style="color:#1a7f37">&quot;{_cell(n)}&quot;</span>') for f, o, n in diff]
+    head = [("Taskid", task.taskid), ("Stakeholder", task.stakeholder), ("Agenda", task.agenda)]
+    _send(db, "change", task, _people(task), f"{task.taskid}: changed by {by}", "",
+          [(("Field", "Value"), rows_t), (("Task", ""), head)],
+          [(("Field", "Value"), rows_h), (("Task", ""), [(k, _cell(v)) for k, v in head])])
+
+
+def completed(db: Session, task: ShTask, by: str) -> None:
+    ups = db.scalars(select(ShUpdate).where(ShUpdate.task_id == task.id).order_by(ShUpdate.created_at)).all()
+    up_t = [(f"At {fmt_ts(u.created_at, short=True)}\nby {u.created_by}", u.body) for u in ups]
+    up_h = [(f"At {_h.escape(fmt_ts(u.created_at, short=True))}<br>by {_h.escape(u.created_by)}", _cell(u.body))
+            for u in ups]
+    tt = [(("Field", "Value"), field_rows(task, False))] + ([(("Update", "Value"), up_t)] if up_t else [])
+    th = [(("Field", "Value"), field_rows(task, True))] + ([(("Update", "Value"), up_h)] if up_h else [])
+    _send(db, "completed", task, _people(task), f"{task.taskid}: completed", f"Marked completed by {by}.", tt, th)
+
+
+def reminder(db: Session, task: ShTask) -> None:
+    rows = [("Taskid", task.taskid), ("Agenda", task.agenda), ("Stakeholder", task.stakeholder),
+            ("Start Time", fmt_dt(task.start_at)), ("Deadline", fmt_d(task.deadline)),
+            ("Priority Matrix", MATRIX.get(task.matrix, ""))]
+    _send(db, "reminder", task, _mailable(task.lead.email if task.lead else ""), f"Reminder: {task.taskid}", "",
+          [(("Reminder", ""), rows)], [(("Reminder", ""), [(k, _cell(v)) for k, v in rows])])
+
+
+def digest_html(title: str, tasks: list[ShTask], url: str) -> tuple[str, str]:
+    cols = ("Taskid", "Stakeholder", "Agenda", "Status", "Priority", "Lead", "Start", "Deadline")
+    th = "".join(f'<th style="{CSS_TH}">{c}</th>' for c in cols)
+    rows_h, rows_t = [], []
+    for t in tasks:
+        vals = (t.taskid, t.stakeholder, t.agenda, STATUSES.get(t.status, t.status), MATRIX.get(t.matrix, ""),
+                value_text(t, "lead"), fmt_dt(t.start_at), fmt_d(t.deadline))
+        rows_h.append("<tr>" + "".join(f'<td style="{CSS_TD}">' + (
+            f'<a href="{_h.escape(config.public_url)}/shutro/tasks/{t.id}">{_cell(v)}</a>' if i == 0 else _cell(v))
+            + "</td>" for i, v in enumerate(vals)) + "</tr>")
+        rows_t.append(" | ".join(vals))
+    body_h = (f'<div style="font:14px Arial,Helvetica,sans-serif"><h2 style="font-size:18px">{_h.escape(title)}</h2>'
+              f'<p style="color:#57606a">{len(tasks)} task(s)</p><table style="{CSS_TABLE};max-width:1200px">'
+              f'<tr>{th}</tr>{"".join(rows_h)}</table><p><a href="{_h.escape(url)}">Open Baak Shutro</a></p></div>')
+    body_t = f"{title}\n{len(tasks)} task(s)\n\n" + " | ".join(cols) + "\n" + "\n".join(rows_t) + f"\n\n{url}"
+    return body_t, body_h
+
+
+def user_by_id(db: Session, uid) -> User | None:
+    return db.get(User, uid) if uid else None
