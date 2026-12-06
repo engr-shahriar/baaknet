@@ -11,6 +11,8 @@ ADDED_COLUMNS = {
     # table: {column: DDL type + default}
     "email_outbox": {
         "html": "MEDIUMTEXT NULL",            # 3.22.0: an email's own HTML part
+        "cc_addrs": "TEXT NULL",              # 3.23.0
+        "bcc_addrs": "TEXT NULL",             # 3.23.0
     },
     "br_script_runs": {
         "email_mode": "VARCHAR(16) NOT NULL DEFAULT 'all'",   # 3.22.0: all | host | compare

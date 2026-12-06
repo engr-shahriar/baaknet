@@ -99,6 +99,22 @@ if "boraddo" in config.installed_modules:
         {"section": "boraddo", "label": "API sources", "url": "/boraddo/api", "perm": "boraddo.settings", "icon": "cloud-download"},
     ])
 
+# ---- Module 4: Baak Shutro (installed when BAAKNET_MODULES contains "shutro"), 3.23.0
+if "shutro" in config.installed_modules:
+    from .modules.shutro import admin as shutro_admin
+    from .modules.shutro import routes as shutro_routes
+    app.include_router(shutro_routes.router, dependencies=_gate("shutro"))
+    app.include_router(shutro_admin.router, dependencies=_gate("shutro"))
+    _SH_ALL = ["shutro.view", "shutro.create", "shutro.edit", "shutro.delete", "shutro.update", "shutro.stakeholders",
+               "shutro.settings"]
+    NAV.extend([
+        {"section": "shutro", "label": "My dashboard", "url": "/shutro", "perm_any": _SH_ALL, "icon": "kanban"},
+        {"section": "shutro", "label": "New task", "url": "/shutro/tasks/new", "perm": "shutro.create", "icon": "plus-square"},
+        {"section": "shutro", "label": "Eisenhower matrix", "url": "/shutro/matrix", "perm_any": _SH_ALL, "icon": "grid-fill"},
+        {"section": "shutro", "label": "Stakeholders", "url": "/shutro/stakeholders", "perm_any": _SH_ALL, "icon": "people"},
+        {"section": "shutro", "label": "Emails & schedules", "url": "/shutro/settings", "perm": "shutro.settings", "icon": "envelope-paper"},
+    ])
+
 # ---- Administration (common to every module)
 NAV.extend([
     {"section": "admin", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},

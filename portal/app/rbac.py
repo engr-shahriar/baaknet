@@ -36,6 +36,7 @@ MODULES: dict[str, dict] = {
     "ruddho": {"title": "Baak Songjom", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
     "sutra": {"title": "Baakkalap", "subtitle": "Accessing Remote Host", "icon": "terminal"},
     "boraddo": {"title": "Baak Boraddo", "subtitle": "Search, Book, Allot", "icon": "telephone-plus"},
+    "shutro": {"title": "Baak Shutro", "subtitle": "Agile Task, Ticket & Workflow Tracker", "icon": "kanban"},
     "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},
 }
 
@@ -57,6 +58,17 @@ PERMISSIONS.update({
     "boraddo.import": ("boraddo", "Import numbers from CSV (creates a change request)"),
     "boraddo.approve": ("boraddo", "Approve / reject any number change request (besides the approvers set in Baak Boraddo settings)"),
     "boraddo.settings": ("boraddo", "Manage number prefixes, approvers and Baak Boraddo settings"),
+})
+
+# Module 4: Baak Shutro (3.23.0)
+PERMISSIONS.update({
+    "shutro.view": ("shutro", "See every task, the dashboard, the Eisenhower matrix and the task history"),
+    "shutro.create": ("shutro", "Add tasks (and edit / delete the tasks they created or lead)"),
+    "shutro.edit": ("shutro", "Edit any task: fields, lead, status, priority (drag and drop on the boards too)"),
+    "shutro.delete": ("shutro", "Delete any task"),
+    "shutro.update": ("shutro", "Add updates to any task, and edit / delete any update"),
+    "shutro.stakeholders": ("shutro", "Stakeholder Management: add / edit / import stakeholders, API / curl sources"),
+    "shutro.settings": ("shutro", "Baak Shutro email settings (per event on / off, cc, bcc) and scheduled task-list emails"),
 })
 
 
@@ -85,6 +97,11 @@ DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
                             ["boraddo.view", "boraddo.request", "boraddo.import"]),
     "Number Approver": ("Baak Boraddo: approve or reject number change requests (default approver role)",
                         ["boraddo.view", "boraddo.approve"]),
+    "Task User": ("Baak Shutro: see all tasks, add tasks, edit own tasks, add updates",
+                  ["shutro.view", "shutro.create", "shutro.update"]),
+    "Task Manager": ("Baak Shutro: everything on tasks and stakeholders",
+                     ["shutro.view", "shutro.create", "shutro.edit", "shutro.delete", "shutro.update",
+                      "shutro.stakeholders"]),
 }
 
 
@@ -130,6 +147,11 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {"ruddho.geoip.manage"})
         set_setting(db, "roles_upgraded_v321", "true")
+    if get_setting(db, "roles_upgraded_v323") != "true":  # v3.23: the built-in Admin role also gets Baak Shutro, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "shutro"})
+        set_setting(db, "roles_upgraded_v323", "true")
     db.commit()
 
 
