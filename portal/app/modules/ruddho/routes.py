@@ -224,7 +224,8 @@ async def host_duplicate(hid: int, request: Request, user: User = Depends(requir
         return back(f"/ruddho/hosts/{hid}")
     host = Host(name=name, ip=ip, description=src.description, created_by=user.email,
                 baseline_drop=src.baseline_drop, base_established=src.base_established,
-                base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True, base_top=src.base_top)
+                base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True, base_top=src.base_top,
+                base_docker=src.base_docker, base_docker_open=src.base_docker_open)
     host.groups = list(src.groups)
     for a in sorted(src.assignments, key=lambda x: (x.position, x.id)):
         host.assignments.append(HostProfile(profile=a.profile, position=a.position, enabled=a.enabled,
@@ -293,6 +294,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "preview": preview_commands(host),
         "base": _bl().load(host), "base_text": _bl().text, "base_labels": _bl().LABELS,
         "base_rules_ok": _agent_at_least(host, _bl().BASE_RULES_AGENT_MIN),
+        "docker_ok": _agent_at_least(host, _bl().DOCKER_AGENT_MIN),
         "ssh_ok": ssh_allowed(host),
         "chain_name": chain_name, "acc": acc,
         "can_manage": acc.can_manage_host(host),
@@ -888,19 +890,34 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
         host.baseline_drop = "off"
     if "base_top_switch" in data:                                      # 3.23.1: BR_BASE_TOP_IN switch
         host.base_top = data.get("base_top") == "on"
+    if "base_docker_switch" in data:                                   # 3.25.0: Docker guard
+        try:
+            ports = _bl().parse_open_ports(str(data.get("base_docker_open", "")))
+        except RuleError as exc:
+            flash(request, str(exc), "danger")
+            return back(f"/ruddho/hosts/{hid}")
+        host.base_docker = data.get("base_docker") == "on"
+        host.base_docker_open = _bl().open_ports_text(ports)
     if "base_flags" in data:   # forms before 3.23.2 (the rules table switches them since)
         host.base_established = data.get("base_established") == "on"
         host.base_loopback = data.get("base_loopback") == "on"
         host.base_icmp = data.get("base_icmp") == "on"
     host.base_portal = True  # always on: the agent must keep reaching the portal
-    bump_host(host, user, f"baseline: BR_BASE_TOP_IN {'on' if host.base_top else 'off'}, default DROP "
+    bump_host(host, user, f"baseline: BR_BASE_TOP_IN {'on' if host.base_top else 'off'}, Docker guard "
+                          f"{'on (open: ' + (host.base_docker_open or 'none') + ')' if host.base_docker else 'off'}, default DROP "
                           f"{host.baseline_drop}, established {host.base_established}, "
                           f"loopback {host.base_loopback}, icmp {host.base_icmp}")
     log(db, request, user, "host.baseline", host.name,
-        f"top={host.base_top} drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} "
+        f"top={host.base_top} docker={host.base_docker} open={host.base_docker_open} drop={host.baseline_drop} established={host.base_established} lo={host.base_loopback} "
         f"icmp={host.base_icmp}")
     db.commit()
     flash(request, "Baseline saved. The agent applies it on its next poll.")
+    if host.base_docker and not host.base_docker_open:
+        flash(request, "Docker guard is on with no port open to everyone: published container ports (e.g. this "
+              "portal's web port) are now reachable only from the sources your policies allow.", "warning")
+    if host.base_docker and not _agent_at_least(host, _bl().DOCKER_AGENT_MIN):
+        flash(request, "The Docker guard needs agent 1.21.0; this host's agent upgrades itself if automatic "
+              "upgrade is on, until then the switch has no effect.", "warning")
     if not host.base_top:
         flash(request, "BR_BASE_TOP_IN is off: loopback, RELATED,ESTABLISHED and ICMP are no longer accepted by "
               "Baak Songjom; your own rules (policies or another firewall) must allow them. The portal stays reachable "

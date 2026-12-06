@@ -302,7 +302,17 @@ def build_desired(host) -> dict:
         "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp),
         "top": bool(getattr(host, "base_top", True)),   # 3.23.1: False = no BR_BASE_TOP_IN (agent 1.18.0+)
         **_base_rules(host),                            # 3.23.2: rule order + custom rules (agent 1.19.0+)
+        "docker": _docker(host),                        # 3.25.0: BR_BASE_DOCKER (agent 1.21.0+, older ignore it)
         "allow_portal": True}}
+
+
+def _docker(host) -> dict:
+    from .baseline import parse_open_ports
+    try:
+        ports = parse_open_ports(getattr(host, "base_docker_open", "") or "")
+    except Exception:  # noqa: BLE001 - stored text was validated on save
+        ports = []
+    return {"on": bool(getattr(host, "base_docker", False)), "open": ports}
 
 
 def _base_rules(host) -> dict:
@@ -541,6 +551,23 @@ def expected_save(host, desired: dict | None = None) -> str:
         f["decl"].append(f":{BASE_TOP} - [0:0]")
         body["filter"][0:0] = [f"-A {BASE_TOP} {x}" for x in portal_in]
         f["rules"].insert(0, f"-A INPUT -j {BASE_TOP}")
+    dk = b.get("docker") or {}
+    if dk.get("on"):   # 3.25.0: BR_BASE_DOCKER first in DOCKER-USER (agent 1.21.0+)
+        g = '-m comment --comment "Baak Songjom Docker guard" -j RETURN'
+        f["decl"].append(":BR_BASE_DOCKER - [0:0]")
+        if not any(d.startswith(":DOCKER-USER ") for d in f["decl"]):
+            f["decl"].append(":DOCKER-USER - [0:0]")
+        lines = [f"-m conntrack --ctstate RELATED,ESTABLISHED {g}", f"-m conntrack ! --ctstate DNAT {g}",
+                 f"-i docker0 {g}", f"-i br-+ {g}"]
+        lines += [f'-p {i["protocol"]} -m conntrack --ctorigdstport {i["port"]} -m comment --comment '
+                  f'"Baak Songjom Docker port open to everyone" -j ACCEPT' for i in dk.get("open") or []]
+        lines += portal_in
+        lines += [base_line(r) for r in (b.get("top_rules") or []) if r.get("kind") == "custom"]
+        lines += [f"-j {c['name']}" for c in desired.get("chains", []) if c["table"] == "filter" and c["parent"] == "INPUT"]
+        lines.append('-m comment --comment "Baak Songjom Docker default DROP" -j DROP')
+        body["filter"].extend(f"-A BR_BASE_DOCKER {x}" for x in lines)
+        first = next((i for i, r in enumerate(f["rules"]) if r.split()[1] == "DOCKER-USER"), len(f["rules"]))
+        f["rules"].insert(first, "-A DOCKER-USER -j BR_BASE_DOCKER")
     out = head[:]
     for name in order:
         t = tables[name]

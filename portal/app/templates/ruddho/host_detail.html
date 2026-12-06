@@ -155,6 +155,17 @@ The agent keeps the last approved rules until it is approved. The policy list be
     </select></div>
     <div class="small text-secondary mt-1" id="bEndOff" {% if host.baseline_drop != 'off' %}hidden{% endif %}>Off: no default DROP from Baak Songjom; leave the INPUT policy / DROP to another firewall.</div>
   </div></div>
+  <div class="col-12"><div class="border rounded p-2">
+    <input type="hidden" name="base_docker_switch" value="1">
+    <div class="form-check form-switch mb-1"><input class="form-check-input" type="checkbox" role="switch" name="base_docker" id="bDocker" {% if host.base_docker %}checked{% endif %} {% if not can_manage %}disabled{% endif %}>
+      <label class="form-check-label fw-semibold" for="bDocker"><code>BR_BASE_DOCKER</code>: Docker guard (first in <code>DOCKER-USER</code>)</label></div>
+    <div class="small text-secondary ms-4">Ports published by Docker containers bypass INPUT, so without this every published port is open to the whole internet.
+      When on, a published port is reached only by the portal, the sources your <code>BR_BASE_TOP_IN</code> own rules and INPUT policies accept, and the ports below.
+      Note: a policy rule with a destination port matches the <i>container</i> port (e.g. 8080 for <code>14135:8080</code>); source-only rules work as usual.
+      {% if not docker_ok %}<span class="text-warning-emphasis">Needs agent 1.21.0 (this host runs {{ host.agent_version or 'no agent yet' }}).</span>{% endif %}</div>
+    <div class="row g-2 ms-3 mt-1"><div class="col-md-6"><label class="form-label small mb-0">Open to everyone (host ports, e.g. the portal's <code>14135/tcp</code>)</label>
+      <input name="base_docker_open" class="form-control form-control-sm" value="{{ host.base_docker_open or '' }}" placeholder="14135/tcp, 443/tcp, 5060/udp" {% if not can_manage %}disabled{% endif %}></div></div>
+  </div></div>
   <div class="col-12 text-end">{% if can_manage %}<button class="btn btn-outline-primary">Save baseline</button>{% endif %}</div>
 </form>
 <script>(function(){const f=document.getElementById('baseForm');if(!f)return;

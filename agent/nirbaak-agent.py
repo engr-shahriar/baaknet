@@ -44,7 +44,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.20.0"
+VERSION = "1.21.0"
+# 1.21.0: baseline "docker": chain BR_BASE_DOCKER first in DOCKER-USER - Docker-published ports are reached only by
+#         the sources the INPUT policies / BR_BASE_TOP_IN own rules allow, plus the ports open to everyone.
 # 1.20.0: rule action "target" ACCEPT / DROP / REJECT / RETURN in policies and baseline; own rules in BR_BASE_TOP_OUT.
 # 1.19.0: baseline "top_rules" / "end_rules": order, on / off and own rules of BR_BASE_TOP_IN / BR_BASE_END_IN.
 # 1.18.0: baseline "top": false = no BR_BASE_TOP_IN; the portal is then accepted in BR_BASE_END_IN before its DROP.
@@ -500,6 +502,9 @@ def validate_desired(desired):
                 rules.append(rule_args(r, parent, cc))
         chains.append({"table": table, "parent": parent, "name": name, "rules": rules})
     chains.extend(baseline_chains((desired or {}).get("baseline") or {}))
+    dk = docker_chain((desired or {}).get("baseline") or {}, chains)
+    if dk:
+        chains.append(dk)
     return chains
 
 
@@ -604,6 +609,7 @@ RULE_TARGETS = ("ACCEPT", "DROP", "REJECT", "RETURN")
 
 
 BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
+BASE_DOCKER, DOCKER_USER = "BR_BASE_DOCKER", "DOCKER-USER"
 PORTAL = {"host": "", "port": 443}
 
 
@@ -683,6 +689,37 @@ def baseline_chains(b):
     return out
 
 
+def docker_chain(b, chains):
+    """1.21.0: Docker publishes container ports through nat PREROUTING + filter FORWARD, so INPUT (and so every
+    policy) never sees them and a published port is open to the world. BR_BASE_DOCKER, first in DOCKER-USER,
+    lets through only: replies, traffic that was not DNAT-ed to a container (routing, container to container),
+    traffic coming out of the Docker bridges, the portal, the ports open to everyone (original host port before
+    DNAT) and whatever the BR_BASE_TOP_IN own rules or the INPUT policy chains accept; everything else that was
+    DNAT-ed to a container is dropped. Policy rules with a destination port match the CONTAINER port."""
+    d = b.get("docker")
+    if not isinstance(d, dict) or not d.get("on"):
+        return None
+    tag = ["-m", "comment", "--comment", "Baak Songjom Docker guard"]
+    rules = [["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "RETURN"],
+             ["-m", "conntrack", "!", "--ctstate", "DNAT"] + tag + ["-j", "RETURN"],
+             ["-i", "docker0"] + tag + ["-j", "RETURN"],
+             ["-i", "br-+"] + tag + ["-j", "RETURN"]]
+    for item in d.get("open") or []:
+        proto, port = str(item.get("protocol", "tcp")), str(item.get("port", ""))
+        if proto not in ("tcp", "udp") or not re.match(r"^\d{1,5}(:\d{1,5})?$", port):
+            raise ValueError("bad open Docker port %r" % (item,))
+        rules.append(["-p", proto, "-m", "conntrack", "--ctorigdstport", port, "-m", "comment", "--comment",
+                      "Baak Songjom Docker port open to everyone", "-j", "ACCEPT"])
+    for ip in resolve_portal()[0]:
+        rules.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"], "-j", "ACCEPT"])
+    top_rules = b.get("top_rules") if isinstance(b.get("top_rules"), list) else []
+    rules.extend(base_rule_args(r, {}, "FORWARD") for r in top_rules if r.get("kind") == "custom")
+    rules.extend(["-j", c["name"]] for c in chains if c["table"] == "filter" and c["parent"] == "INPUT"
+                 and c.get("position") not in ("top", "end"))
+    rules.append(["-m", "comment", "--comment", "Baak Songjom Docker default DROP", "-j", "DROP"])
+    return {"table": "filter", "parent": DOCKER_USER, "name": BASE_DOCKER, "rules": rules, "position": "top"}
+
+
 def base_rule_args(r, builtin, parent="INPUT"):
     """1.19.0: one baseline rule from the portal: a built-in kind, or an own rule validated like a policy rule."""
     kind = r.get("kind")
@@ -698,7 +735,7 @@ def restore_quote(arg):
 
 
 def remove_jumps(table, name):
-    for parent in TABLE_CHAINS[table]:
+    for parent in TABLE_CHAINS[table] + ([DOCKER_USER] if table == "filter" else []):
         out = ipt(table, "-S", parent, check=False).stdout
         for line in out.splitlines():
             if re.search(r"\s-[jg]\s+%s(\s|$)" % re.escape(name), line):
@@ -797,6 +834,10 @@ def apply_chains(chains):
         chains = [c for c in chains if not c.get("conditional")]
     if any(c["name"] == BASE_END for c in chains):   # 1.18.0: the portal is accepted in BR_BASE_END_IN instead
         chains = [c for c in chains if not c.get("fallback")]
+    if any(c["parent"] == DOCKER_USER for c in chains):
+        # 1.21.0: Docker keeps an existing DOCKER-USER (and hooks it into FORWARD when it starts), so creating it
+        # here is safe also before Docker runs
+        ipt("filter", "-N", DOCKER_USER, check=False)
     by_table = {}
     for c in chains:
         by_table.setdefault(c["table"], []).append(c)

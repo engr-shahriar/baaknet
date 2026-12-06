@@ -114,7 +114,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         hosts = []
         for h in db.scalars(select(Host).order_by(Host.name)):
             row = {k: getattr(h, k) for k in ("name", "ip", "description", "agent_id", "baseline_drop",
-                                               "base_established", "base_loopback", "base_icmp", "base_top", "base_rules_json", "desired_revision",
+                                               "base_established", "base_loopback", "base_icmp", "base_top", "base_docker", "base_docker_open", "base_rules_json", "desired_revision",
                                                "hostname", "os_info", "agent_version", "created_by")}
             row["created_at"] = _ts(h.created_at)
             row["enrolled_at"] = _ts(h.enrolled_at)
@@ -463,10 +463,11 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 c += 1
             else:
                 u += 1
-            for k in ("ip", "description", "baseline_drop", "hostname", "os_info", "agent_version", "base_rules_json"):
+            for k in ("ip", "description", "baseline_drop", "hostname", "os_info", "agent_version", "base_rules_json",
+                      "base_docker_open"):
                 if r.get(k) is not None:
                     setattr(h, k, r[k])
-            for k in ("base_established", "base_loopback", "base_icmp", "base_top"):
+            for k in ("base_established", "base_loopback", "base_icmp", "base_top", "base_docker"):
                 if k in r:
                     setattr(h, k, bool(r[k]))
             h.base_portal = True

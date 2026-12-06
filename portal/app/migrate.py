@@ -58,6 +58,8 @@ ADDED_COLUMNS = {
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
         "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
         "base_top": "BOOLEAN NOT NULL DEFAULT 1",
+        "base_docker": "BOOLEAN NOT NULL DEFAULT 0",          # 3.25.0
+        "base_docker_open": "VARCHAR(255) NOT NULL DEFAULT ''",  # 3.25.0
         "base_rules_json": "TEXT NULL",
         "held_desired_json": "MEDIUMTEXT NULL",
         "listing_text": "MEDIUMTEXT NULL",

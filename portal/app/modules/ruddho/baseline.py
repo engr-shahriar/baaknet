@@ -24,6 +24,30 @@ CHAINS = {"top": "BR_BASE_TOP_IN", "end": "BR_BASE_END_IN", "out": "BR_BASE_TOP_
 LABELS = {"portal": "Baak SHOILI portal (always on, always first)", "loopback": "Loopback (-i lo)",
           "established": "RELATED,ESTABLISHED", "icmp": "ICMP (ping) from anywhere"}
 BASE_RULES_AGENT_MIN = (1, 20, 0)   # order 1.19.0; RETURN and BR_BASE_TOP_OUT rules 1.20.0
+DOCKER_AGENT_MIN = (1, 21, 0)       # 3.25.0: BR_BASE_DOCKER in DOCKER-USER
+
+
+def parse_open_ports(text: str) -> list[dict]:
+    """3.25.0: "14135/tcp, 443, 5060/udp, 10000:20000/udp" -> [{"protocol", "port"}] (tcp when not given)."""
+    out = []
+    for part in str(text or "").replace(";", ",").replace(" ", ",").split(","):
+        part = part.strip().lower()
+        if not part:
+            continue
+        port, _, proto = part.partition("/")
+        proto = proto or "tcp"
+        bits = port.split(":")
+        if proto not in ("tcp", "udp") or len(bits) > 2 or not all(b.isdigit() and 1 <= int(b) <= 65535 for b in bits) \
+                or (len(bits) == 2 and int(bits[0]) > int(bits[1])):
+            raise RuleError(f"Bad open port '{part}': use PORT or FROM:TO, optionally /tcp or /udp (e.g. 14135/tcp).")
+        item = {"protocol": proto, "port": ":".join(bits)}
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def open_ports_text(items: list[dict]) -> str:
+    return ", ".join(f"{i['port']}/{i['protocol']}" for i in items)
 
 
 def _new_id() -> str:
