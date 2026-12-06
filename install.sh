@@ -127,11 +127,17 @@ while [ $# -gt 0 ]; do
 done
 
 # Interactive prompt helpers (read from the terminal even though stdout is tee'd)
-ask() {  # ask VAR "Question" "default"
-  local __var="$1" __q="$2" __def="${3:-}" __ans=""
+ask() {  # ask VAR "Question" "default" [seconds]: with seconds, no answer in time = the default (3.25.1)
+  local __var="$1" __q="$2" __def="${3:-}" __t="${4:-}" __ans=""
   if [ -n "${!__var:-}" ]; then return; fi
   if [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then printf -v "$__var" '%s' "$__def"; return; fi
-  read -r -p "  $__q${__def:+ [$__def]}: " __ans < /dev/tty || true
+  if [ -n "$__t" ]; then
+    if ! read -r -t "$__t" -p "  $__q${__def:+ [$__def]} (${__t} s, then $__def): " __ans < /dev/tty; then
+      echo; echo "  (no answer within ${__t} s: $__def)"; __ans=""; ASK_TIMED_OUT=1
+    fi
+  else
+    read -r -p "  $__q${__def:+ [$__def]}: " __ans < /dev/tty || true
+  fi
   printf -v "$__var" '%s' "${__ans:-$__def}"
 }
 ask_secret() {
@@ -361,6 +367,7 @@ modules_numbers() {  # "ruddho,boraddo" -> "1,3" (default answer of the question
   echo "${out:-none}"
 }
 step "Modules"
+MODULE_WAIT="${BAAKNET_MODULE_WAIT:-5}"   # 3.25.1: seconds to answer the module question, then all modules
 CURRENT_MODULES="${BAAKNET_MODULES-ruddho,sutra,boraddo,shutro}"
 # 3.23.0: a server that ran every module of 3.22 (1,2,3) is offered module 4 too (answer 1,2,3 to leave it out)
 [ "$CURRENT_MODULES" = "ruddho,sutra,boraddo" ] && CURRENT_MODULES="ruddho,sutra,boraddo,shutro"
@@ -381,14 +388,20 @@ else
   echo "    2) Baakkalap     - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
   echo "    3) Baak Boraddo  - Search, Book, Allot (number pool booking with approval)"
   echo "    4) Baak Shutro   - Agile Task, Ticket & Workflow Tracker (tasks, updates, reminders, Eisenhower matrix)"
-  echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current / default: $(modules_label "$CURRENT_MODULES")"
+  echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current: $(modules_label "$CURRENT_MODULES")"
+  echo "    No answer within ${MODULE_WAIT}s (or just Enter) installs all modules, so the script can run unattended."
   echo "    (Installed modules can also be switched on / off later in the portal: Administration -> Settings -> Modules.)"
   while :; do
-    MOD_CHOICE=""; ask MOD_CHOICE "Modules" "$(modules_numbers "$CURRENT_MODULES")"
+    MOD_CHOICE=""; ask MOD_CHOICE "Modules" "all" "$MODULE_WAIT"
     MODULES="$(normalize_modules "$MOD_CHOICE")"
     [ "$MODULES" != "?" ] && break
     warn "Please answer numbers 1-4 (e.g. 1,2,3,4), all or none"
   done
+  # unattended (no answer in time): like -y, modules this server did not run before start switched off in the portal
+  if [ "${ASK_TIMED_OUT:-0}" = 1 ] && [ "$UPGRADE" = 1 ] && [ "$CURRENT_MODULES" != "$MODULES" ] \
+     && ! grep -q "^BAAKNET_MODULES_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null; then
+    MODULES_INITIAL="$CURRENT_MODULES"
+  fi
 fi
 if [ -n "$MODULES" ]; then ok "modules: $(modules_label "$MODULES") (+ Administration)"; else ok "Administration only (no module)"; fi
 if [ "$UPGRADE" = 1 ] && [ "$MODULES" != "$CURRENT_MODULES" ]; then
