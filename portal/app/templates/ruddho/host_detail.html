@@ -140,12 +140,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
   <div class="col-md-6"><div class="border rounded p-2 h-100">
     <div class="form-check form-switch mb-1"><input class="form-check-input" type="checkbox" role="switch" name="base_top" id="bTop" {% if host.base_top %}checked{% endif %} {% if not can_manage %}disabled{% endif %}>
       <label class="form-check-label fw-semibold" for="bTop"><code>BR_BASE_TOP_IN</code> (first in INPUT)</label></div>
-    <div id="bTopOpts" class="ms-4">
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="bPortal" checked disabled><label class="form-check-label small" for="bPortal">Always allow the Baak SHOILI portal (always on: the agent resolves the portal IP, allows it first in INPUT and opens OUTPUT to it, so it can always reach the portal)</label></div>
-    <div class="form-check"><input class="form-check-input" type="checkbox" name="base_established" id="bEst" {% if host.base_established %}checked{% endif %}><label class="form-check-label small" for="bEst">Accept <code>RELATED,ESTABLISHED</code> (replies to outgoing traffic, open sessions)</label></div>
-    <div class="form-check"><input class="form-check-input" type="checkbox" name="base_loopback" id="bLo" {% if host.base_loopback %}checked{% endif %}><label class="form-check-label small" for="bLo">Accept loopback (<code>-i lo</code>)</label></div>
-    <div class="form-check"><input class="form-check-input" type="checkbox" name="base_icmp" id="bIcmp" {% if host.base_icmp %}checked{% endif %}><label class="form-check-label small" for="bIcmp">Accept ICMP (ping) from anywhere</label></div>
-    </div>
+    <div class="small text-secondary ms-4">Portal, loopback, RELATED,ESTABLISHED, ICMP and your own rules: order and on / off in the table below.</div>
     <div class="small text-warning-emphasis mt-1" id="bTopOff" {% if host.base_top %}hidden{% endif %}><i class="bi bi-exclamation-triangle"></i> Off: no <code>BR_BASE_TOP_IN</code> on the host. Your own rules must accept loopback and <code>RELATED,ESTABLISHED</code>, or replies and local services are dropped. The portal is still let through, just before the default DROP (with no default DROP, the chain keeps only the portal rule). Needs agent 1.18.0 (older agents keep the chain).</div>
   </div></div>
   <div class="col-md-6"><div class="border rounded p-2 h-100">
@@ -161,10 +156,51 @@ The agent keeps the last approved rules until it is approved. The policy list be
 </form>
 <script>(function(){const f=document.getElementById('baseForm');if(!f)return;
 function upd(){const t=f.querySelector('#bTop').checked,e=f.querySelector('#bEnd').checked;
- f.querySelectorAll('#bTopOpts input:not(#bPortal)').forEach(x=>x.disabled=!t);f.querySelector('#bTopOff').hidden=t;
+ f.querySelector('#bTopOff').hidden=t;
  f.querySelector('#bEndOpts select').disabled=!e;f.querySelector('#bEndOff').hidden=e;}
 f.addEventListener('change',upd);upd();
 f.addEventListener('submit',()=>{f.querySelectorAll('#bTopOpts input:not(#bPortal),#bEndOpts select').forEach(x=>x.disabled=false);});})();</script>
+{% macro base_table(chain, rows, title, note) %}
+<div class="fw-semibold mt-3 mb-1"><code>{{ title }}</code> <span class="small text-secondary fw-normal">{{ note }}</span></div>
+<div class="table-responsive"><table class="table table-sm align-middle mb-1 base-rules" data-chain="{{ chain }}"><tbody>
+{% if chain == 'end' and not host.base_top %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">auto</span></td><td></td><td><code>-s &lt;portal IP&gt; -j ACCEPT</code> <span class="small">(BR_BASE_TOP_IN is off: the portal is let through first)</span></td><td></td></tr>{% endif %}
+{% for r in rows %}
+<tr class="{{ '' if r.on else 'opacity-50' }}">
+  <td class="text-nowrap" style="width:1%">{% if r.kind == 'portal' %}<span class="badge text-bg-light border" title="Always first">#1</span>{% elif can_manage %}{{ position_box('/ruddho/hosts/%d/baseline/rules/%s/move' % (host.id, r.id), loop.index, rows|length) }}{% else %}<span class="badge text-bg-light border">#{{ loop.index }}</span>{% endif %}</td>
+  <td style="width:1%">{% if r.kind == 'portal' %}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled title="Always on"></span>{% else %}<form method="post" action="/ruddho/hosts/{{ host.id }}/baseline/rules/{{ r.id }}/toggle" class="m-0">{{ csrf_field() }}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} {{ '' if can_manage else 'disabled' }} onchange="this.form.submit()" title="{{ 'Switch off' if r.on else 'Switch on' }}"></span></form>{% endif %}</td>
+  <td><code>{{ base_text(r) }}</code>{% if r.kind != 'custom' %} <span class="small text-secondary">{{ base_labels[r.kind] }}</span>{% endif %}</td>
+  <td class="text-end text-nowrap">{% if can_manage and r.kind != 'portal' %}{{ move_buttons('/ruddho/hosts/%d/baseline/rules/%s' % (host.id, r.id), loop.first or (chain == 'top' and loop.index == 2), loop.last) }}
+    {% if r.kind == 'custom' %}<button type="button" class="btn btn-outline-secondary btn-sm" title="Edit" data-base-edit='{{ r|tojson|forceescape }}' data-chain="{{ chain }}"><i class="bi bi-pencil"></i></button>
+    {{ post_button('/ruddho/hosts/%d/baseline/rules/%s/delete' % (host.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this baseline rule?', 'trash') }}{% endif %}{% endif %}</td>
+</tr>{% else %}<tr><td colspan="4" class="small text-secondary">No rule of your own yet.</td></tr>{% endfor %}
+{% if chain == 'end' %}<tr class="text-secondary"><td><span class="badge text-bg-light border">last</span></td><td></td><td><code>-j DROP</code> <span class="small">Baak Songjom default DROP (always last)</span></td><td></td></tr>{% endif %}
+</tbody></table></div>
+{% endmacro %}
+<div id="baseRules" class="mt-2">
+{% if not base_rules_ok %}<div class="alert alert-warning small py-2 mb-2">The order and your own rules here need agent <b>1.19.0</b> (this host has {{ host.agent_version or 'no agent yet' }}; agents upgrade themselves). Older agents only follow the on / off of loopback, RELATED,ESTABLISHED and ICMP.</div>{% endif %}
+{{ base_table('top', base.top, 'BR_BASE_TOP_IN', '(first in INPUT; ' ~ ('on' if host.base_top else 'switched off') ~ ')') }}
+{{ base_table('end', base.end, 'BR_BASE_END_IN', '(last in INPUT, only when the default DROP is placed; ' ~ ('on' if host.baseline_drop != 'off' else 'switched off') ~ ')') }}
+{% if can_manage %}
+<button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#baseAdd" id="baseAddBtn"><i class="bi bi-plus-lg"></i> Add a rule to a baseline chain</button>
+<div class="collapse" id="baseAdd"><form method="post" action="/ruddho/hosts/{{ host.id }}/baseline/rules" class="row g-2 align-items-end border rounded p-2 mt-2" id="baseRuleForm">{{ csrf_field() }}<input type="hidden" name="id" value="">
+  <div class="col-md-3"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm"><option value="top">BR_BASE_TOP_IN (top)</option><option value="end">BR_BASE_END_IN (before the DROP)</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Action</label><select name="target" class="form-select form-select-sm"><option>ACCEPT</option><option>DROP</option><option>REJECT</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Protocol</label><select name="protocol" class="form-select form-select-sm"><option>all</option><option>tcp</option><option>udp</option><option>icmp</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Source IP</label><input name="src" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-3"><label class="form-label small mb-1">Destination IP</label><input name="dst" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1">In interface</label><input name="in_iface" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Src port</label><input name="sport" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Dst port</label><input name="dport" class="form-control form-control-sm" placeholder="22 or 80,443"></div>
+  <div class="col-md-4"><label class="form-label small mb-1">Comment</label><input name="comment" class="form-control form-control-sm" maxlength="120" placeholder="Baak Songjom baseline"></div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100" id="baseRuleSave">Add rule</button></div>
+</form></div>
+<script>(function(){const f=document.getElementById('baseRuleForm');if(!f)return;
+document.querySelectorAll('[data-base-edit]').forEach(b=>b.addEventListener('click',()=>{const r=JSON.parse(b.dataset.baseEdit);
+ const E=f.elements;E.id.value=r.id;E.chain.value=b.dataset.chain;E.chain.disabled=true;['target','protocol','src','dst','in_iface','sport','dport','comment'].forEach(k=>{E[k].value=r[k]||(k==='target'?'ACCEPT':k==='protocol'?'all':'');});
+ document.getElementById('baseRuleSave').textContent='Save rule';bootstrap.Collapse.getOrCreateInstance(document.getElementById('baseAdd')).show();f.scrollIntoView({block:'center'});}));
+document.getElementById('baseAddBtn').addEventListener('click',()=>{f.reset();f.elements.id.value='';f.elements.chain.disabled=false;document.getElementById('baseRuleSave').textContent='Add rule';});})();</script>
+{% endif %}
+</div>
 <div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (portal IP, loopback, RELATED,ESTABLISHED, ICMP) → your whitelist policies → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
 </div></div>
 

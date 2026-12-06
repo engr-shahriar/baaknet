@@ -253,7 +253,13 @@ def build_desired(host) -> dict:
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
         "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp),
         "top": bool(getattr(host, "base_top", True)),   # 3.23.1: False = no BR_BASE_TOP_IN (agent 1.18.0+)
-        "allow_portal": True}}  # the agent must always be able to reach the portal
+        **_base_rules(host),                            # 3.23.2: rule order + custom rules (agent 1.19.0+)
+        "allow_portal": True}}
+
+
+def _base_rules(host) -> dict:
+    from .baseline import for_agent, load
+    return for_agent(load(host))  # the agent must always be able to reach the portal
 
 
 def ssh_allowed(host) -> bool:
@@ -283,24 +289,20 @@ def preview_commands(host) -> list[str]:
         for r in geo_expand(c["rules"]):
             out.append(f"iptables -t {t} -A {n} " + " ".join(render_args(r)))
         out.append(f"iptables -t {t} -I {c['parent']} -j {n}")
-    top = []
+    from .baseline import load, text
+    base = load(host)
+    portal = "-s <portal IP, resolved by the agent from the portal URL> -j ACCEPT"
     top_on = bool(getattr(host, "base_top", True))
-    if host.base_portal and top_on:
-        top.append("-s <portal IP, resolved by the agent from the portal URL> -j ACCEPT")
-    if host.base_loopback and top_on:
-        top.append("-i lo -j ACCEPT")
-    if host.base_established and top_on:
-        top.append("-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")
-    if host.base_icmp and top_on:
-        top.append("-p icmp -j ACCEPT")
+    top = [portal] + [text(r) for r in base["top"] if r.get("on") and r["kind"] != "portal"] if top_on else []
+    end_rules = [text(r) for r in base["end"] if r.get("on")]
     if not top_on:
         out.append("# BR_BASE_TOP_IN is switched off on this host (agent 1.18.0+; older agents keep it).")
         out.append("# The portal is accepted in BR_BASE_END_IN; when no BR_BASE_END_IN is placed (default DROP off, or")
         out.append("# 'auto' with INPUT dropping by itself) BR_BASE_TOP_IN stays with the portal rule only.")
         if host.baseline_drop == "off":
-            top.append("-s <portal IP, resolved by the agent from the portal URL> -j ACCEPT")
+            top = [portal]
     if top:
-        out.append("# baseline (top of INPUT)")
+        out.append("# baseline (top of INPUT), in the order of the host page")
         out.append("iptables -N BR_BASE_TOP_IN")
         out += [f"iptables -A BR_BASE_TOP_IN {x}" for x in top]
         out.append("iptables -I INPUT 1 -j BR_BASE_TOP_IN")
@@ -311,12 +313,12 @@ def preview_commands(host) -> list[str]:
     if host.baseline_drop in ("auto", "always"):
         out.append("# default DROP (last rule of INPUT)" + (
             " - unless INPUT itself already has a DROP policy / DROP rule" if host.baseline_drop == "auto" else ""))
+        out.append("iptables -N BR_BASE_END_IN")
         if not top_on:
-            out.append("iptables -N BR_BASE_END_IN && iptables -A BR_BASE_END_IN -s <portal IP> -j ACCEPT"
-                       "  # BR_BASE_TOP_IN is off: the portal is let through just before the DROP")
-            out.append("iptables -A BR_BASE_END_IN -j DROP")
-        else:
-            out.append("iptables -N BR_BASE_END_IN && iptables -A BR_BASE_END_IN -j DROP")
+            out.append("iptables -A BR_BASE_END_IN -s <portal IP> -j ACCEPT"
+                       "  # BR_BASE_TOP_IN is off: the portal is let through first")
+        out += [f"iptables -A BR_BASE_END_IN {x}" for x in end_rules]
+        out.append("iptables -A BR_BASE_END_IN -j DROP")
         out.append("iptables -A INPUT -j BR_BASE_END_IN")
     return out
 
@@ -434,14 +436,21 @@ def expected_save(host, desired: dict | None = None) -> str:
     portal_in = [re.sub(r"^-A \S+ ", "", l) for l in portal_top] or (
         ['-s <portal IP> -m comment --comment "Baak SHOILI portal" -j ACCEPT'] if no_live else [])
     top = []
+    builtin = {"loopback": f"-i lo {tag} -j ACCEPT",
+               "established": f"-m conntrack --ctstate RELATED,ESTABLISHED {tag} -j ACCEPT",
+               "icmp": f"-p icmp {tag} -j ACCEPT"}
+
+    def base_line(r: dict) -> str:   # 3.23.2: one baseline rule as iptables-save prints it
+        if r.get("kind") in builtin:
+            return builtin[r["kind"]]
+        return _save_args(dict(r, comment=r.get("comment") or "Baak Songjom baseline"))[:-len("ACCEPT")] + (
+            "REJECT --reject-with icmp-port-unreachable" if r.get("target") == "REJECT" else r.get("target", "ACCEPT"))
+
+    top_rules = b.get("top_rules")
+    if top_rules is None:   # portal before 3.23.2: fixed order from the flags
+        top_rules = [{"kind": k} for k in ("loopback", "established", "icmp") if b.get(k)]
     if top_on:
-        top = [f"-A {BASE_TOP} {x}" for x in portal_in]
-        if b.get("loopback"):
-            top.append(f"-A {BASE_TOP} -i lo {tag} -j ACCEPT")
-        if b.get("established"):
-            top.append(f"-A {BASE_TOP} -m conntrack --ctstate RELATED,ESTABLISHED {tag} -j ACCEPT")
-        if b.get("icmp"):
-            top.append(f"-A {BASE_TOP} -p icmp {tag} -j ACCEPT")
+        top = [f"-A {BASE_TOP} {x}" for x in portal_in] + [f"-A {BASE_TOP} {base_line(r)}" for r in top_rules]
     f = tbl("filter")
     body: dict[str, list[str]] = {}
     if top_on:
@@ -471,6 +480,7 @@ def expected_save(host, desired: dict | None = None) -> str:
             if not top_on:   # 3.23.1: no BR_BASE_TOP_IN -> the agent lets the portal through just before the DROP
                 body["filter"].extend(f"-A {BASE_END} {x}" for x in portal_in)
                 top_fallback = False
+            body["filter"].extend(f"-A {BASE_END} {base_line(r)}" for r in b.get("end_rules") or [])
             body["filter"].append(f'-A {BASE_END} -m comment --comment "Baak Songjom default DROP" -j DROP')
             f["rules"].append(f"-A INPUT -j {BASE_END}")
     if top_fallback:

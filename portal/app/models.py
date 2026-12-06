@@ -293,6 +293,8 @@ class Host(Base):
     base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
     base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SHOILI portal IP
     base_top: Mapped[bool] = mapped_column(Boolean, default=True)  # 3.23.1: BR_BASE_TOP_IN on / off (agent 1.18.0+)
+    # 3.23.2: order, on / off and custom rules of BR_BASE_TOP_IN / BR_BASE_END_IN (modules/ruddho/baseline.py)
+    base_rules_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     assignments: Mapped[list["HostProfile"]] = relationship(

@@ -99,6 +99,7 @@ def host_state(host: Host) -> dict:
                          "applied_at": a.applied_at.isoformat() if a.applied_at else None}
                         for a in host.assignments],
         "baseline": {"baseline_drop": host.baseline_drop, "base_top": bool(host.base_top),
+                     "base_rules_json": host.base_rules_json,
                      "base_established": bool(host.base_established),
                      "base_loopback": bool(host.base_loopback), "base_icmp": bool(host.base_icmp)},
     }

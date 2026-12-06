@@ -232,6 +232,18 @@ def _host(db, hid, acc: Access | None = None, need: str = "view") -> Host:
     return host
 
 
+def _bl():
+    from . import baseline
+    return baseline
+
+
+def _agent_at_least(host, v: tuple) -> bool:
+    try:
+        return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= v
+    except ValueError:
+        return False
+
+
 @router.get("/hosts/{hid}")
 def host_detail(hid: int, request: Request, user: User = Depends(current_user),
                 db: Session = Depends(get_db)):
@@ -247,6 +259,8 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "host": host, "available": available, "events": events, "status": host.last_status,
         "enroll_cmd": enroll_command(token) if token else None,
         "preview": preview_commands(host),
+        "base": _bl().load(host), "base_text": _bl().text, "base_labels": _bl().LABELS,
+        "base_rules_ok": _agent_at_least(host, _bl().BASE_RULES_AGENT_MIN),
         "ssh_ok": ssh_allowed(host),
         "chain_name": chain_name, "acc": acc,
         "can_manage": acc.can_manage_host(host),
@@ -841,9 +855,10 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
         host.baseline_drop = "off"
     if "base_top_switch" in data:                                      # 3.23.1: BR_BASE_TOP_IN switch
         host.base_top = data.get("base_top") == "on"
-    host.base_established = data.get("base_established") == "on"
-    host.base_loopback = data.get("base_loopback") == "on"
-    host.base_icmp = data.get("base_icmp") == "on"
+    if "base_flags" in data:   # forms before 3.23.2 (the rules table switches them since)
+        host.base_established = data.get("base_established") == "on"
+        host.base_loopback = data.get("base_loopback") == "on"
+        host.base_icmp = data.get("base_icmp") == "on"
     host.base_portal = True  # always on: the agent must keep reaching the portal
     bump_host(host, user, f"baseline: BR_BASE_TOP_IN {'on' if host.base_top else 'off'}, default DROP "
                           f"{host.baseline_drop}, established {host.base_established}, "
@@ -862,6 +877,84 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
         flash(request, "Warning: no applied policy allows SSH (tcp/22) in INPUT. Once the default DROP is "
               "active, NEW SSH sessions to this host will be dropped (open sessions stay up).", "warning")
     return back(f"/ruddho/hosts/{hid}")
+
+
+@router.post("/hosts/{hid}/baseline/rules")
+async def baseline_rule_save(hid: int, request: Request, user: User = Depends(current_user),
+                             db: Session = Depends(get_db)):
+    """3.23.2: add or edit a custom rule of BR_BASE_TOP_IN / BR_BASE_END_IN."""
+    from . import baseline as bl
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    base = bl.load(host)
+    try:
+        rule = bl.validate_custom(data)
+    except RuleError as e:
+        flash(request, str(e), "danger")
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    rid = str(data.get("id") or "")
+    chain, old = bl.find(base, rid) if rid else (None, None)
+    if rid and old is None:
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    if old is None:
+        chain = "end" if data.get("chain") == "end" else "top"
+    if chain == "top" and bl.is_catch_all(rule):
+        flash(request, "A rule that drops everything cannot go in BR_BASE_TOP_IN: it would stop every policy below it. "
+              "Use the default DROP (BR_BASE_END_IN) for that.", "danger")
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    approval_guard(request, db, host, user)
+    if old is not None and old["kind"] == "custom":
+        old.update(rule)
+        what = "edit"
+    elif old is None:
+        rule.update(id=bl._new_id(), on=True)
+        base[chain].append(rule)
+        what = "add"
+    else:
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    bl.save(host, base)
+    name = "BR_BASE_TOP_IN" if chain == "top" else "BR_BASE_END_IN"
+    bump_host(host, user, f"baseline: {what} rule in {name}: {bl.text(rule)}")
+    log(db, request, user, f"host.baseline_rule_{what}", host.name, f"{name}: {bl.text(rule)}")
+    db.commit()
+    flash(request, f"Rule {'added to' if what == 'add' else 'changed in'} {name}. The agent applies it on its next poll"
+          " (agent 1.19.0+).")
+    return back(f"/ruddho/hosts/{hid}#baseRules")
+
+
+@router.post("/hosts/{hid}/baseline/rules/{rid}/{action}")
+async def baseline_rule_action(hid: int, rid: str, action: str, request: Request, user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    """3.23.2: on / off, delete and move (top, up, down, bottom, position) of a baseline rule."""
+    from . import baseline as bl
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    base = bl.load(host)
+    chain, r = bl.find(base, rid)
+    if r is None or action not in ("toggle", "delete") + MOVE_ACTIONS or r["kind"] == "portal":
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    if action == "delete" and r["kind"] != "custom":
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    before = base[chain].index(r)
+    if action in MOVE_ACTIONS:
+        bl.move(base, chain, r, action, data.get("to"))
+        if base[chain].index(r) == before:
+            return back(f"/ruddho/hosts/{hid}#baseRules")
+    approval_guard(request, db, host, user)
+    name = "BR_BASE_TOP_IN" if chain == "top" else "BR_BASE_END_IN"
+    if action == "toggle":
+        r["on"] = not r.get("on")
+        what = f"{'enable' if r['on'] else 'disable'} rule"
+    elif action == "delete":
+        base[chain].remove(r)
+        what = "delete rule"
+    else:
+        what = f"move rule to position {base[chain].index(r) + 1}"
+    bl.save(host, base)
+    bump_host(host, user, f"baseline: {what} in {name}: {bl.text(r)}")
+    log(db, request, user, "host.baseline_rule", host.name, f"{what} in {name}: {bl.text(r)}")
+    db.commit()
+    return back(f"/ruddho/hosts/{hid}#baseRules")
 
 
 @router.post("/hosts/{hid}/resync")

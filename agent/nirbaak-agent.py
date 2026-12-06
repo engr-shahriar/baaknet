@@ -44,7 +44,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
+# 1.19.0: baseline "top_rules" / "end_rules": order, on / off and own rules of BR_BASE_TOP_IN / BR_BASE_END_IN.
 # 1.18.0: baseline "top": false = no BR_BASE_TOP_IN; the portal is then accepted in BR_BASE_END_IN before its DROP.
 # 1.17.0: the agent is "NirBAAK-agent" (service), /opt/nirbaak, /etc/nirbaak, /var/lib/nirbaak. A copy still running
 # from the old place (/opt/baakruddho, service baakruddho-agent) uses the old paths and moves itself (rename_service).
@@ -643,14 +644,16 @@ def baseline_chains(b):
         for ip in portal_ips:
             portal_in.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"],
                               "-j", "ACCEPT"])
+    builtin = {"loopback": ["-i", "lo"] + tag + ["-j", "ACCEPT"],
+               "established": ["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"],
+               "icmp": ["-p", "icmp"] + tag + ["-j", "ACCEPT"]}
+    top_rules = b.get("top_rules")
+    if not isinstance(top_rules, list):   # portal before 3.23.2: fixed order from the flags
+        top_rules = [{"kind": k} for k in ("loopback", "established", "icmp") if b.get(k)]
+    end_rules = b.get("end_rules") if isinstance(b.get("end_rules"), list) else []
     if top_on:
-        top.extend(portal_in)
-        if b.get("loopback"):
-            top.append(["-i", "lo"] + tag + ["-j", "ACCEPT"])
-        if b.get("established"):
-            top.append(["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"])
-        if b.get("icmp"):
-            top.append(["-p", "icmp"] + tag + ["-j", "ACCEPT"])
+        top.extend(portal_in)   # the portal is always the first rule
+        top.extend(base_rule_args(r, builtin) for r in top_rules)
     if top:
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": top, "position": "top"})
     elif not top_on and portal_in:
@@ -666,9 +669,23 @@ def baseline_chains(b):
     if mode in ("auto", "always"):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",
                     "conditional": mode == "auto",
-                    "rules": ([] if top_on else portal_in)
+                    "rules": ([] if top_on else portal_in) + [base_rule_args(r, builtin) for r in end_rules]
                     + [["-m", "comment", "--comment", "Baak Songjom default DROP", "-j", "DROP"]]})
     return out
+
+
+def base_rule_args(r, builtin):
+    """1.19.0: one baseline rule from the portal: a built-in kind, or an own rule validated like a policy rule."""
+    kind = r.get("kind")
+    if kind in builtin:
+        return list(builtin[kind])
+    if kind != "custom":
+        raise ValueError("bad baseline rule kind %r" % kind)
+    target = r.get("target", "ACCEPT")
+    if target not in ("ACCEPT", "DROP", "REJECT"):
+        raise ValueError("bad baseline target %r" % target)
+    args = rule_args(dict(r, out_iface="", comment=r.get("comment") or "Baak Songjom baseline"), "INPUT")
+    return args[:-1] + [target]
 
 
 def restore_quote(arg):
