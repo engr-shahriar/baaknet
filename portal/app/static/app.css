@@ -261,3 +261,11 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .sh-quad-body { flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .4rem; align-content: start; }
 .sh-quad-body .sh-card { margin-bottom: 0 !important; }
 @media (max-width: 768px) { .sh-matrix { grid-template-columns: 1fr; } .sh-axis-top, .sh-axis-side { display: none; } .sh-quad { grid-column: 1 !important; } }
+
+/* 3.26.0: vector বাক mark (templates/_brand.html), style of Baak BAComm */
+.nb-mark { height: 100%; width: auto; display: block; }
+.nb-mark .cc-wv, .about-logo .cc-wv { transform-box: fill-box; transform-origin: center; animation: nbpulse 1.6s ease-in-out infinite; }
+.nb-mark .cc-wv2, .nb-mark .cc-wv9 { animation-delay: .15s; } .nb-mark .cc-wv3, .nb-mark .cc-wv8 { animation-delay: .3s; }
+.nb-mark .cc-wv4, .nb-mark .cc-wv7 { animation-delay: .45s; } .nb-mark .cc-wv5, .nb-mark .cc-wv6 { animation-delay: .6s; }
+@media (prefers-reduced-motion: reduce) { .nb-mark .cc-wv { animation: none; } }
+.nb-title { font-family: Inter, system-ui, sans-serif; }

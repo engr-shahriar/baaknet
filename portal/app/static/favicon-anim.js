@@ -9,7 +9,7 @@
   // bar heights as on the login logo (38/72/100/66/34 %), mirrored on the right; full icon height
   var LEFT = [0.38, 0.72, 1.0], RIGHT = [1.0, 0.66, 0.34], BW = 3, GAP = 1.2, SPAN = 3 * BW + 2 * GAP;
   var glyph = null, link = null;
-  fetch('/static/favicon.svg?v=4').then(function (r) { return r.text(); }).then(function (svg) {
+  fetch('/static/favicon.svg?v=5').then(function (r) { return r.text(); }).then(function (svg) {
     var m = svg.match(/ d="([^"]+)"/); if (!m) return;
     glyph = new Path2D(m[1]);
     document.querySelectorAll('link[rel~="icon"]').forEach(function (l) { l.parentNode.removeChild(l); });
@@ -37,10 +37,11 @@
     x.clearRect(0, 0, S, S);
     bars(0.5, LEFT, t, 0);
     bars(S - 0.5 - SPAN, RIGHT, t, 3);
-    // glyph (1727 x 707 units) fills the middle, stretched in height so it reads at 16 px
-    var w = S - 2 * SPAN - 2, sx = w / 1727, sy = sx * 2.4;
+    // 3.26.0: the vector বাক glyph of the logo (x 14..1471, y 14..922 units) fills the middle,
+    // stretched in height so it reads at 16 px
+    var w = S - 2 * SPAN - 2, sx = w / 1457, sy = sx * 1.8;
     x.fillStyle = RED;
-    x.save(); x.translate((S - w) / 2, 32 - 707 * sy / 2); x.scale(sx, sy); x.fill(glyph); x.restore();
+    x.save(); x.translate((S - w) / 2 - 14.4 * sx, 32 - 468 * sy); x.scale(sx, sy); x.fill(glyph, 'evenodd'); x.restore();
     link.href = c.toDataURL('image/png');
   }
 })();

@@ -108,3 +108,14 @@ footer { margin-top: 26px; font-family: var(--mono); font-size: 12px; color: #a0
 }
 .brand-foot .chips .hl { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 480px) { .logo-row { zoom: .72; } .brand { padding: 18px; } .logo-tag, .project-of { white-space: normal; } }
+
+/* 3.26.0: vector logo (templates/_brand.html), style of Baak BAComm */
+.logo { padding: 24px 20px; border-color: #334155; border-radius: 16px; }
+.logo-svg { display: block; width: 100%; height: auto; }
+.logo-svg a:hover text { fill: #ffffff; text-decoration: underline; }
+.cc-wv { transform-box: fill-box; transform-origin: center; animation: pulse 1.6s ease-in-out infinite; }
+.cc-wv2, .cc-wv9 { animation-delay: .15s; } .cc-wv3, .cc-wv8 { animation-delay: .3s; }
+.cc-wv4, .cc-wv7 { animation-delay: .45s; } .cc-wv5, .cc-wv6 { animation-delay: .6s; }
+@media (prefers-reduced-motion: reduce) { .cc-wv { animation: none; } }
+.brand-foot .quote { color: #fff; font-weight: 600; font-size: 16px; line-height: 1.625; margin: 32px 0 20px; }
+@media (max-width: 640px) { .brand-foot .quote { font-size: 14px; } }
