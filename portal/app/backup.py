@@ -106,8 +106,8 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
             "updated_by": p.updated_by, "updated_at": _ts(p.updated_at),
             "rules": [{"table": r.table_name, "chain": r.chain, "src": r.src, "sport": r.sport, "dst": r.dst,
                        "protocol": r.protocol, "dport": r.dport, "in_iface": r.in_iface, "out_iface": r.out_iface,
-                       "date": _ts(r.rule_date), "reference": r.reference,
-                       "created_by": r.created_by} for r in p.rules],
+                       "date": _ts(r.rule_date), "reference": r.reference, "src_geo": r.src_geo or "",
+                       "target": r.target or "ACCEPT", "created_by": r.created_by} for r in p.rules],
             "editors": [{"kind": e.kind, "value": e.value} for e in p.editors],
         } for p in db.scalars(select(Profile).order_by(Profile.name))]
     if "hosts" in sections:
@@ -430,7 +430,8 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                                           "dst": rr.get("dst", ""), "protocol": rr.get("protocol", "tcp"),
                                           "dport": rr.get("dport", ""), "in_iface": rr.get("in_iface", ""),
                                           "out_iface": rr.get("out_iface", ""), "rule_date": rr.get("date", ""),
-                                          "reference": rr.get("reference", "")})
+                                          "reference": rr.get("reference", ""), "src_geo": rr.get("src_geo", ""),
+                                          "target": rr.get("target", "ACCEPT")})
                 except RuleError as exc:
                     rep.warn(f"policy {r['name']} rule {i}: {exc}")
                     continue

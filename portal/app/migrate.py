@@ -42,6 +42,7 @@ ADDED_COLUMNS = {
         "in_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
         "out_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
         "src_geo": "VARCHAR(120) NOT NULL DEFAULT ''",   # 3.21.0 GeoIP
+        "target": "VARCHAR(8) NOT NULL DEFAULT 'ACCEPT'",   # 3.24.0 rule action
     },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",

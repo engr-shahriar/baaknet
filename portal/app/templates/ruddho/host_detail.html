@@ -48,6 +48,9 @@
 The agent keeps the last approved rules until it is approved. The policy list below already shows the requested state.</div>
 <a class="btn btn-sm btn-dark" href="/ruddho/approvals/{{ change_req.id }}">{{ 'Review / submit' if change_req.status == 'draft' else 'Open request' }}</a></div>
 {% endif %}
+{% if target_held %}
+<div class="alert alert-warning small"><i class="bi bi-exclamation-triangle"></i> Not applied on this host yet: <b>{{ target_held|join(', ') }}</b>. These policies have DROP / REJECT / RETURN rules, which need agent 1.20.0 (this host has {{ host.agent_version }}; agents upgrade themselves). An older agent would treat them as ACCEPT, so the portal holds those policies back until then.</div>
+{% endif %}
 {% if iface_skipped %}
 <div class="alert alert-warning small"><i class="bi bi-exclamation-triangle"></i> {{ iface_skipped }} rule(s) with an in/out interface are <b>not applied</b> on this host: its agent is {{ host.agent_version }}, interface rules need agent 1.7.0 or newer. Upgrade the agent (README §9).</div>
 {% endif %}
@@ -163,6 +166,7 @@ f.addEventListener('submit',()=>{f.querySelectorAll('#bTopOpts input:not(#bPorta
 {% macro base_table(chain, rows, title, note) %}
 <div class="fw-semibold mt-3 mb-1"><code>{{ title }}</code> <span class="small text-secondary fw-normal">{{ note }}</span></div>
 <div class="table-responsive"><table class="table table-sm align-middle mb-1 base-rules" data-chain="{{ chain }}"><tbody>
+{% if chain == 'out' %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">first</span></td><td><span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled title="Always on"></span></td><td><code>-d &lt;portal IP&gt; -p tcp --dport &lt;portal port&gt; -j ACCEPT</code> <span class="small">Baak SHOILI portal (always on, always first)</span></td><td></td></tr>{% endif %}
 {% if chain == 'end' and not host.base_top %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">auto</span></td><td></td><td><code>-s &lt;portal IP&gt; -j ACCEPT</code> <span class="small">(BR_BASE_TOP_IN is off: the portal is let through first)</span></td><td></td></tr>{% endif %}
 {% for r in rows %}
 <tr class="{{ '' if r.on else 'opacity-50' }}">
@@ -177,18 +181,20 @@ f.addEventListener('submit',()=>{f.querySelectorAll('#bTopOpts input:not(#bPorta
 </tbody></table></div>
 {% endmacro %}
 <div id="baseRules" class="mt-2">
-{% if not base_rules_ok %}<div class="alert alert-warning small py-2 mb-2">The order and your own rules here need agent <b>1.19.0</b> (this host has {{ host.agent_version or 'no agent yet' }}; agents upgrade themselves). Older agents only follow the on / off of loopback, RELATED,ESTABLISHED and ICMP.</div>{% endif %}
+<div class="small text-secondary">Each rule's action: <code>ACCEPT</code>, <code>DROP</code>, <code>REJECT</code> or <code>RETURN</code> (leave the chain and go on with the next rule in INPUT / OUTPUT).</div>
+{% if not base_rules_ok %}<div class="alert alert-warning small py-2 mb-2">The order and your own rules here need agent <b>1.20.0</b> (this host has {{ host.agent_version or 'no agent yet' }}; agents upgrade themselves). Older agents only follow the on / off of loopback, RELATED,ESTABLISHED and ICMP.</div>{% endif %}
 {{ base_table('top', base.top, 'BR_BASE_TOP_IN', '(first in INPUT; ' ~ ('on' if host.base_top else 'switched off') ~ ')') }}
 {{ base_table('end', base.end, 'BR_BASE_END_IN', '(last in INPUT, only when the default DROP is placed; ' ~ ('on' if host.baseline_drop != 'off' else 'switched off') ~ ')') }}
+{{ base_table('out', base.out, 'BR_BASE_TOP_OUT', '(first in OUTPUT)') }}
 {% if can_manage %}
 <button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#baseAdd" id="baseAddBtn"><i class="bi bi-plus-lg"></i> Add a rule to a baseline chain</button>
 <div class="collapse" id="baseAdd"><form method="post" action="/ruddho/hosts/{{ host.id }}/baseline/rules" class="row g-2 align-items-end border rounded p-2 mt-2" id="baseRuleForm">{{ csrf_field() }}<input type="hidden" name="id" value="">
-  <div class="col-md-3"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm"><option value="top">BR_BASE_TOP_IN (top)</option><option value="end">BR_BASE_END_IN (before the DROP)</option></select></div>
-  <div class="col-md-2"><label class="form-label small mb-1">Action</label><select name="target" class="form-select form-select-sm"><option>ACCEPT</option><option>DROP</option><option>REJECT</option></select></div>
+  <div class="col-md-3"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm"><option value="top">BR_BASE_TOP_IN (top)</option><option value="end">BR_BASE_END_IN (before the DROP)</option><option value="out">BR_BASE_TOP_OUT (OUTPUT, after the portal)</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Action</label><select name="target" class="form-select form-select-sm"><option>ACCEPT</option><option>DROP</option><option>REJECT</option><option>RETURN</option></select></div>
   <div class="col-md-2"><label class="form-label small mb-1">Protocol</label><select name="protocol" class="form-select form-select-sm"><option>all</option><option>tcp</option><option>udp</option><option>icmp</option></select></div>
   <div class="col-md-2"><label class="form-label small mb-1">Source IP</label><input name="src" class="form-control form-control-sm" placeholder="any"></div>
   <div class="col-md-3"><label class="form-label small mb-1">Destination IP</label><input name="dst" class="form-control form-control-sm" placeholder="any"></div>
-  <div class="col-md-2"><label class="form-label small mb-1">In interface</label><input name="in_iface" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1" title="-i in BR_BASE_TOP_IN / BR_BASE_END_IN, -o in BR_BASE_TOP_OUT">Interface (-i / -o)</label><input name="in_iface" class="form-control form-control-sm" placeholder="any"></div>
   <div class="col-md-2"><label class="form-label small mb-1">Src port</label><input name="sport" class="form-control form-control-sm" placeholder="any"></div>
   <div class="col-md-2"><label class="form-label small mb-1">Dst port</label><input name="dport" class="form-control form-control-sm" placeholder="22 or 80,443"></div>
   <div class="col-md-4"><label class="form-label small mb-1">Comment</label><input name="comment" class="form-control form-control-sm" maxlength="120" placeholder="Baak Songjom baseline"></div>
@@ -196,7 +202,7 @@ f.addEventListener('submit',()=>{f.querySelectorAll('#bTopOpts input:not(#bPorta
 </form></div>
 <script>(function(){const f=document.getElementById('baseRuleForm');if(!f)return;
 document.querySelectorAll('[data-base-edit]').forEach(b=>b.addEventListener('click',()=>{const r=JSON.parse(b.dataset.baseEdit);
- const E=f.elements;E.id.value=r.id;E.chain.value=b.dataset.chain;E.chain.disabled=true;['target','protocol','src','dst','in_iface','sport','dport','comment'].forEach(k=>{E[k].value=r[k]||(k==='target'?'ACCEPT':k==='protocol'?'all':'');});
+ const E=f.elements;E.id.value=r.id;E.chain.value=b.dataset.chain;E.chain.disabled=true;['target','protocol','src','dst','in_iface','sport','dport','comment'].forEach(k=>{E[k].value=(k==='in_iface'?(r.in_iface||r.out_iface):r[k])||(k==='target'?'ACCEPT':k==='protocol'?'all':'');});
  document.getElementById('baseRuleSave').textContent='Save rule';bootstrap.Collapse.getOrCreateInstance(document.getElementById('baseAdd')).show();f.scrollIntoView({block:'center'});}));
 document.getElementById('baseAddBtn').addEventListener('click',()=>{f.reset();f.elements.id.value='';f.elements.chain.disabled=false;document.getElementById('baseRuleSave').textContent='Add rule';});})();</script>
 {% endif %}

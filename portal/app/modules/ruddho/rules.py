@@ -28,6 +28,27 @@ GEO_AGENT_MIN = (1, 15, 0)  # GeoIP rules (src_geo, ipset brgeo_<cc>), 3.21.0
 GEO_CC_RE = re.compile(r"^[A-Z]{2}$")
 IFACE_AGENT_MIN = (1, 7, 0)  # first agent version that understands in_iface / out_iface
 PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?$")
+TARGETS = ["ACCEPT", "DROP", "REJECT", "RETURN"]   # 3.24.0: rule action (-j)
+TARGET_AGENT_MIN = (1, 20, 0)   # first agent that applies an action other than ACCEPT
+
+
+def target_allowed(table: str, chain: str, target: str) -> str:
+    """'' when iptables accepts this action in table/chain, else the reason."""
+    if target == "REJECT" and (table != "filter" or chain not in ("INPUT", "FORWARD", "OUTPUT")):
+        return "REJECT works only in the filter table (INPUT, FORWARD, OUTPUT)."
+    if target == "DROP" and table == "nat":
+        return "DROP is not allowed in the nat table; use the filter table."
+    return ""
+
+
+def norm_target(value: str, table: str = "filter", chain: str = "INPUT") -> str:
+    t = (value or "ACCEPT").strip().upper() or "ACCEPT"
+    if t not in TARGETS:
+        raise RuleError("Action must be ACCEPT, DROP, REJECT or RETURN.")
+    why = target_allowed(table, chain, t)
+    if why:
+        raise RuleError(why)
+    return t
 REF_BAD = re.compile(r"[\"'\\`$\x00-\x1f\x7f]")
 
 
@@ -129,6 +150,21 @@ def norm_geo(value: str) -> str:
     return ",".join(codes)
 
 
+def agent_supports_target(host) -> bool:
+    try:
+        return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= TARGET_AGENT_MIN
+    except ValueError:
+        return False
+
+
+def target_chains_held(host) -> list[str]:
+    """Policies whose chains an agent before 1.20.0 does not get, because they use DROP / REJECT / RETURN."""
+    if agent_supports_target(host) or not host.agent_version:
+        return []
+    return [hp.profile.name for hp in host.assignments if hp.active and any(
+        (r.get("target") or "ACCEPT") != "ACCEPT" for r in json.loads(hp.snapshot_json or "[]"))]
+
+
 def agent_supports_geo(host) -> bool:
     try:
         return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= GEO_AGENT_MIN
@@ -200,11 +236,12 @@ def validate_rule(form: dict) -> dict:
     raw_date = (form.get("rule_date") or "").strip()
     rule_date = parse_rule_date(raw_date) if raw_date else dt.date.today()
     src_geo = norm_geo(form.get("src_geo", ""))
+    target = norm_target(form.get("target", ""), table, chain)
     if src_geo and chain not in IN_CHAINS:
         raise RuleError(f"Source countries need a chain that sees incoming traffic (INPUT, FORWARD, PREROUTING), not {chain}.")
     return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst, "src_geo": src_geo,
             "sport": sport, "dport": dport, "in_iface": in_iface, "out_iface": out_iface, "rule_date": rule_date,
-            "reference": clean_reference(form.get("reference", ""))}
+            "reference": clean_reference(form.get("reference", "")), "target": target}
 
 
 def rule_comment(rule) -> str:
@@ -220,7 +257,7 @@ def profile_snapshot(profile) -> list[dict]:
     return [{
         "table": r.table_name, "chain": r.chain, "protocol": r.protocol, "src": r.src, "dst": r.dst,
         "sport": r.sport, "dport": r.dport, "in_iface": r.in_iface or "", "out_iface": r.out_iface or "",
-        "src_geo": r.src_geo or "", "comment": rule_comment(r),
+        "src_geo": r.src_geo or "", "comment": rule_comment(r), "target": r.target or "ACCEPT",
     } for r in profile.rules]
 
 
@@ -229,6 +266,7 @@ def build_desired(host) -> dict:
     chains: list[dict] = []
     iface_ok = agent_supports_iface(host)
     geo_ok = agent_supports_geo(host)
+    target_ok = agent_supports_target(host)
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
         if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
             continue
@@ -237,6 +275,10 @@ def build_desired(host) -> dict:
         for r in rules:
             groups.setdefault((r["table"], r["chain"]), []).append(r)
         for (table, parent), rs in groups.items():
+            if not target_ok and any((r.get("target") or "ACCEPT") != "ACCEPT" for r in rs):
+                # an agent before 1.20.0 would turn DROP / REJECT / RETURN into ACCEPT: the whole chain is held back
+                # from it (narrower, never wider than intended) until it upgrades
+                continue
             chains.append({
                 "table": table, "parent": parent, "name": chain_name(hp.profile.slug, parent),
                 "profile": hp.profile.name,
@@ -245,7 +287,8 @@ def build_desired(host) -> dict:
                 # GeoIP rules likewise only go to agents 1.15.0+ (an older agent would accept every country)
                 "rules": [dict({k: r.get(k, "") for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport",
                                                           "dport", "comment")},
-                               **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}))
+                               **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}),
+                               **({"target": r["target"]} if (r.get("target") or "ACCEPT") != "ACCEPT" else {}))
                           for r in rs if (iface_ok or not (r.get("in_iface") or r.get("out_iface")))
                           and (geo_ok or not r.get("src_geo"))],
             })
@@ -259,7 +302,10 @@ def build_desired(host) -> dict:
 
 def _base_rules(host) -> dict:
     from .baseline import for_agent, load
-    return for_agent(load(host))  # the agent must always be able to reach the portal
+    d = for_agent(load(host))
+    if not agent_supports_target(host):   # agent 1.19.0 knows ACCEPT / DROP / REJECT only and no out_rules
+        d = {k: [r for r in v if r.get("target", "ACCEPT") != "RETURN"] for k, v in d.items() if k != "out_rules"}
+    return d  # the agent must always be able to reach the portal
 
 
 def ssh_allowed(host) -> bool:
@@ -268,8 +314,8 @@ def ssh_allowed(host) -> bool:
         if not hp.active:
             continue
         for r in json.loads(hp.snapshot_json or "[]"):
-            if r.get("src_geo"):
-                continue   # only some countries: does not keep the admin's SSH open
+            if r.get("src_geo") or (r.get("target") or "ACCEPT") != "ACCEPT":
+                continue   # only some countries, or not an ACCEPT rule: does not keep the admin's SSH open
             if r["table"] == "filter" and r["chain"] == "INPUT" and r["protocol"] in ("tcp", "all"):
                 if r["protocol"] == "all" or not r["dport"]:
                     return True
@@ -309,6 +355,7 @@ def preview_commands(host) -> list[str]:
     if host.base_portal:
         out.append("# keep agent -> portal open even if OUTPUT is set to DROP")
         out.append("iptables -N BR_BASE_TOP_OUT && iptables -A BR_BASE_TOP_OUT -d <portal IP> -p tcp --dport <portal port> -j ACCEPT")
+        out += [f"iptables -A BR_BASE_TOP_OUT {text(r)}" for r in base["out"] if r.get("on")]
         out.append("iptables -I OUTPUT 1 -j BR_BASE_TOP_OUT")
     if host.baseline_drop in ("auto", "always"):
         out.append("# default DROP (last rule of INPUT)" + (
@@ -343,7 +390,7 @@ def render_args(r: dict) -> list[str]:
                 a += ["-m", "multiport", multi, r[key]]
             else:
                 a += [single, r[key]]
-    a += ["-m", "comment", "--comment", f'"{r["comment"]}"', "-j", "ACCEPT"]
+    a += ["-m", "comment", "--comment", f'"{r["comment"]}"', "-j", r.get("target") or "ACCEPT"]
     return a
 
 
@@ -372,7 +419,8 @@ def _save_args(r: dict) -> str:
         a += ["-m", "set", "--match-set", "brgeo_" + r["_cc"].lower(), "src"]
     if r.get("comment"):
         a += ["-m", "comment", "--comment", f'"{r["comment"]}"' if not r.get("_cc") else f'"{r["comment"]} [{r["_cc"]}]"']
-    return " ".join(a + ["-j", "ACCEPT"])
+    t = r.get("target") or "ACCEPT"
+    return " ".join(a + ["-j", "REJECT --reject-with icmp-port-unreachable" if t == "REJECT" else t])
 
 
 def _parse_save(text: str) -> tuple[list[str], dict]:
@@ -403,7 +451,8 @@ def expected_save(host, desired: dict | None = None) -> str:
     portal_top = [l for l in tables.get("filter", {}).get("rules", [])
                   if (l.startswith(f"-A {BASE_TOP} ") or l.startswith(f"-A {BASE_END} "))
                   and ("Baak SHOILI portal" in l or "Baak SAL portal" in l)]
-    portal_out = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP_OUT} ")]
+    portal_out = [l for l in tables.get("filter", {}).get("rules", []) if l.startswith(f"-A {BASE_TOP_OUT} ")
+                  and ("Baak SHOILI portal" in l or "Baak SAL portal" in l)]
     for t in tables.values():  # strip everything managed
         t["decl"] = [d for d in t["decl"] if not d.startswith(":BR_")]
         t["rules"] = [r for r in t["rules"] if not r.split()[1].startswith("BR_")
@@ -443,8 +492,7 @@ def expected_save(host, desired: dict | None = None) -> str:
     def base_line(r: dict) -> str:   # 3.23.2: one baseline rule as iptables-save prints it
         if r.get("kind") in builtin:
             return builtin[r["kind"]]
-        return _save_args(dict(r, comment=r.get("comment") or "Baak Songjom baseline"))[:-len("ACCEPT")] + (
-            "REJECT --reject-with icmp-port-unreachable" if r.get("target") == "REJECT" else r.get("target", "ACCEPT"))
+        return _save_args(dict(r, comment=r.get("comment") or "Baak Songjom baseline"))
 
     top_rules = b.get("top_rules")
     if top_rules is None:   # portal before 3.23.2: fixed order from the flags
@@ -458,6 +506,7 @@ def expected_save(host, desired: dict | None = None) -> str:
     body.setdefault("filter", []).extend(top)
     out_rules = portal_out or ([f'-A {BASE_TOP_OUT} -d <portal IP> -p tcp -m tcp --dport <portal port> '
                                 f'-m comment --comment "Baak SHOILI portal" -j ACCEPT'] if no_live else [])
+    out_rules = out_rules + [f"-A {BASE_TOP_OUT} {base_line(r)}" for r in b.get("out_rules") or []]
     if out_rules:
         f["decl"].append(f":{BASE_TOP_OUT} - [0:0]")
         body["filter"].extend(out_rules)

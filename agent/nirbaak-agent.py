@@ -44,7 +44,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.19.0"
+VERSION = "1.20.0"
+# 1.20.0: rule action "target" ACCEPT / DROP / REJECT / RETURN in policies and baseline; own rules in BR_BASE_TOP_OUT.
 # 1.19.0: baseline "top_rules" / "end_rules": order, on / off and own rules of BR_BASE_TOP_IN / BR_BASE_END_IN.
 # 1.18.0: baseline "top": false = no BR_BASE_TOP_IN; the portal is then accepted in BR_BASE_END_IN before its DROP.
 # 1.17.0: the agent is "NirBAAK-agent" (service), /opt/nirbaak, /etc/nirbaak, /var/lib/nirbaak. A copy still running
@@ -592,8 +593,14 @@ def rule_args(r, parent, cc=None):
     comment = COMMENT_BAD.sub(" ", str(r.get("comment", "")))[:250].strip()
     if comment:
         args += ["-m", "comment", "--comment", (comment + " [" + cc + "]")[:250] if cc else comment]
-    args += ["-j", "ACCEPT"]
+    target = r.get("target") or "ACCEPT"   # 1.20.0
+    if target not in RULE_TARGETS:
+        raise ValueError("bad action %r" % target)
+    args += ["-j", target]
     return args
+
+
+RULE_TARGETS = ("ACCEPT", "DROP", "REJECT", "RETURN")
 
 
 BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
@@ -661,10 +668,12 @@ def baseline_chains(b):
         # so the replies from the portal still get in and the agent can never lock itself out
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": portal_in, "position": "top",
                     "fallback": True})
-    if portal_ips:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
+    out_rules = b.get("out_rules") if isinstance(b.get("out_rules"), list) else []
+    if portal_ips or out_rules:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
         out.append({"table": "filter", "parent": "OUTPUT", "name": BASE_TOP_OUT, "position": "top",
                     "rules": [["-d", ip, "-p", "tcp", "--dport", str(portal_port), "-m", "comment", "--comment",
-                               "Baak SHOILI portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]})
+                               "Baak SHOILI portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]
+                    + [base_rule_args(r, {}, "OUTPUT") for r in out_rules]})
     mode = b.get("drop_mode", "off")
     if mode in ("auto", "always"):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_END, "position": "end",
@@ -674,18 +683,14 @@ def baseline_chains(b):
     return out
 
 
-def base_rule_args(r, builtin):
+def base_rule_args(r, builtin, parent="INPUT"):
     """1.19.0: one baseline rule from the portal: a built-in kind, or an own rule validated like a policy rule."""
     kind = r.get("kind")
     if kind in builtin:
         return list(builtin[kind])
     if kind != "custom":
         raise ValueError("bad baseline rule kind %r" % kind)
-    target = r.get("target", "ACCEPT")
-    if target not in ("ACCEPT", "DROP", "REJECT"):
-        raise ValueError("bad baseline target %r" % target)
-    args = rule_args(dict(r, out_iface="", comment=r.get("comment") or "Baak Songjom baseline"), "INPUT")
-    return args[:-1] + [target]
+    return rule_args(dict(r, comment=r.get("comment") or "Baak Songjom baseline"), parent)
 
 
 def restore_quote(arg):

@@ -29,14 +29,15 @@ COLUMNS = {
               "accept_loopback", "accept_icmp"],
     "groups": ["name", "description", "hosts"],
     "profiles": ["profile", "description", "enabled", "table", "chain", "src", "src_countries", "sport", "dst",
-                 "in_iface", "out_iface", "protocol", "dport", "date", "reference"],
+                 "in_iface", "out_iface", "protocol", "dport", "action", "date", "reference"],
     "scripts": ["name", "description", "timeout", "script"],   # 3.22.0: preset scripts (script = the whole body)
 }
 
 
 # The UI calls profiles "policies" (v2.0): files use the new names, old names still import.
 HEADER_OUT = {"profile": "policy", "profiles": "policies"}
-HEADER_IN = {"policy": "profile", "policies": "profiles", "src_geo": "src_countries", "countries": "src_countries"}
+HEADER_IN = {"policy": "profile", "policies": "profiles", "src_geo": "src_countries", "countries": "src_countries",
+             "target": "action", "jump": "action"}
 
 
 def _yn(v: bool) -> str:
@@ -91,10 +92,11 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = []
         for p in profiles:
             if not p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 12)
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 13)
             for r in p.rules:
                 rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.src_geo or "", r.sport, r.dst,
-                             r.in_iface, r.out_iface, r.protocol, r.dport, r.rule_date.isoformat(), r.reference])
+                             r.in_iface, r.out_iface, r.protocol, r.dport, r.target or "ACCEPT", r.rule_date.isoformat(),
+                             r.reference])
         return _csv(rows, COLUMNS["profiles"])
     if kind == "scripts":
         from ...models import RuddhoScript
@@ -203,7 +205,7 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                                             "src": r.get("src", ""), "src_geo": r.get("src_countries", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
                                             "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
                                             "in_iface": r.get("in_iface", ""), "out_iface": r.get("out_iface", ""),
-                                            "rule_date": r.get("date", ""),
+                                            "rule_date": r.get("date", ""), "target": r.get("action", ""),
                                             # a reference is required for every rule; old CSV files may have none
                                             "reference": r.get("reference", "").strip()
                                             or f"CSV import by {user.email.split('@')[0]}"}))

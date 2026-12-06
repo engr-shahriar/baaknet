@@ -232,6 +232,16 @@ def _host(db, hid, acc: Access | None = None, need: str = "view") -> Host:
     return host
 
 
+def _target_held(host) -> list[str]:
+    from .rules import target_chains_held
+    return target_chains_held(host)
+
+
+def _targets() -> list[str]:
+    from .rules import TARGETS
+    return TARGETS
+
+
 def _bl():
     from . import baseline
     return baseline
@@ -269,6 +279,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "gc": _grant_ctx(db, acc, host=host),
         "change_req": open_request(db, host),
         "iface_skipped": iface_rules_skipped(host),
+        "target_held": _target_held(host),
         "agent_new": agent_outdated(host),
         "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "can_script": "ruddho.scripts.run" in user_permissions(user) and Access(user, db).can_manage_host(host),
@@ -887,20 +898,20 @@ async def baseline_rule_save(hid: int, request: Request, user: User = Depends(cu
     data = await form_data(request)
     host = _host(db, hid, Access(user, db), "manage")
     base = bl.load(host)
-    try:
-        rule = bl.validate_custom(data)
-    except RuleError as e:
-        flash(request, str(e), "danger")
-        return back(f"/ruddho/hosts/{hid}#baseRules")
     rid = str(data.get("id") or "")
     chain, old = bl.find(base, rid) if rid else (None, None)
     if rid and old is None:
         return back(f"/ruddho/hosts/{hid}#baseRules")
     if old is None:
-        chain = "end" if data.get("chain") == "end" else "top"
-    if chain == "top" and bl.is_catch_all(rule):
-        flash(request, "A rule that drops everything cannot go in BR_BASE_TOP_IN: it would stop every policy below it. "
-              "Use the default DROP (BR_BASE_END_IN) for that.", "danger")
+        chain = data.get("chain") if data.get("chain") in bl.CHAINS else "top"
+    try:
+        rule = bl.validate_custom(data, chain)
+    except RuleError as e:
+        flash(request, str(e), "danger")
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    if chain in ("top", "out") and bl.is_catch_all(rule):
+        flash(request, f"A rule that drops everything cannot go in {bl.CHAINS[chain]}: it would stop every policy below "
+              "it. Use the default DROP (BR_BASE_END_IN) for that.", "danger")
         return back(f"/ruddho/hosts/{hid}#baseRules")
     approval_guard(request, db, host, user)
     if old is not None and old["kind"] == "custom":
@@ -913,12 +924,12 @@ async def baseline_rule_save(hid: int, request: Request, user: User = Depends(cu
     else:
         return back(f"/ruddho/hosts/{hid}#baseRules")
     bl.save(host, base)
-    name = "BR_BASE_TOP_IN" if chain == "top" else "BR_BASE_END_IN"
+    name = bl.CHAINS[chain]
     bump_host(host, user, f"baseline: {what} rule in {name}: {bl.text(rule)}")
     log(db, request, user, f"host.baseline_rule_{what}", host.name, f"{name}: {bl.text(rule)}")
     db.commit()
     flash(request, f"Rule {'added to' if what == 'add' else 'changed in'} {name}. The agent applies it on its next poll"
-          " (agent 1.19.0+).")
+          " (agent 1.20.0+).")
     return back(f"/ruddho/hosts/{hid}#baseRules")
 
 
@@ -941,7 +952,7 @@ async def baseline_rule_action(hid: int, rid: str, action: str, request: Request
         if base[chain].index(r) == before:
             return back(f"/ruddho/hosts/{hid}#baseRules")
     approval_guard(request, db, host, user)
-    name = "BR_BASE_TOP_IN" if chain == "top" else "BR_BASE_END_IN"
+    name = bl.CHAINS[chain]
     if action == "toggle":
         r["on"] = not r.get("on")
         what = f"{'enable' if r['on'] else 'disable'} rule"
@@ -1053,7 +1064,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
 
 
 RULE_COPY_FIELDS = ("table_name", "chain", "src", "sport", "dst", "protocol", "dport", "in_iface", "out_iface",
-                    "rule_date", "reference", "src_geo")
+                    "rule_date", "reference", "src_geo", "target")
 
 
 def _unique_slug(db: Session, name: str) -> str:
@@ -1130,7 +1141,7 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
         "assignments": [a for a in p.assignments if acc.can_view_host(a.host)],
         "can_push_to": {a.id for a in p.assignments if acc.can_apply(a.host, p)}, "edit_rule": next((r for r in p.rules if r.id == edit), None),
         "can_acl": "ruddho.profiles.edit_all" in perms,
-        "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(),
+        "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(), "targets": _targets(),
         "comment": rule_comment, "chain_name": chain_name, "geo_names": geoip.COUNTRIES,
         # 3.14.0: hosts this user may apply this policy on (scoped grants / ruddho.apply), for "Apply on hosts"
         "hosts": [h for h in sorted(acc.visible_hosts(), key=lambda x: x.name.lower())
