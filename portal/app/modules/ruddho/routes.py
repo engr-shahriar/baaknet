@@ -56,6 +56,28 @@ def can_edit_profile(user: User, profile: Profile) -> bool:
 def bump_profile(profile: Profile, user: User) -> None:
     profile.version += 1
     profile.updated_by, profile.updated_at = user.email, utcnow()
+    db = object_session(profile)
+    if db is not None and get_setting(db, "auto_push_now") == "true":
+        push_profile_now(db, profile, user)
+
+
+def push_profile_now(db: Session, profile: Profile, user: User) -> int:
+    """3.24.2: an edited policy goes to every host that has it right away (no Push button). A host whose change
+    needs approval (the editor's role, or a change request already open on it) gets it held in that request."""
+    db.flush()
+    if not profile.rules:
+        return 0
+    stale = [a for a in profile.assignments if a.applied_version != profile.version]
+    if not stale:
+        return 0
+    from .rules import profile_snapshot
+    snap = json.dumps(profile_snapshot(profile))
+    for a in stale:
+        begin_change(db, a.host, user)
+        a.snapshot_json, a.applied_version = snap, profile.version
+        a.applied_by, a.applied_at = f"{user.email} (auto-push)", utcnow()
+        record_change(db, a.host, user.email, f"auto-push v{profile.version} of policy {profile.name}")
+    return len(stale)
 
 
 def bump_host(host: Host, user: User, text: str = "change") -> None:
@@ -1238,7 +1260,9 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
     db.commit()
     outdated = sum(1 for a in p.assignments)
     msg = "Rule saved."
-    if outdated:
+    if outdated and get_setting(db, "auto_push_now") == "true":
+        msg += f" Pushed to its {outdated} host(s) right away; the agents apply it on their next poll."
+    elif outdated:
         auto = get_int(db, "auto_push_minutes", 0)
         msg += (f" Applied on {outdated} host(s): pushed automatically after {auto} quiet minute(s), or push now."
                 if auto > 0 else f" Applied on {outdated} host(s): use 'Push to all hosts' to deploy the change.")

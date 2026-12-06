@@ -53,6 +53,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
     "auto_push_minutes": "5",
+    "auto_push_now": "true",   # 3.24.2: push policy edits to their hosts on save
     "approval_submit_minutes": "1",
     "notify_portal_changes": "true",   # email every change made in the portal
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)

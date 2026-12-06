@@ -34,9 +34,10 @@ def check_offline(db) -> None:
 
 def auto_push(db) -> None:
     """Push edited profiles to every host using them once nobody touched them for N minutes."""
-    minutes = get_int(db, "auto_push_minutes", 0)
-    if minutes <= 0:
-        return
+    from .core import get_setting
+    minutes = 0 if get_setting(db, "auto_push_now") == "true" else get_int(db, "auto_push_minutes", 0)
+    if minutes <= 0 and get_setting(db, "auto_push_now") != "true":
+        return   # 3.24.2: with "push right away" on, anything still unpushed (CSV import, restore) goes now
     from .models import User
     from .modules.ruddho.approvals import begin_change, record_change
     from .modules.ruddho.rules import profile_snapshot
