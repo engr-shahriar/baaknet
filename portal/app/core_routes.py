@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import re
+from email.utils import parseaddr
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -11,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import config
-from .core import (SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get_int, get_setting, normalize_domain, queue_email,
+from .core import (MAIL_MODULES, SETTING_DEFAULTS, SUBJECT_KINDS, alert_recipients, audit, get_int, get_setting, normalize_domain, queue_email,
                    set_setting, smtp_send, smtp_target)
 from .db import get_db
 from .models import AccessGrant, AccessRule, AuditLog, EmailOutbox, Host, HostEvent, Profile, ProfileEditor, Role, User, UserGroup
@@ -664,10 +665,20 @@ SECTION_MODULE = {"Agent monitoring": "ruddho", "Baakkalap: remote sessions": "s
                   "Hosts: Baak Songjom and Baakkalap": "ruddho+sutra"}
 
 
+def mail_section() -> tuple:
+    """3.24.3: From address and subject prefix of each running module's emails."""
+    fields = []
+    for m, label in MAIL_MODULES.items():
+        if m == "core" or module_enabled(m):
+            fields += [(f"mail_from_{m}", f"{label}: From (empty = SMTP From above)", "text"),
+                       (f"mail_prefix_{m}", f"{label}: subject prefix (empty = none)", "text")]
+    return ("Email per module: From and subject prefix", fields)
+
+
 def settings_form() -> list:
     """Settings sections of the installed modules only (hidden sections keep their stored values)."""
     return [(sec, fields) for sec, fields in SETTINGS_FORM
-            if all(module_enabled(m) for m in SECTION_MODULE.get(sec, "admin").split("+"))]
+            if all(module_enabled(m) for m in SECTION_MODULE.get(sec, "admin").split("+"))] + [mail_section()]
 
 
 @router.get("/admin/settings")
@@ -684,6 +695,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
     return render(request, "settings.html", {
         "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
+        "mail_modules": [(k, v) for k, v in MAIL_MODULES.items() if k == "core" or module_enabled(k)],
         "mod_installed": [(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo", "shutro") if k in config.installed_modules],
         "mod_on": config.modules, "winbox_installed": bool(config.winbox_installed), "winbox_on": bool(config.winbox_gateway),
     })
@@ -843,6 +855,9 @@ async def settings_save(request: Request, user: User = Depends(require("settings
                 set_setting(db, key, (v + "\n") if v else "")
             else:
                 v = data.get(key, "").strip()
+                if key.startswith("mail_from_") and v and "@" not in parseaddr(v)[1]:
+                    flash(request, f"'{v}' is not an email address; kept the previous From.", "warning")
+                    continue
                 if key == "ignore_chain_regex" and v:
                     try:
                         re.compile(v)
@@ -861,15 +876,19 @@ async def settings_save(request: Request, user: User = Depends(require("settings
 @router.post("/admin/settings/test-email")
 async def settings_test_email(request: Request, user: User = Depends(require("settings.manage")),
                               db: Session = Depends(get_db)):
-    await form_data(request)
+    data = await form_data(request)
+    from .core import mail_from, mail_prefix
+    module = data.get("module") if data.get("module") in MAIL_MODULES else "core"
     to = alert_recipients(db)
     if not to:
         flash(request, "No recipients: add notification emails or give a role 'alerts.receive'.", "warning")
         return back("/admin/settings")
     try:
-        smtp_send(db, to, f"[{config.app_name}] Test email",
-                  f"Test email sent by {user.email} from {config.public_url}.\nSMTP: {smtp_target(db)}")
-        flash(request, f"Test email sent to {', '.join(to)} via {smtp_target(db)}.")
+        pre, sender = mail_prefix(db, module), mail_from(db, module)
+        smtp_send(db, to, f"{pre} Test email ({MAIL_MODULES[module]})".strip(),
+                  f"Test email sent by {user.email} from {config.public_url}.\nSMTP: {smtp_target(db)}\n"
+                  f"Module: {MAIL_MODULES[module]}\nFrom: {sender}", sender=sender)
+        flash(request, f"Test email ({MAIL_MODULES[module]}, From {sender}) sent to {', '.join(to)} via {smtp_target(db)}.")
     except Exception as exc:  # noqa: BLE001
         text = str(exc)
         hint = ""

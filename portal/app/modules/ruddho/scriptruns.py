@@ -124,18 +124,18 @@ def finish_runs(db: Session) -> int:
             if (run.email_mode or "") == "compare":
                 text, html = compare_email(run, cmds, states, summary, link)
                 queue_email(db, f"Script run #{run.id} comparison: {run.scripts} on {run.host_count} host(s) "
-                                f"({ok}/{len(cmds)} OK)", text, to=to, html=html)
+                                f"({ok}/{len(cmds)} OK)", text, to=to, html=html, module="ruddho")
             elif run.per_host:
                 for cs in by_host.values():
                     h = cs[0].host
                     bad = sum(1 for c in cs if not (states[c.id] == "done" and c.exit_code == 0))
                     queue_email(db, f"Script run #{run.id} on {h.name}: {run.scripts}" + (f" ({bad} failed)" if bad else ""),
-                                summary + "\n" + "\n".join(_block(c, states[c.id], fmt) for c in cs), to=to)
+                                summary + "\n" + "\n".join(_block(c, states[c.id], fmt) for c in cs), to=to, module="ruddho")
             else:
                 body = summary + "\nHosts: " + ", ".join(cs[0].host.name for cs in by_host.values()) + "\n\n"
                 body += "\n".join(_block(c, states[c.id], fmt) for cs in by_host.values() for c in cs)
                 queue_email(db, f"Script run #{run.id}: {run.scripts} on {run.host_count} host(s) ({ok}/{len(cmds)} OK)",
-                            body, to=to)
+                            body, to=to, module="ruddho")
         notify(db, [run.created_by], "success" if ok == len(cmds) else "warning",
                f"Script run #{run.id} finished: {ok}/{len(cmds)} OK", f"{run.scripts} on {run.host_count} host(s)",
                f"/ruddho/scripts/runs/{run.id}", module="ruddho")

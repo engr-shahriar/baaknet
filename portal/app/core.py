@@ -20,7 +20,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "notify_admins_bell": "true",        # 3.19.0: bell for every alerts.receive holder (else only the rules)
     "notify_on_apply": "true",
     "notify_any_change": "true",         # any iptables change outside the portal
-    "email_subject_template": "[{app}] {severity}: {host}",  # one mail thread per host + severity
+    "email_subject_template": "{prefix} {severity}: {host}",  # one mail thread per host + severity; 3.24.3 {prefix}
     "email_body_template": (
         "EVENT    : {title}\n"
         "WHO      : {actor}\n"
@@ -52,6 +52,9 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_tls": config.smtp_tls,
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
+    # 3.24.3: per module From address (empty = SMTP From) and subject prefix (empty = none), see MAIL_MODULES
+    **{f"mail_from_{m}": "" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
+    **{f"mail_prefix_{m}": f"[{config.app_name}]" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
     "auto_push_minutes": "5",
     "auto_push_now": "true",   # 3.24.2: push policy edits to their hosts on save
     "approval_submit_minutes": "1",
@@ -254,15 +257,36 @@ def notify_perm(db: Session, perm: str, severity: str, title: str, body: str = "
     return notify(db, users_with(db, perm), severity, title, body, link, module)
 
 
+# 3.24.3: every email belongs to a module, which has its own From address and subject prefix (Settings)
+MAIL_MODULES = {"core": "Administration (messages, server alerts, test email)", "ruddho": "Baak Songjom",
+                "sutra": "Baakkalap", "boraddo": "Baak Boraddo", "shutro": "Baak Shutro"}
+
+
+def mail_prefix(db: Session, module: str = "core") -> str:
+    """Subject prefix of a module's emails, e.g. "[Baak SHOILI]" (empty = no prefix)."""
+    key = f"mail_prefix_{module if module in MAIL_MODULES else 'core'}"
+    return " ".join(get_setting(db, key).replace("{app}", config.app_name).split())
+
+
+def mail_from(db: Session, module: str = "core") -> str:
+    """From address of a module's emails; empty setting = the SMTP From."""
+    own = get_setting(db, f"mail_from_{module}").strip() if module in MAIL_MODULES else ""
+    return own or get_setting(db, "smtp_from").strip() or "baaknet@localhost"
+
+
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
-                html: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
+                html: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
+                module: str = "core") -> None:
     """html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text.
-    cc / bcc (3.23.0): bcc goes to the envelope only."""
+    cc / bcc (3.23.0): bcc goes to the envelope only. module (3.24.3): picks the From address and the
+    subject prefix (Settings -> Email per module)."""
     to = to if to is not None else alert_recipients(db)
     if not to and not cc and not bcc:
         return
-    subject = f"[{config.app_name}] {subject}" if prefix else subject
-    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html,
+    module = module if module in MAIL_MODULES else "core"
+    pre = mail_prefix(db, module) if prefix else ""
+    subject = f"{pre} {subject}" if pre else subject
+    db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html, module=module,
                        cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None))
 
 
@@ -338,7 +362,7 @@ def _link(escaped: str) -> str:
 
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None,
-              cc: list[str] | None = None, bcc: list[str] | None = None) -> None:
+              cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None) -> None:
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -347,7 +371,7 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
     user, pwd = get_setting(db, "smtp_user").strip(), get_setting(db, "smtp_password")
     helo = get_setting(db, "smtp_helo").strip() or None
     msg = EmailMessage()
-    msg["From"] = get_setting(db, "smtp_from") or "baaknet@localhost"
+    msg["From"] = sender or get_setting(db, "smtp_from") or "baaknet@localhost"
     to = [a for a in to if a]
     cc, bcc = [a for a in (cc or []) if a], [a for a in (bcc or []) if a]
     if to:
@@ -383,7 +407,8 @@ def process_outbox(db: Session, limit: int = 50) -> int:
     for row in rows:
         try:
             smtp_send(db, (row.to_addrs or "").split(","), row.subject, row.body, row.html,
-                      (row.cc_addrs or "").split(","), (row.bcc_addrs or "").split(","))
+                      (row.cc_addrs or "").split(","), (row.bcc_addrs or "").split(","),
+                      sender=mail_from(db, row.module or "core"))
             row.status, row.sent_at = "sent", utcnow()
             sent += 1
         except Exception as exc:  # noqa: BLE001
@@ -447,7 +472,7 @@ class _Blank(dict):
         return "{" + key + "}"
 
 
-OLD_SUBJECT_DEFAULTS = {"[{app}] {severity}: {host} - {summary}"}
+OLD_SUBJECT_DEFAULTS = {"[{app}] {severity}: {host} - {summary}", "[{app}] {severity}: {host}"}
 OLD_BODY_DEFAULTS = {(
         "{app} firewall alert\n"
         "========================================\n"
@@ -499,7 +524,7 @@ def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str 
         rules = managed_compare(host, desired)
     except Exception as exc:  # noqa: BLE001 - never lose an alert because of the preview
         rules = {"current_rules": "-", "requested_rules": f"(not available: {exc})", "changes": "-"}
-    values = dict(app=config.app_name, severity=severity.upper(), host=host.name, ip=host.ip,
+    values = dict(app=config.app_name, prefix=mail_prefix(db, "ruddho"), severity=severity.upper(), host=host.name, ip=host.ip,
                   hostname=host.hostname or "-", title=title, summary=title, event=title, actor=actor or "-",
                   action=action or "None (information).", time=local_time(db),
                   link=link or f"{config.public_url}/ruddho/hosts/{host.id}", events=events.rstrip(), **rules)
@@ -512,7 +537,7 @@ def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str 
     except Exception:  # noqa: BLE001 - never lose the main email because of a rule
         r_bell, r_mail = set(), set()
     mail = sorted({e.lower() for e in (to if to is not None else alert_recipients(db))} | r_mail)
-    queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False)
+    queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False, module="ruddho")
     bell = r_bell - {e.lower() for e in (skip_bell or [])} - {e.lower() for e in (to or [])}
     if bell:
         notify(db, bell, severity, f"{host.name}: {title}", events[:1000], f"/ruddho/hosts/{host.id}", module="ruddho")

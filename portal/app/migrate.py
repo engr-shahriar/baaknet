@@ -13,6 +13,7 @@ ADDED_COLUMNS = {
         "html": "MEDIUMTEXT NULL",            # 3.22.0: an email's own HTML part
         "cc_addrs": "TEXT NULL",              # 3.23.0
         "bcc_addrs": "TEXT NULL",             # 3.23.0
+        "module": "VARCHAR(16) NOT NULL DEFAULT 'core'",   # 3.24.3: per module From + subject prefix
     },
     "br_script_runs": {
         "email_mode": "VARCHAR(16) NOT NULL DEFAULT 'all'",   # 3.22.0: all | host | compare

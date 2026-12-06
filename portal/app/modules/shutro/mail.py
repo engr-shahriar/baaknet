@@ -125,7 +125,7 @@ def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intr
         return
     url = link(task)
     queue_email(db, _subject(s["subject"], task, **subject_extra), text_page(title, intro, tables_t, url),
-                to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc)
+                to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc, module="shutro")
 
 
 def _people(task: ShTask) -> list[str]:

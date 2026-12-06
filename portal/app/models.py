@@ -211,6 +211,7 @@ class EmailOutbox(Base):
     html: Mapped[str | None] = mapped_column(LongText, nullable=True)   # 3.22.0: own HTML part (else made from body)
     cc_addrs: Mapped[str | None] = mapped_column(Text, nullable=True)    # 3.23.0
     bcc_addrs: Mapped[str | None] = mapped_column(Text, nullable=True)   # 3.23.0: envelope only, no header
+    module: Mapped[str] = mapped_column(String(16), default="core")     # 3.24.3: picks From + subject prefix
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")

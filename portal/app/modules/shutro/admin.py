@@ -329,7 +329,9 @@ def settings_page(request: Request, user: User = Depends(_any), db: Session = De
     _need(user, "shutro.settings")
     return render(request, "shutro/settings.html", {
         "events": mail.EVENTS, "mail": mail.settings(db), "digests": db.scalars(select(ShDigest).order_by(ShDigest.name)).all(),
-        "statuses": STATUSES, "matrix": MATRIX, "users": users(db), "days": DAYS})
+        "statuses": STATUSES, "matrix": MATRIX, "users": users(db), "days": DAYS,
+        "mail_from": get_setting(db, "mail_from_shutro"), "mail_prefix": get_setting(db, "mail_prefix_shutro"),
+        "smtp_from": get_setting(db, "smtp_from")})
 
 
 @router.post("/settings")
@@ -342,6 +344,15 @@ async def settings_save(request: Request, user: User = Depends(_any), db: Sessio
                   "bcc": ", ".join(mail.addr_list(str(data.get(f"{k}_bcc", "")))),
                   "subject": str(data.get(f"{k}_subject", "")).strip()[:200]}
     mail.save_settings(db, out)
+    # 3.24.3: this module's From address and subject prefix (also in Settings -> Email per module)
+    if "mail_from" in data:
+        sender = str(data.get("mail_from", "")).strip()[:200]
+        from email.utils import parseaddr
+        if sender and "@" not in parseaddr(sender)[1]:
+            flash(request, f"'{sender}' is not an email address; kept the previous From.", "warning")
+        else:
+            set_setting(db, "mail_from_shutro", sender)
+        set_setting(db, "mail_prefix_shutro", " ".join(str(data.get("mail_prefix", "")).split())[:80])
     log(db, request, user, "shutro.settings", "emails")
     db.commit()
     flash(request, "Email settings saved.")
@@ -409,7 +420,7 @@ def send_digest(db: Session, d: ShDigest) -> int:
     title = f"{d.name} · {local_now():%d-%b-%y %H:%M}"
     text, html = mail.digest_html(title, tasks, f"{config.public_url}/shutro")
     queue_email(db, f"Baak Shutro: {d.name} ({len(tasks)} task(s))", text, to=mail.addr_list(d.to_addrs), html=html,
-                cc=mail.addr_list(d.cc_addrs), bcc=mail.addr_list(d.bcc_addrs))
+                cc=mail.addr_list(d.cc_addrs), bcc=mail.addr_list(d.bcc_addrs), module="shutro")
     d.last_sent = utcnow()
     return len(tasks)
 

@@ -102,7 +102,7 @@ def many_sessions_alert(user_email: str) -> None:
                 f"ACTION: Check the sessions; terminate them on the Sessions page if they are not expected.\n"
                 f"LINK: {config.public_url}/sutra/sessions\n\nTime: {local_time(db)}\n\nOpen sessions (start, protocol, host, login, from):\n{lines}\n")
         if to:
-            queue_email(db, f"WARNING: {title}", body, to=to)
+            queue_email(db, f"WARNING: {title}", body, to=to, module="sutra")
         notify_perm(db, "sutra.sessions.manage", "warning", title, lines, "/sutra/sessions", module="sutra")
         audit(db, "system", "sutra.session.many", user_email, f"{len(mine)} sessions open (limit {limit})", module="sutra")
         db.commit()

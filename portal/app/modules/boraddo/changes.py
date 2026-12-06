@@ -106,7 +106,7 @@ def _mail(db: Session, to: list[str], severity: str, subject: str, event: str, w
             + "Numbers:\n" + _numbers_block(req) + "\n\n"
             + f"-- \n{config.app_name} - Baak Boraddo (Search, Book, Allot). This is an automatic message.\n")
     for addr in to:  # one email per person
-        queue_email(db, subject, body, to=[addr])
+        queue_email(db, subject, body, to=[addr], module="boraddo")
 
 
 # ------------------------------------------------------------------ create
