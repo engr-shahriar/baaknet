@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private volatile String pageUrl = "";
     private final Set<String> askingTrust = new HashSet<>();
     private long backAt = 0;
+    static volatile boolean visible = false;
     private Chrome chrome;
 
     @Override
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
         }
         Push.channels(this);
         Push.schedule(this);
+        Updater.checkAsync(this, false);  // on every app start, so updates arrive quickly
     }
 
     private int dp(float v) {
@@ -431,7 +433,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        final String[] items = {"Reload", "Home (dashboard)", "Notifications on this phone…", "Change server", "Sign out and clear app data", "About the app"};
+        final String[] items = {"Reload", "Home (dashboard)", "Notifications on this phone…", "App update…", "Change server", "Sign out and clear app data", "About the app"};
         new AlertDialog.Builder(this)
                 .setTitle("Baak SHOILI app")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -440,8 +442,9 @@ public class MainActivity extends Activity {
                         if (which == 0) web.reload();
                         else if (which == 1) web.loadUrl(server + "/");
                         else if (which == 2) pushSettings();
-                        else if (which == 3) openSetup();
-                        else if (which == 4) clearData();
+                        else if (which == 3) updateDialog();
+                        else if (which == 4) openSetup();
+                        else if (which == 5) clearData();
                         else about();
                     }
                 })
@@ -489,6 +492,19 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void updateDialog() {
+        new AlertDialog.Builder(this).setTitle("App update")
+                .setMessage(Updater.status(this))
+                .setPositiveButton("Check now", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        Updater.checkAsync(MainActivity.this, true);
+                    }
+                })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -700,6 +716,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
         if (web == null) return;
         web.onResume();
         String now = Tls.server(this);
@@ -712,6 +729,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        visible = false;
         if (web != null) {
             web.onPause();
             CookieManager.getInstance().flush();

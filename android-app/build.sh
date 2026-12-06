@@ -6,7 +6,7 @@
 # Keep the same key for every release, otherwise Android refuses to update the installed app.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-1.2.0}"
+VERSION="${VERSION:-1.3.0}"
 VERSION_CODE="${VERSION_CODE:-$(echo "$VERSION" | awk -F. '{print $1*10000 + $2*100 + $3}')}"
 SDK="${ANDROID_SDK:-/usr/lib/android-sdk}"
 # Compiles against the Android 14 (API 34) framework from Maven Central (Robolectric's android-all, about 140 MB,
@@ -34,7 +34,7 @@ echo "== resources"
   --version-code "$VERSION_CODE" --version-name "$VERSION" --auto-add-overlay "$OUT/res/res.zip"
 cat > "$OUT/gen/com/baak/sal/BuildInfo.java" <<JAVA
 package com.baak.sal;
-final class BuildInfo { private BuildInfo() { } static final String VERSION = "$VERSION"; }
+final class BuildInfo { private BuildInfo() { } static final String VERSION = "$VERSION"; static final int CODE = $VERSION_CODE; }
 JAVA
 
 echo "== java"
@@ -60,3 +60,11 @@ apksigner sign --ks "$KEYSTORE" --ks-key-alias baaksal --ks-pass "pass:$PASS" --
   --min-sdk-version 24 --out "$OUT/baaksal-$VERSION.apk" "$OUT/aligned.apk"
 apksigner verify --min-sdk-version 24 "$OUT/baaksal-$VERSION.apk"
 echo "== done: $OUT/baaksal-$VERSION.apk ($(du -h "$OUT/baaksal-$VERSION.apk" | cut -f1))"
+# PUBLISH=1: put the APK into the portal (portal/app/static/app/), so phones update themselves (GET /api/app/version)
+if [ "${PUBLISH:-0}" = "1" ]; then
+  PUB=../portal/app/static/app
+  mkdir -p "$PUB" && cp "$OUT/baaksal-$VERSION.apk" "$PUB/baaksal.apk"
+  printf '{"version": "%s", "code": %s, "file": "baaksal.apk", "sha256": "%s", "size": %s}\n' "$VERSION" "$VERSION_CODE" \
+    "$(sha256sum "$PUB/baaksal.apk" | cut -d' ' -f1)" "$(stat -c %s "$PUB/baaksal.apk")" > "$PUB/version.json"
+  echo "== published to the portal: $PUB/baaksal.apk ($(cat "$PUB/version.json"))"
+fi

@@ -207,6 +207,7 @@ final class Push {
             // all shown: continue after the newest id (also read ones); 20 = more waiting, continue after those
             if (items == null || items.length() < 20) seen = Math.max(seen, last);
             p.edit().putLong("push_last", seen).putLong("push_checked", System.currentTimeMillis()).apply();
+            Updater.maybeCheck(c);  // app self-update, at most every 6 hours
         } catch (Exception e) {
             // offline or server down: try again next time
         }

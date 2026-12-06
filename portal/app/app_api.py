@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import secrets
 
@@ -113,6 +114,26 @@ def app_notifications(request: Request, after: int = 0, db: Session = Depends(ge
               "link": n.link if n.link.startswith("/") else "/notifications", "at": fmt_ts(n.created_at, True)}
              for n in db.scalars(base.where(Notification.id > after).order_by(Notification.id).limit(20))]
     return {"unread": unread, "last": last, "items": items, "user": user.email}
+
+
+# ---- app self-update (app 1.3.0): the portal serves the newest APK from static/app/ (copied there by
+# android-app/build.sh PUBLISH=1). The app compares version codes, downloads it, checks the sha256, installs.
+_APP_DIR = os.path.join(os.path.dirname(__file__), "static", "app")
+
+
+@router.get("/api/app/version")
+def app_version():
+    """Public (the APK is not secret): newest Android app this portal serves."""
+    try:
+        with open(os.path.join(_APP_DIR, "version.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if not os.path.isfile(os.path.join(_APP_DIR, info["file"])):
+            raise FileNotFoundError(info["file"])
+    except (OSError, ValueError, KeyError):
+        return JSONResponse({"detail": "no app on this portal"}, 404)
+    return {"version": info.get("version", ""), "code": int(info.get("code", 0)), "sha256": info.get("sha256", ""),
+            "size": int(info.get("size", 0)), "url": f"/static/app/{info['file']}?v={info.get('code', 0)}",
+            "notes": info.get("notes", "")}
 
 
 @router.post("/account/app-devices/remove")
