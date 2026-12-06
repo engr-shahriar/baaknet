@@ -73,8 +73,8 @@ def norm_ip(value: str, required: bool, label: str) -> str:
         if required:
             raise RuleError(f"{label} is required (use 0.0.0.0/0 for any).")
         return ""
-    if v.lower() in ("any", "*"):
-        v = "0.0.0.0/0"
+    if v.lower() in ("any", "*", "0", "0.0.0.0", "0.0.0.0/32"):
+        v = "0.0.0.0/0"   # 3.24.1: "0.0.0.0" alone meant "any" (iptables would read it as the single address 0.0.0.0/32)
     try:
         net = ipaddress.ip_network(v, strict=False)
     except ValueError as exc:
@@ -261,6 +261,11 @@ def profile_snapshot(profile) -> list[dict]:
     } for r in profile.rules]
 
 
+def _any(ip: str) -> str:
+    """3.24.1: a source / destination stored as plain "0.0.0.0" (before 3.24.1) means any address."""
+    return "0.0.0.0/0" if ip in ("0.0.0.0", "0.0.0.0/32") else ip
+
+
 def build_desired(host) -> dict:
     """Desired managed chains for a host, in apply order (first profile = first jump)."""
     chains: list[dict] = []
@@ -285,8 +290,8 @@ def build_desired(host) -> dict:
                 # An agent older than 1.7.0 ignores in/out interface and would accept on EVERY interface,
                 # so interface rules are held back from it (narrower, never wider than intended).
                 # GeoIP rules likewise only go to agents 1.15.0+ (an older agent would accept every country)
-                "rules": [dict({k: r.get(k, "") for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport",
-                                                          "dport", "comment")},
+                "rules": [dict({k: _any(r.get(k, "")) if k in ("src", "dst") else r.get(k, "")
+                                for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "comment")},
                                **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}),
                                **({"target": r["target"]} if (r.get("target") or "ACCEPT") != "ACCEPT" else {}))
                           for r in rs if (iface_ok or not (r.get("in_iface") or r.get("out_iface")))

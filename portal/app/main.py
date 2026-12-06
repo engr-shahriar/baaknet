@@ -150,6 +150,12 @@ def startup() -> None:
         seed_roles(db)
         from .core import upgrade_settings
         upgrade_settings(db)
+        if "ruddho" in config.installed_modules:   # 3.24.1: a rule address typed as "0.0.0.0" meant any address
+            from sqlalchemy import update
+            from .models import ProfileRule
+            for col in (ProfileRule.src, ProfileRule.dst):
+                db.execute(update(ProfileRule).where(col.in_(["0.0.0.0", "0.0.0.0/32"])).values({col.key: "0.0.0.0/0"}))
+            db.commit()
     _initial_switches()
     if "sutra" in config.installed_modules:  # nothing is live in a fresh portal process
         from .modules.sutra.live import mark_stale_ended
