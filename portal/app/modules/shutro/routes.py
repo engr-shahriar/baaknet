@@ -65,6 +65,12 @@ def stakeholder_names(db: Session, keep: str = "") -> list[str]:
     return names
 
 
+def stakeholder_info(db: Session) -> dict[str, str]:
+    """Stakeholder name -> its descriptions 1-3 joined by line breaks (fills "Additional Information", 3.28.0)."""
+    return {s.name: "\n".join(x.strip() for x in (s.description, s.description2, s.description3) if (x or "").strip())
+            for s in db.scalars(select(ShStakeholder))}
+
+
 # ================================================================== saving a task
 def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[str, str, str]]:
     """Validate the form into the task. Returns [(field, previous, current)] (empty for a new task). Raises ValueError."""
@@ -110,6 +116,7 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
     task.stakeholder, task.agenda, task.status, task.matrix, task.weight = stake, agenda[:255], status, matrix, weight
     task.lead_id, task.lead = lead.id, lead
     task.details = str(data.get("details", "")).replace("\r\n", "\n")[:200000]
+    task.additional_info = str(data.get("additional_info", "")).replace("\r\n", "\n")[:20000]
     task.reference = str(data.get("reference", "")).strip()[:255]
     if reminder != task.reminder_at:
         task.reminder_state = "done" if reminder is None or reminder <= utcnow() else ""
@@ -203,7 +210,7 @@ def task_new(request: Request, user: User = Depends(_any), db: Session = Depends
     t = ShTask(status="pending", matrix=1, lead_id=user.id, start_at=start,
                deadline=parse_local(fmt_d(start), end_of_day=True), reminder_at=start - dt.timedelta(minutes=15))
     t.lead = user
-    return render(request, "shutro/task.html", _ctx(t=t, new=True, users=users(db), stakeholders=stakeholder_names(db),
+    return render(request, "shutro/task.html", _ctx(t=t, new=True, users=users(db), stake_info=stakeholder_info(db), stakeholders=stakeholder_names(db),
                                                     editable=True, updates=[], history=[]))
 
 
@@ -217,7 +224,7 @@ async def task_create(request: Request, user: User = Depends(_any), db: Session 
     except ValueError as e:
         flash(request, str(e), "danger")
         return render(request, "shutro/task.html", _ctx(t=t, new=True, users=users(db), editable=True, updates=[],
-                                                        history=[], stakeholders=stakeholder_names(db, t.stakeholder)))
+                                                        history=[], stake_info=stakeholder_info(db), stakeholders=stakeholder_names(db, t.stakeholder)))
     mx = db.scalar(select(func.min(ShTask.position))) or 0
     t.position = mx - 1
     db.add(t)
@@ -235,7 +242,7 @@ def task_page(tid: int, request: Request, user: User = Depends(_any), db: Sessio
     ups = db.scalars(select(ShUpdate).where(ShUpdate.task_id == t.id).order_by(ShUpdate.created_at.desc())).all()
     hist = db.scalars(select(ShChange).where(ShChange.task_id == t.id).order_by(ShChange.at.desc(), ShChange.id.desc())).all()
     return render(request, "shutro/task.html", _ctx(
-        t=t, new=False, users=users(db), stakeholders=stakeholder_names(db, t.stakeholder), editable=can_edit(user, t),
+        t=t, new=False, users=users(db), stake_info=stakeholder_info(db), stakeholders=stakeholder_names(db, t.stakeholder), editable=can_edit(user, t),
         deletable=can_delete(user, t), can_update=can_update(user, t), updates=ups, history=hist))
 
 

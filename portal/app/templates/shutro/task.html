@@ -38,6 +38,22 @@
     <input name="reference" class="form-control" maxlength="255" value="{{ t.reference or '' }}" placeholder="TT No. / Email Sub / Any Source" {{ ro }}></div>
   <div class="col-12"><label class="form-label small">Details</label>
     <textarea name="details" rows="6" class="form-control" {{ ro }}>{{ t.details or '' }}</textarea></div>
+  <div class="col-12"><label class="form-label small">Additional Information <span class="text-secondary">(filled from the stakeholder's descriptions when you choose a stakeholder; you can edit it)</span></label>
+    <textarea name="additional_info" id="shAddInfo" rows="3" class="form-control" {{ ro }}>{{ t.additional_info or '' }}</textarea></div>
+  <script type="application/json" id="shStakeInfo">{{ stake_info|tojson }}</script>
+  <script>(function () {
+    var sel = document.getElementById('shStake'), box = document.getElementById('shAddInfo'), info = {};
+    try { info = JSON.parse(document.getElementById('shStakeInfo').textContent); } catch (e) {}
+    if (!sel || !box) return;
+    var last = info[sel.value] || '';
+    function fill() {
+      var v = info[sel.value] || '';
+      if (!box.value.trim() || box.value === last) box.value = v;   // never overwrite what someone typed
+      last = v;
+    }
+    sel.addEventListener('change', fill);
+    {% if new %}if (!box.value.trim() && sel.value) fill();{% endif %}
+  })();</script>
   {% if not new %}<div class="col-12 small text-secondary">Created {{ t.created_at|ts }} by {{ t.created_by }}{% if t.updated_by %} · last changed {{ t.updated_at|ts }} by {{ t.updated_by }}{% endif %}{% if t.completed_at %} · completed {{ t.completed_at|ts }}{% endif %}</div>{% endif %}
 </div>
 {% if editable %}<div class="card-footer d-flex justify-content-end gap-2"><button class="btn btn-baak"><i class="bi bi-check-lg"></i> {{ 'Add task' if new else 'Save' }}</button></div>{% endif %}

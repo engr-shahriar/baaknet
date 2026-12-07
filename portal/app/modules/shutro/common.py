@@ -21,9 +21,10 @@ WEIGHTS = (1, 2, 3, 4, 5)
 SNOOZE_MINUTES = (5, 10, 15, 30, 60, 180)
 FIELD_LABELS = {"taskid": "Taskid", "stakeholder": "Stakeholder", "agenda": "Agenda", "status": "Status",
                 "matrix": "Priority Matrix", "weight": "Priority Weight", "lead": "Lead", "details": "Details",
+                "additional_info": "Additional Information",
                 "reference": "Reference", "start_at": "Start Time", "deadline": "Deadline", "reminder_at": "Reminder",
                 "created_at": "Created time", "created_by": "Created by"}
-EDIT_FIELDS = ("stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "reference", "start_at",
+EDIT_FIELDS = ("stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "additional_info", "reference", "start_at",
                "deadline", "reminder_at")
 SORTS = {"deadline": "Deadline", "start_at": "Start time", "priority": "Priority (matrix, then weight)",
          "weight": "Priority weight", "status": "Status", "agenda": "Agenda", "stakeholder": "Stakeholder",

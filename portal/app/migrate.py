@@ -68,6 +68,13 @@ ADDED_COLUMNS = {
         "diag_json": "MEDIUMTEXT NULL",
         "diag_wanted_json": "TEXT NULL",
     },
+    "sh_stakeholders": {
+        "description2": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
+        "description3": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
+    },
+    "sh_tasks": {
+        "additional_info": "TEXT NULL",                      # 3.28.0
+    },
     "boraddo_numbers": {
         "channel": "VARCHAR(32) NOT NULL DEFAULT ''",
         "shortcode": "VARCHAR(32) NOT NULL DEFAULT ''",

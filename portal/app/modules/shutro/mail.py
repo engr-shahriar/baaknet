@@ -35,7 +35,7 @@ def settings(db: Session) -> dict[str, dict]:
         v = raw.get(k) if isinstance(raw.get(k), dict) else {}
         push_to = v.get("push_to") if isinstance(v.get("push_to"), list) else []
         out[k] = {"on": v.get("on", True), "cc": v.get("cc", ""), "bcc": v.get("bcc", ""),
-                  "subject": v.get("subject") or subj, "push": v.get("push", True),
+                  "subject": v.get("subject") or subj, "intro": v.get("intro", ""), "push": v.get("push", True),
                   "push_to": [str(x) for x in push_to if ":" in str(x)]}
     return out
 
@@ -57,13 +57,38 @@ def _mailable(*emails) -> list[str]:
     return addr_list(",".join(e for e in emails if e))
 
 
-def _subject(tpl: str, task: ShTask, **extra) -> str:
-    vals = {"taskid": task.taskid, "agenda": task.agenda, "stakeholder": task.stakeholder,
-            "status": STATUSES.get(task.status, task.status), "lead": value_text(task, "lead"), **extra}
+PLACEHOLDERS = ("taskid", "agenda", "stakeholder", "status", "lead", "lead_email", "creator", "by", "deadline", "action")
+
+
+class _Keep(dict):
+    def __missing__(self, key):   # an unknown {placeholder} stays as typed instead of breaking the email
+        return "{" + key + "}"
+
+
+def person_name(u: User | None) -> str:
+    """A user's name for subjects and greetings (3.28.0): the name only, else the part of the email before @."""
+    if u is None:
+        return ""
+    return (u.name or "").strip() or (u.email or "").split("@")[0]
+
+
+def _vals(task: ShTask, **extra) -> dict:
+    return _Keep({"taskid": task.taskid, "agenda": task.agenda, "stakeholder": task.stakeholder,
+                  "status": STATUSES.get(task.status, task.status), "lead": person_name(task.lead),
+                  "lead_name": person_name(task.lead), "lead_email": task.lead.email if task.lead else "",
+                  "creator": task.created_by, "deadline": fmt_d(task.deadline), "by": "", "action": "", **extra})
+
+
+def fill(tpl: str, task: ShTask, **extra) -> str:
     try:
-        return tpl.format(**vals)
-    except (KeyError, IndexError, ValueError):
-        return f"[{task.taskid}] {task.agenda}"
+        return tpl.format_map(_vals(task, **extra))
+    except (IndexError, ValueError, AttributeError):
+        return tpl
+
+
+def _subject(tpl: str, task: ShTask, **extra) -> str:
+    out = fill(tpl, task, **extra)
+    return out if out.strip() else f"[{task.taskid}] {task.agenda}"
 
 
 def link(task: ShTask) -> str:
@@ -112,7 +137,7 @@ def text_page(title: str, intro: str, tables, url: str) -> str:
 
 def field_rows(task: ShTask, html: bool) -> list[tuple[str, str]]:
     rows = []
-    for f in ("taskid", "stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "reference",
+    for f in ("taskid", "stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "additional_info", "reference",
               "start_at", "deadline", "reminder_at", "created_at", "created_by"):
         v = value_text(task, f)
         if v:
@@ -138,7 +163,7 @@ def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intr
     s = settings(db)[event]
     bell = push_targets(db, to if bell_people is None else bell_people, s, by)
     if bell:
-        notify(db, bell, SEVERITY.get(event, "info"), _subject(s["subject"], task, **subject_extra),
+        notify(db, bell, SEVERITY.get(event, "info"), _subject(s["subject"], task, by=by, **subject_extra),
                "\n".join(x for x in (title, intro, f"Stakeholder: {task.stakeholder}") if x),
                f"/shutro/tasks/{task.id}", module="shutro")
     if not s["on"]:
@@ -147,7 +172,10 @@ def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intr
     if not to and not cc and not bcc:
         return
     url = link(task)
-    queue_email(db, _subject(s["subject"], task, **subject_extra), text_page(title, intro, tables_t, url),
+    if (s.get("intro") or "").strip():   # 3.28.0: the event's own opening text ("Dear {lead}, ...") above the automatic line
+        own = fill(s["intro"].replace("\r\n", "\n").strip(), task, by=by, **subject_extra)
+        intro = own + ("\n\n" + intro if intro else "")
+    queue_email(db, _subject(s["subject"], task, by=by, **subject_extra), text_page(title, intro, tables_t, url),
                 to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc, module="shutro")
 
 

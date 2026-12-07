@@ -44,7 +44,7 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SHOILI"
-        self.version = "3.27.4"
+        self.version = "3.28.0"
         # Installed modules (set up by install.sh): ruddho = Baak Songjom, sutra = Baakkalap, boraddo = Baak Boraddo,
         # shutro = Baak Shutro (3.23.0).
         # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting

@@ -681,6 +681,8 @@ class ShStakeholder(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(128), unique=True)
     description: Mapped[str] = mapped_column(String(255), default="")
+    description2: Mapped[str] = mapped_column(String(255), default="")   # 3.28.0
+    description3: Mapped[str] = mapped_column(String(255), default="")   # 3.28.0
     source: Mapped[str] = mapped_column(String(48), default="manual")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
@@ -699,6 +701,7 @@ class ShTask(Base):
     lead_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     lead: Mapped[User | None] = relationship(lazy="joined", foreign_keys=[lead_id])
     details: Mapped[str] = mapped_column(LongText, default="")
+    additional_info: Mapped[str] = mapped_column(Text, default="")   # 3.28.0: prefilled from the stakeholder's descriptions
     reference: Mapped[str] = mapped_column(String(255), default="")
     start_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     deadline: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)

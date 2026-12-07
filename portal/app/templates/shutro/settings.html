@@ -12,12 +12,14 @@
   <div class="col-md-6"><label class="form-label small mb-0">Subject prefix (before every subject, empty = none)</label>
     <input name="mail_prefix" class="form-control form-control-sm" value="{{ mail_prefix }}" placeholder="e.g. [Baak Shutro]"></div>
 </div>
-<div class="table-responsive mt-2"><table class="table table-sm mb-0 align-middle"><thead><tr><th>On</th><th>Event</th><th>To</th><th>Cc</th><th>Bcc</th><th>Subject</th><th title="Bell in the portal and notification on the phone app">Bell / phone app</th></tr></thead><tbody>
+<div class="small text-secondary mt-2">Subject and intro can use <code>{lead}</code> (the Lead's name), <code>{lead_email}</code>, <code>{taskid}</code>, <code>{agenda}</code>, <code>{stakeholder}</code>, <code>{status}</code>, <code>{deadline}</code>, <code>{creator}</code>, <code>{by}</code> (who made the change){% raw %}{% endraw %}. The intro is the opening text of the email, above the task table (several lines allowed); empty = no intro.</div>
+<div class="table-responsive mt-2"><table class="table table-sm mb-0 align-middle"><thead><tr><th>On</th><th>Event</th><th>To</th><th>Cc</th><th>Bcc</th><th>Subject / email intro</th><th title="Bell in the portal and notification on the phone app">Bell / phone app</th></tr></thead><tbody>
 {% for k, (label, to, _) in events.items() %}{% set m = mail[k] %}<tr>
   <td><input class="form-check-input" type="checkbox" name="{{ k }}_on" {{ 'checked' if m.on }}></td><td class="fw-semibold">{{ label }}</td><td class="small text-secondary">{{ to }}</td>
   <td><input name="{{ k }}_cc" class="form-control form-control-sm" value="{{ m.cc }}" placeholder="a@x.com, b@y.com"></td>
   <td><input name="{{ k }}_bcc" class="form-control form-control-sm" value="{{ m.bcc }}"></td>
-  <td><input name="{{ k }}_subject" class="form-control form-control-sm" value="{{ m.subject }}" style="min-width:18em"></td>
+  <td><input name="{{ k }}_subject" class="form-control form-control-sm" value="{{ m.subject }}" style="min-width:18em">
+    <textarea name="{{ k }}_intro" rows="2" class="form-control form-control-sm mt-1" placeholder="Email intro (optional), e.g. Dear Mr. {lead},&#10;The following task is for your lead:">{{ m.intro }}</textarea></td>
   <td style="min-width:15em"><div class="form-check form-check-inline small mb-1"><input class="form-check-input" type="checkbox" id="{{ k }}_push" name="{{ k }}_push" {{ 'checked' if m.push }}><label class="form-check-label" for="{{ k }}_push">{{ to }}</label></div>
     <select name="{{ k }}_push_to" class="form-select form-select-sm" multiple size="3" title="Also these roles, user groups or users (Ctrl / Shift to choose several)">
     {% for v, label in push_choices %}<option value="{{ v }}" {{ 'selected' if v in m.push_to }}>{{ label }}</option>{% endfor %}

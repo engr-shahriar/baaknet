@@ -10,14 +10,14 @@
 <p class="small text-secondary">The <b>Stakeholder</b> list of every task. Stakeholders come from this list (typed in), from CSV files, or from API / curl sources below that are pulled on a schedule. A stakeholder that tasks use is switched off instead of deleted.</p>
 <div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control" data-table-filter="#stTable" data-unit="stakeholder(s)" placeholder="Search stakeholders"><span class="input-group-text small text-secondary" data-filter-count="#stTable"></span></div>
 <div class="card mb-4"><div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="stTable" data-sortable data-columns="shutro-stakeholders">
-<thead><tr><th>Name</th><th>Description</th><th>Source</th><th>Tasks</th><th>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
-{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}"><td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td>
+<thead><tr><th>Name</th><th>Description</th><th>Description 2</th><th>Description 3</th><th>Source</th><th>Tasks</th><th>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}"><td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td>
   <td class="small">{{ src_names.get(s.source) and ('API: ' ~ src_names.get(s.source)) or {'manual': 'typed in', 'csv': 'CSV'}.get(s.source, s.source) }}</td>
   <td>{{ counts.get(s.name, 0) }}</td><td>{{ 'yes' if s.active else 'no' }}</td>
-  {% if can_manage %}<td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#stModal" data-st='{{ {"id": s.id, "name": s.name, "description": s.description}|tojson }}'><i class="bi bi-pencil"></i></button>
+  {% if can_manage %}<td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#stModal" data-st='{{ {"id": s.id, "name": s.name, "description": s.description, "description2": s.description2 or "", "description3": s.description3 or ""}|tojson }}'><i class="bi bi-pencil"></i></button>
     <form method="post" action="/shutro/stakeholders" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="toggle" class="btn btn-sm btn-outline-secondary" title="Switch on / off"><i class="bi bi-toggle-{{ 'on' if s.active else 'off' }}"></i></button>
     <button name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete {{ s.name }}?')"><i class="bi bi-trash"></i></button></form></td>{% endif %}</tr>
-{% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 
 <h2 class="h5"><i class="bi bi-cloud-download"></i> API / curl sources</h2>
@@ -54,6 +54,8 @@
   <div class="col-md-4"><label class="form-label small">Records at (JSON path)</label><input name="records" class="form-control form-control-sm" value="{{ e.records or '' }}" placeholder="e.g. data.items (empty = top level)"></div>
   <div class="col-md-4"><label class="form-label small">Name field</label><input name="name_field" class="form-control form-control-sm" value="{{ e.name_field or 'name' }}" placeholder="name or customer.name"></div>
   <div class="col-md-4"><label class="form-label small">Description field (optional)</label><input name="desc_field" class="form-control form-control-sm" value="{{ e.desc_field or '' }}"></div>
+  <div class="col-md-4 offset-md-4"><label class="form-label small">Description field2 (optional)</label><input name="desc_field2" class="form-control form-control-sm" value="{{ e.desc_field2 or '' }}" placeholder="e.g. rate or customer.phone"></div>
+  <div class="col-md-4"><label class="form-label small">Description field3 (optional)</label><input name="desc_field3" class="form-control form-control-sm" value="{{ e.desc_field3 or '' }}"></div>
   <div class="col-md-6"><label class="form-label small">Mode</label><select name="mode" class="form-select form-select-sm"><option value="add">Add new, update descriptions</option><option value="sync" {{ 'selected' if e.mode == 'sync' }}>... and switch off this source's stakeholders that are gone</option></select></div>
   <div class="col-md-6 d-flex align-items-end gap-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="enabled" id="srcOn" {{ 'checked' if not e or e.enabled }}><label class="form-check-label small" for="srcOn">Enabled</label></div>
     <div class="form-check"><input class="form-check-input" type="checkbox" name="verify_tls" id="srcTls" {{ 'checked' if not e or e.verify_tls }}><label class="form-check-label small" for="srcTls">Check the TLS certificate</label></div></div>
@@ -68,7 +70,9 @@
 <form method="post" action="/shutro/stakeholders">{{ csrf_field() }}<input type="hidden" name="id">
   <div class="modal-header"><h5 class="modal-title">Stakeholder</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body"><label class="form-label small">Name</label><input name="name" class="form-control mb-2" required maxlength="128">
-    <label class="form-label small">Description</label><input name="description" class="form-control" maxlength="255">
+    <label class="form-label small">Description</label><input name="description" class="form-control mb-2" maxlength="255">
+    <label class="form-label small">Description 2</label><input name="description2" class="form-control mb-2" maxlength="255">
+    <label class="form-label small">Description 3</label><input name="description3" class="form-control" maxlength="255">
     <div class="form-text">Renaming also renames it on its tasks.</div></div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Save</button></div>
 </form></div></div></div>
@@ -76,7 +80,7 @@
 <form method="post" action="/shutro/stakeholders/import" enctype="multipart/form-data">{{ csrf_field() }}
   <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import stakeholders</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body"><input type="file" name="file" accept=".csv,text/csv,.txt" class="form-control mb-2" required>
-    <div class="form-text mb-2">Columns <code>name,description</code> (header optional; a file with one name per line works too).</div>
+    <div class="form-text mb-2">Columns <code>name,description,description2,description3</code> (header optional; a file with one name per line works too).</div>
     <select name="mode" class="form-select"><option value="add">Add new only</option><option value="update">Add new and update descriptions</option></select></div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Import</button></div>
 </form></div></div></div>
