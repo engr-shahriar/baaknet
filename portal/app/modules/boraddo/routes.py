@@ -52,14 +52,16 @@ def _search_from(params, pfx) -> tuple[Search | None, str]:
     filters = {k: params.get(k, "") for k in FILTER_KEYS}
     shared = sum(x.prefix == p.prefix for x in pfx) > 1
     try:
-        return Search(p, str(params.get("f1", "") or ""), str(params.get("f2", "") or ""), filters, shared), ""
+        return Search(p, str(params.get("f1", "") or ""), str(params.get("f2", "") or ""), filters, shared,
+                      str(params.get("sort", "") or "number"), params.get("dir") == "desc"), ""
     except PoolError as e:
         return Search(p, "", "", {}, shared), str(e)
 
 
 def _query_string(s: Search, **over) -> str:
     from urllib.parse import urlencode
-    q = {"p": f"{s.prefix.prefix}/{s.prefix.length}", "f1": s.f1, "f2": s.f2, **s.filters, **over}
+    q = {"p": f"{s.prefix.prefix}/{s.prefix.length}", "f1": s.f1, "f2": s.f2, **s.filters,
+         "sort": "" if s.sort == "number" else s.sort, "dir": "desc" if s.desc else "", **over}
     return urlencode({k: v for k, v in q.items() if v not in ("", None)})
 
 

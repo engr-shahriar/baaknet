@@ -24,6 +24,7 @@
   </div>
   <div class="form-text">Both fields: every number from field 1 to field 2. One field: numbers whose subscriber digits contain it (whole or partial match). Type the digits after the prefix or full numbers.</div>
   <input type="hidden" name="per" value="{{ res.per if res else 100 }}">
+  {% if s and s.sort != 'number' %}<input type="hidden" name="sort" value="{{ s.sort }}">{% endif %}{% if s and s.desc %}<input type="hidden" name="dir" value="desc">{% endif %}
 </form>
 {% if error %}<div class="alert alert-warning py-2">{{ error }}</div>{% endif %}
 {% if gen %}<div class="alert alert-info py-2 small"><i class="bi bi-hourglass-split"></i> Generating the numbers of {{ s.prefix.prefix }} as Free: {{ '{:,}'.format(gen[0]) }} of {{ '{:,}'.format(gen[1]) }} done. Search already shows every number.</div>{% endif %}
@@ -44,7 +45,9 @@
 {% set fkey = {'number': 'fn', 'status': 'fs', 'channel': 'fch', 'client': 'fc', 'status_by': 'fb', 'status_on': 'fo', 'shortcode': 'fsc', 'remarks': 'fr'} %}
 <thead>
 <tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
-  {% for c in cols %}<th>{{ 'Number' if c == 'number' else field_labels[c] }}</th>{% endfor %}</tr>
+  {% for c in cols %}{% set on = s.sort == c %}<th class="text-nowrap"><a class="text-reset text-decoration-none" title="Sort by this column (click again to reverse)"
+    href="/boraddo?{{ qs(sort='' if c == 'number' else c, dir='desc' if on and not s.desc else '', page='', per=res.per) }}">{{ 'Number' if c == 'number' else field_labels[c] }}
+    <i class="bi {{ ('bi-sort-down' if s.desc else 'bi-sort-up') if on else 'bi-arrow-down-up text-secondary opacity-50' }} small"></i></a></th>{% endfor %}</tr>
 <tr class="bor-filters"><th>{% for c in hidden %}{% set f = fkey.get(c) or xinfo[c][1] %}{% if s.filters[f] %}<input type="hidden" form="sform" name="{{ f }}" value="{{ s.filters[f] }}">{% endif %}{% endfor %}</th>
   {% for c in cols %}{% set f = fkey.get(c) or xinfo[c][1] %}<th>
   {%- if c == 'status' %}<select form="sform" name="fs" class="form-select form-select-sm" onchange="this.form.submit()">

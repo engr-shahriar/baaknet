@@ -255,6 +255,9 @@ def locked(db: Session, numbers: list[str]) -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ search
+SORTABLE = ("number",) + FIELDS
+DATE_FIELDS = ("status_on",) + tuple(k for k in EXTRA_KEYS if EXTRA_KIND.get(k) == "date")
+NUMERIC_FIELDS = ("channel", "shortcode") + tuple(k for k in EXTRA_KEYS if EXTRA_KIND.get(k) == "decimal")
 FILTER_KEYS = ("fn", "fs", "fch", "fc", "fb", "fo", "fsc", "fr") + tuple(EXTRA_FILTER)   # number, status, channel, client, by, on, shortcode, remarks + 3.7.0 fields
 
 
@@ -266,10 +269,61 @@ class Search:
     filters: dict | None = None
 
     shared: bool = False
+    sort: str = "number"     # 3.27.3: sort column (number or any field) and direction
+    desc: bool = False
 
     def __post_init__(self):
         self.filters = {k: str((self.filters or {}).get(k, "") or "").strip() for k in FILTER_KEYS}
+        if self.sort not in SORTABLE:
+            self.sort = "number"
         self.crit = self._criterion()
+
+    # --- sorting (3.27.3): empty values always last, numbers as numbers, status in workflow order
+    def _order(self) -> list:
+        from sqlalchemy import Numeric, case, cast, func
+        N = BoraddoNumber
+        if self.sort == "number":
+            return [N.number.desc() if self.desc else N.number]
+        col = getattr(N, self.sort)
+        if self.sort == "status":
+            key = case(*[(col == st, i) for i, st in enumerate(STATUSES)], else_=len(STATUSES))
+            empty = None
+        elif self.sort in DATE_FIELDS:
+            key, empty = col, col.is_(None)
+        elif self.sort in NUMERIC_FIELDS:
+            key, empty = cast(func.nullif(col, ""), Numeric(38, 6)), (col.is_(None) | (col == ""))
+        else:
+            key, empty = func.lower(col), (col.is_(None) | (col == ""))
+        out = [case((empty, 1), else_=0)] if empty is not None else []
+        return out + [key.desc() if self.desc else key, N.number]
+
+    def _py_key(self, rows: dict):
+        """Sort key for the not-yet-generated pool (virtual Free numbers have empty values)."""
+        f, desc = self.sort, self.desc
+
+        def key(n):
+            r = rows.get(n)
+            if f == "status":
+                v = STATUSES.index(r.status) if r is not None and r.status in STATUSES else 0
+                return (0, -v if desc else v, n)
+            if r is None:
+                v = ""
+            elif f in DATE_FIELDS:
+                d = getattr(r, f)
+                v = d.isoformat() if d else ""
+            else:
+                v = extra_value(r, f) if f in EXTRA_KEYS else (getattr(r, f) or "")
+            if v == "":
+                return (1, 0, n)
+            if f in NUMERIC_FIELDS:
+                try:
+                    x = float(v)
+                except ValueError:
+                    x = 0.0
+                return (0, -x if desc else x, n)
+            v = v.lower()
+            return (0, "".join(chr(0x10FFFF - ord(c)) for c in v) + "\U0010FFFF" if desc else v, n)
+        return key
 
     # --- what the two fields mean
     def _norm(self, v: str) -> str:
@@ -379,6 +433,14 @@ class Search:
 
     def result(self, db: Session):
         """(sorted sequence of subscriber ints, stored rows by int)."""
+        seq, rows = self._result(db)
+        if self.sort != "number":
+            seq = sorted(seq, key=self._py_key(rows))
+        elif self.desc:
+            seq = list(reversed(seq))
+        return seq, rows
+
+    def _result(self, db: Session):
         rows = self.stored(db)
         fn = re.sub(r"\D", "", self.filters["fn"])
         p = self.prefix
@@ -446,7 +508,7 @@ class Search:
         total = db.scalar(select(func.count()).select_from(N).where(*w)) or 0
         pages = max(1, -(-total // per))
         page = min(max(1, page), pages)
-        rows = db.scalars(select(N).where(*w).order_by(N.number).offset((page - 1) * per).limit(per)).all()
+        rows = db.scalars(select(N).where(*w).order_by(*self._order()).offset((page - 1) * per).limit(per)).all()
         items = [(r.number, r) for r in rows]
         lock = locked(db, [n for n, _ in items]) if items else {}
         counts = {s: 0 for s in STATUSES}
@@ -492,7 +554,7 @@ class Search:
     def iter_rows(self, db: Session, limit: int):
         if is_generated(db, self.prefix):
             N = BoraddoNumber
-            q = select(N).where(*self._where()).order_by(N.number).limit(limit).execution_options(yield_per=5000)
+            q = select(N).where(*self._where()).order_by(*self._order()).limit(limit).execution_options(yield_per=5000)
             for r in db.scalars(q):
                 yield r.number, r
             return
