@@ -34,7 +34,7 @@
       <div class="col-8"><input name="client" class="form-control form-control-sm" value="{{ f.client or '' }}" data-set="a_client"></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="a_by" {% if 'status_by' in f %}checked{% endif %}><label class="form-check-label small" for="a_by">By</label></div></div>
       <div class="col-8"><input name="status_by" class="form-control form-control-sm" value="{{ f.status_by or '' }}" data-set="a_by" placeholder="automatic: {{ req.requested_by.split('@')[0] }}"></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="a_on" {% if 'status_on' in f %}checked{% endif %}><label class="form-check-label small" for="a_on">On</label></div></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="a_on" {% if 'status_on' in f %}checked{% endif %}><label class="form-check-label small" for="a_on">Updated On</label></div></div>
       <div class="col-8"><input name="status_on" type="date" class="form-control form-control-sm" value="{{ f.status_on or '' }}" data-set="a_on"></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_shortcode" id="a_sc" {% if 'shortcode' in f %}checked{% endif %}><label class="form-check-label small" for="a_sc">Shortcode</label></div></div>
       <div class="col-8"><input name="shortcode" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.shortcode or '' }}" data-set="a_sc"></div>

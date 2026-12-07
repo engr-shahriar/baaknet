@@ -30,7 +30,7 @@ _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "preboo
 EXTRA = (
     ("cdr_name", "CDR name", "text", 128, "fcd", ("cdr name", "cdr_name", "cdr")),
     ("rate", "Rate", "decimal", 32, "fra", ("rate",)),
-    ("rec_date", "Date", "date", 10, "fdt", ("date",)),
+    ("rec_date", "Act. Date", "date", 10, "fdt", ("date", "act. date", "act date", "activation date", "activation_date", "rec_date")),
     ("address", "Address", "text", 255, "fad", ("address", "addr")),
     ("credit_limit", "Credit limit", "decimal", 32, "fcl", ("credit limit", "credit_limit", "creditlimit", "credit")),
     ("history", "History", "text", 4000, "fhi", ("history",)),
@@ -39,7 +39,7 @@ EXTRA_KEYS = tuple(e[0] for e in EXTRA)
 EXTRA_KIND = {e[0]: e[2] for e in EXTRA}
 EXTRA_FILTER = {e[4]: e[0] for e in EXTRA}
 FIELDS = ("status", "channel", "client", "status_by", "status_on", "shortcode") + EXTRA_KEYS + ("remarks",)
-FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "On", "shortcode": "Shortcode",
+FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "Updated On", "shortcode": "Shortcode",
                 **{e[0]: e[1] for e in EXTRA}, "remarks": "Remarks"}
 FIELD_MAX = {"channel": 32, "shortcode": 32, "client": 255, "status_by": 128, "remarks": 2000, **{e[0]: e[3] for e in EXTRA}}
 MAX_SUFFIX = 7          # digits after the prefix: at most 10 million numbers per prefix

@@ -15,7 +15,7 @@ HEADER = ["number", "status", "channel", "client", "by", "on", "shortcode", "cdr
           "history", "remarks"]
 _COLUMN = {"shortcode": "shortcode", "short code": "shortcode", "sc": "shortcode", "channel": "channel", "ch": "channel", "channel no": "channel", "channel number": "channel", "number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
            "client": "client", "client name": "client", "by": "status_by", "status by": "status_by", "user": "status_by",
-           "on": "status_on", "status date": "status_on", "status_on": "status_on", "date of status": "status_on",
+           "on": "status_on", "updated on": "status_on", "updated_on": "status_on", "status date": "status_on", "status_on": "status_on", "date of status": "status_on",
            **{name: e[0] for e in EXTRA for name in e[5]},   # 3.7.0: "date" is now the Date field (status date = "on")
            "remarks": "remarks", "remark": "remarks", "note": "remarks"}
 CLEAR = "-"   # a cell with only "-" empties that field; an empty cell keeps it
