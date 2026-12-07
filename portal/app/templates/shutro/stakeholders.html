@@ -34,7 +34,8 @@
 </tbody></table></div></div>
 {% if can_manage %}{% set e = edit_src or {} %}
 <form method="post" action="/shutro/sources" class="card mb-3" id="srcForm">{{ csrf_field() }}<input type="hidden" name="id" value="{{ e.id or '' }}">
-<div class="card-header">{{ 'Edit source ' ~ e.name if e else 'Add an API / curl source' }}</div>
+<div class="card-header d-flex justify-content-between align-items-center">{{ 'Edit source ' ~ e.name if e.id else 'Add an API / curl source' }}
+  {% if not e.id %}<a class="btn btn-sm btn-outline-primary" href="/shutro/stakeholders?preset=iptsp#srcForm"><i class="bi bi-lightning"></i> IPTSP clients preset</a>{% endif %}</div>
 <div class="card-body row g-2">
   <div class="col-md-4"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" value="{{ e.name or '' }}" placeholder="e.g. CRM customers"></div>
   <div class="col-md-8"><label class="form-label small">curl command <span class="text-secondary">(paste it; or fill in URL / method / headers instead)</span></label>
@@ -45,6 +46,7 @@
   <div class="col-md-2"><label class="form-label small">Pull every (min)</label><input name="every" type="number" min="0" class="form-control form-control-sm" value="{{ e.every or 0 }}" title="0 = only with Pull now"></div>
   <div class="col-md-6"><label class="form-label small">Headers (one per line)</label><textarea name="headers" rows="2" class="form-control form-control-sm font-monospace" placeholder="Authorization: Bearer ...">{{ e.headers or '' }}</textarea></div>
   <div class="col-md-6"><label class="form-label small">POST body</label><textarea name="body" rows="2" class="form-control form-control-sm font-monospace">{{ e.body or '' }}</textarea></div>
+  {% include "_api_conn.html" %}
   <div class="col-md-4"><label class="form-label small">Records at (JSON path)</label><input name="records" class="form-control form-control-sm" value="{{ e.records or '' }}" placeholder="e.g. data.items (empty = top level)"></div>
   <div class="col-md-4"><label class="form-label small">Name field</label><input name="name_field" class="form-control form-control-sm" value="{{ e.name_field or 'name' }}" placeholder="name or customer.name"></div>
   <div class="col-md-4"><label class="form-label small">Description field (optional)</label><input name="desc_field" class="form-control form-control-sm" value="{{ e.desc_field or '' }}"></div>
@@ -53,6 +55,8 @@
     <div class="form-check"><input class="form-check-input" type="checkbox" name="verify_tls" id="srcTls" {{ 'checked' if not e or e.verify_tls }}><label class="form-check-label small" for="srcTls">Check the TLS certificate</label></div></div>
 </div>
 <div class="card-footer d-flex gap-2 justify-content-end">{% if e %}<a class="btn btn-sm btn-outline-secondary me-auto" href="/shutro/stakeholders">Cancel</a>{% endif %}
+  <button name="action" value="preset" class="btn btn-sm btn-outline-secondary" title="Fill in the IPTSP numbers API: client names from cdr_name, address as description"><i class="bi bi-lightning"></i> IPTSP preset</button>
+  <button name="action" value="health" class="btn btn-sm btn-outline-secondary"><i class="bi bi-heart-pulse"></i> Check connection</button>
   <button name="action" value="test" class="btn btn-sm btn-outline-primary"><i class="bi bi-plug"></i> Test (show names, save nothing)</button><button name="action" value="save" class="btn btn-sm btn-baak">Save source</button></div>
 </form>
 

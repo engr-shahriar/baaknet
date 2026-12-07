@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from ... import apiclient
 from ...core import audit
 from ...db import get_db
 from ...models import User
@@ -21,9 +22,32 @@ _perm = require("boraddo.settings")
 def _page(request, db, edit: dict | None = None, preview: dict | None = None, error: str = ""):
     items = apisync.sources(db)
     return render(request, "boraddo/api.html", {
-        "sources": items, "edit": edit, "preview": preview, "error": error, "fields": FIELDS, "field_labels": FIELD_LABELS,
+        "sources": items, "edit": _view(edit) if edit else None, "preview": preview, "error": error, "fields": FIELDS, "field_labels": FIELD_LABELS,
         "status_labels": STATUS_LABELS, "status_badges": STATUS_BADGES,
     })
+
+
+# IPTSP numbers API (IPTSP API Integration Guide): record field -> number field
+IPTSP_MAP = {"status": "status", "channel": "channel", "cdr_name": "cdr_name", "rate": "rate", "rec_date": "activation_date",
+             "address": "address", "credit_limit": "credit_limit", "remarks": "remarks"}
+IPTSP_STATUS = "active=allotted\ninactive=discontinued"
+
+
+def iptsp(src: dict) -> dict:
+    """Fill the IPTSP connection and mapping into a source (name, credentials, filters, mode and schedule stay)."""
+    src = dict(src)
+    src.update(apiclient.IPTSP_PRESET, number="number", map=dict(IPTSP_MAP), status_map=IPTSP_STATUS, skip_empty=True)
+    if not src.get("name") or src.get("name") == "API source":
+        src["name"] = "IPTSP numbers"
+    return src
+
+
+def _view(src: dict) -> dict:
+    """The source as the form shows it: never the sealed secret, only whether one is saved."""
+    v = {k: x for k, x in src.items() if k != "secret"}
+    v["sealed"] = src.get("secret", "")   # encrypted; lets Test / Check keep typed credentials until Save
+    v["has_pass"], v["has_key"] = apiclient.has_secret(src, "password"), apiclient.has_secret(src, "api_key")
+    return v
 
 
 def _from_form(data: dict, old: dict | None) -> dict:
@@ -42,7 +66,9 @@ def _from_form(data: dict, old: dict | None) -> dict:
         mode="approval" if data.get("mode") == "approval" else "direct",
         skip_empty=data.get("skip_empty") == "on",
         verify_tls=data.get("verify_tls") == "on",
+        status_map=str(data.get("status_map", "")).replace("\r", "").strip()[:1000],
     )
+    apiclient.conn_from_form(data, src, old)
     headers = str(data.get("headers", "")).replace("\r", "")
     if headers.strip() or data.get("clear_headers") == "on" or not old:
         src["headers"] = headers.strip()[:5000]   # empty box on edit = keep the saved headers (they may hold a token)
@@ -55,7 +81,10 @@ def api_page(request: Request, user: User = Depends(_perm), db: Session = Depend
     edit = next((s for s in apisync.sources(db) if s["id"] == sid), None) if sid else None
     if request.query_params.get("new") == "1":
         edit = {"id": "", "enabled": True, "method": "GET", "format": "json", "interval": 60, "mode": "direct",
-                "skip_empty": True, "verify_tls": True, "map": {}, "number": "number"}
+                "skip_empty": True, "verify_tls": True, "map": {}, "number": "number", "retries": 3, "per_page": 200,
+                "key_header": "X-API-Key"}
+        if request.query_params.get("preset") == "iptsp":
+            edit = iptsp(edit)
     return _page(request, db, edit)
 
 
@@ -82,21 +111,32 @@ async def api_save(request: Request, user: User = Depends(_perm), db: Session = 
         flash(request, f"{src.get('name')}: {src.get('last_msg')}", "success" if rep is not None else "danger")
         return RedirectResponse("/boraddo/api", 303)
     src = _from_form(data, old)
-    if not src["url"].lower().startswith(("http://", "https://")):
-        return _page(request, db, src, error="The URL must start with http:// or https://.")
+    if action == "preset":
+        return _page(request, db, dict(iptsp(src), id=sid if old else ""))
+    try:
+        apiclient.check_url(src["url"])
+    except apiclient.ApiError as e:
+        return _page(request, db, dict(src, id=sid if old else ""), error=f"URL: {e}.")
+    if action == "health":
+        try:
+            msg = apiclient.health(src)
+        except Exception as e:  # noqa: BLE001
+            return _page(request, db, dict(src, id=sid if old else ""), error=f"Connection check failed: {e}")
+        flash(request, f"Connection OK: {msg}")
+        return _page(request, db, dict(src, id=sid if old else ""))
     if action == "test":   # fetch and show what would change, write nothing
         try:
             rep = apisync.run(db, src, dry=True)
         except Exception as e:  # noqa: BLE001
-            return _page(request, db, src, error=f"Test failed: {type(e).__name__}: {e}")
-        return _page(request, db, src, preview=rep)
+            return _page(request, db, dict(src, id=sid if old else ""), error=f"Test failed: {e}")
+        return _page(request, db, dict(src, id=sid if old else ""), preview=rep)
     if old:
         items = [src if s["id"] == sid else s for s in items]
     else:
         items.append(src)
     apisync.save_sources(db, items)
     audit(db, user.email, "boraddo.api.save", src["name"],
-          json.dumps({k: v for k, v in src.items() if k not in ("headers", "body", "last_msg")})[:2000],
+          json.dumps({k: v for k, v in src.items() if k not in ("headers", "body", "last_msg", "secret")})[:2000],
           module="boraddo", ip=client_ip(request))
     db.commit()
     flash(request, f"API source {src['name']} saved." + (" It runs every %d minutes." % src["interval"] if src["enabled"] else " (switched off)"))

@@ -1,0 +1,23 @@
+{# Connection fields shared by Boraddo API sources and Shutro stakeholder sources (app/apiclient.py). Needs `e` = the source view. #}
+<input type="hidden" name="sealed" value="{{ e.sealed or '' }}">
+<div class="col-12"><div class="border rounded p-2">
+  <div class="small fw-semibold mb-2"><i class="bi bi-shield-lock"></i> Credentials <span class="fw-normal text-secondary">(stored encrypted, never shown again, never logged, never put in the URL)</span></div>
+  <div class="row g-2">
+    <div class="col-md-3"><label class="form-label small">Basic auth user</label><input name="auth_user" class="form-control form-control-sm" value="{{ e.auth_user or '' }}" autocomplete="off"></div>
+    <div class="col-md-3"><label class="form-label small">Basic auth password</label><input name="auth_pass" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="{{ '•••••• saved: empty keeps it' if e.has_pass else '' }}"></div>
+    <div class="col-md-3"><label class="form-label small">API key</label><input name="api_key" type="password" class="form-control form-control-sm" autocomplete="new-password" placeholder="{{ '•••••• saved: empty keeps it' if e.has_key else '' }}"></div>
+    <div class="col-md-3"><label class="form-label small">API key header</label><input name="key_header" class="form-control form-control-sm font-monospace" value="{{ e.key_header or 'X-API-Key' }}"></div>
+    {% if e.has_pass or e.has_key %}<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="clear_secret" id="cClr"><label class="form-check-label small" for="cClr">Remove the saved password and API key</label></div></div>{% endif %}
+  </div></div></div>
+<div class="col-md-5"><label class="form-label small">Query filters (one <code>name=value</code> per line, empty values are left out)</label>
+  <textarea name="params" rows="3" class="form-control form-control-sm font-monospace" placeholder="status=active&#10;number=09609&#10;cdr_name=Acme">{{ e.params or '' }}</textarea>
+  <div class="form-text">Encoded for the URL (a <code>+</code> is sent as <code>%2B</code>).</div></div>
+<div class="col-md-7"><div class="row g-2">
+  <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="paginate" id="cPg" {{ 'checked' if e.paginate }}><label class="form-check-label small" for="cPg">Read all pages (page=1, 2, … until the last page)</label></div></div>
+  <div class="col-4"><label class="form-label small">Per page</label><input name="per_page" type="number" min="1" max="10000" class="form-control form-control-sm" value="{{ e.per_page or 200 }}" title="IPTSP allows at most 200"></div>
+  <div class="col-4"><label class="form-label small">Page parameter</label><input name="page_param" class="form-control form-control-sm font-monospace" value="{{ e.page_param or 'page' }}"></div>
+  <div class="col-4"><label class="form-label small">Per-page parameter</label><input name="per_page_param" class="form-control form-control-sm font-monospace" value="{{ e.per_page_param or 'per_page' }}"></div>
+  <div class="col-6"><label class="form-label small">Total pages at (JSON path)</label><input name="pages_path" class="form-control form-control-sm font-monospace" value="{{ e.pages_path or 'pagination.total_pages' }}"></div>
+  <div class="col-6"><label class="form-label small">Retries (network / 5xx only)</label><input name="retries" type="number" min="0" max="5" class="form-control form-control-sm" value="{{ e.get('retries', 3) }}"></div>
+</div></div>
+<div class="col-12"><label class="form-label small">Health check URL (optional, for "Check connection")</label><input name="health_url" class="form-control form-control-sm font-monospace" value="{{ e.health_url or '' }}" placeholder="https://iptsp.entrysystembd.com/api/health.php"></div>

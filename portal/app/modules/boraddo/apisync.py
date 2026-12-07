@@ -22,12 +22,11 @@ import io
 import json
 import logging
 import secrets
-import ssl
 import types
-import urllib.request
 
 from sqlalchemy.orm import Session
 
+from ... import apiclient
 from ...core import audit, get_int, get_setting, set_setting
 from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, utcnow
 from .pool import FIELDS, PoolError, clean_value, fix_number, locked, prefix_of, prefixes, rows_for, today, values_of
@@ -66,79 +65,92 @@ def parse_headers(text: str) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------ fetch + parse
-def _dig(obj, path: str):
-    """Value at a dot path ("data.items", "customer.name", "items.0.id"); the object itself for an empty path."""
-    for part in [p for p in (path or "").split(".") if p != ""]:
-        if isinstance(obj, dict):
-            obj = obj.get(part)
-        elif isinstance(obj, list) and part.isdigit() and int(part) < len(obj):
-            obj = obj[int(part)]
-        else:
-            return None
-    return obj
+_dig = apiclient.dig
 
 
-def fetch(src: dict, timeout: float = 60) -> list[dict]:
-    """Download the source and return its records (list of dicts). Raises ValueError / OSError."""
+def fetch(src: dict, timeout: float = 60, meta: dict | None = None) -> list[dict]:
+    """Download the source and return its records (list of dicts); `meta` gets pages / total. Raises ValueError / OSError.
+
+    Credentials, query filters, paging, retries and error handling: see app/apiclient.py (IPTSP API guide)."""
     url = str(src.get("url") or "").strip()
-    if not url.lower().startswith(("http://", "https://")):
-        raise ValueError("the URL must start with http:// or https://")
-    method = "POST" if str(src.get("method", "GET")).upper() == "POST" else "GET"
-    body = str(src.get("body") or "").encode() if method == "POST" else None
-    headers = {"Accept": "application/json, text/csv;q=0.9, */*;q=0.5", "User-Agent": "BaakSAL-Boraddo/1"}
-    headers.update(parse_headers(src.get("headers", "")))
-    if body and not any(k.lower() == "content-type" for k in headers):
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    ctx = ssl.create_default_context()
-    if not src.get("verify_tls", True):
-        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:  # noqa: S310 - admin-configured URL
-        raw = r.read(MAX_BYTES + 1)
-        ctype = r.headers.get("Content-Type", "")
-    if len(raw) > MAX_BYTES:
-        raise ValueError(f"the answer is larger than {MAX_BYTES // 1024 // 1024} MB")
-    text = raw.decode("utf-8-sig", errors="replace")
-    fmt = src.get("format") or ("csv" if "csv" in ctype else "json")
-    if fmt == "csv":
-        rows = list(csv.DictReader(io.StringIO(text)))
-    else:
-        try:
-            data = json.loads(text)
-        except ValueError as e:
-            raise ValueError(f"the answer is not JSON ({e}); choose CSV if the source sends CSV") from None
+    apiclient.check_url(url)
+
+    def records_of(data):
         rows = _dig(data, src.get("records", ""))
         if isinstance(rows, dict):   # {"0961...": {...}, ...}: the keys are the numbers
             rows = [{"__key__": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in rows.items()]
         if not isinstance(rows, list):
             raise ValueError(f"no list of records at '{src.get('records') or '(top level)'}'")
-    rows = [r for r in rows if isinstance(r, dict)]
+        return [r for r in rows if isinstance(r, dict)]
+
+    fmt = src.get("format") or ""
+    if fmt == "csv" or (not fmt and not src.get("paginate")):   # CSV, or "detect" from the Content-Type
+        full = apiclient.with_params(url, apiclient.parse_lines(src.get("params", ""), "="))
+        raw, ctype = apiclient.request(src, full, timeout)
+        if fmt == "csv" or "csv" in ctype.lower():
+            text = raw.decode("utf-8-sig", errors="replace")
+            rows = [r for r in csv.DictReader(io.StringIO(text)) if isinstance(r, dict)]
+            info = {"pages": 1, "total": None}
+        else:
+            data = apiclient.parse_json(raw, ctype)
+            rows = records_of(data)
+            info = {"pages": 1, "total": _dig(data, "pagination.total") if isinstance(data, dict) else None}
+    else:
+        rows, info = apiclient.fetch_pages(src, records_of, timeout, MAX_RECORDS)
     if len(rows) > MAX_RECORDS:
         raise ValueError(f"{len(rows):,} records: at most {MAX_RECORDS:,} per run")
+    if meta is not None:
+        meta.update(info)
     return rows
 
 
-def mapped(src: dict, records: list[dict], db: Session) -> tuple[dict[str, dict], list[str]]:
-    """records -> {number: {field: clean value}} using the source's mapping, plus problems."""
+def value_map(text: str) -> dict[str, str]:
+    """"active=allotted" lines -> {"active": "allotted"} (keys lower case)."""
+    return {k.lower(): v for k, v in apiclient.parse_lines(text, "=")}
+
+
+def _number(pfx, raw) -> str:
+    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    num = fix_number(pfx, digits)
+    if num and prefix_of(pfx, num) is None and digits.startswith("880"):   # +8809609... -> 09609...
+        num = fix_number(pfx, "0" + digits[3:])
+    return num
+
+
+def mapped(src: dict, records: list[dict], db: Session, stats: dict | None = None) -> tuple[dict[str, dict], list[str]]:
+    """records -> {number: {field: clean value}} using the source's mapping, plus problems.
+
+    A number can come more than once (the IPTSP list joins client and rate rows). Values that agree are taken;
+    a field whose values differ between the records is left unchanged for that number and reported."""
     pfx = prefixes(db)
     numf = src.get("number") or "number"
     fmap = {k: v for k, v in (src.get("map") or {}).items() if k in MAPPABLE and v}
+    smap = value_map(src.get("status_map", ""))
     skip_empty = src.get("skip_empty", True)
     out: dict[str, dict] = {}
+    seen: dict[str, int] = {}
+    clash: dict[str, set] = {}
     problems: list[str] = []
     for i, rec in enumerate(records, 1):
         raw = _dig(rec, numf)
-        num = fix_number(pfx, "".join(ch for ch in str(raw or "") if ch.isdigit()))
+        num = _number(pfx, raw)
         if not num or prefix_of(pfx, num) is None:
             if len(problems) < 200:
                 problems.append(f"record {i}: '{raw}' is not a number of an allowed prefix")
             continue
+        seen[num] = seen.get(num, 0) + 1
         vals = {}
         for field, path in fmap.items():
             v = _dig(rec, path)
             if isinstance(v, (dict, list)):
                 v = json.dumps(v, ensure_ascii=False)
             v = "" if v is None else str(v)
+            if field == "status" and smap:
+                key = v.strip().lower()
+                if key in smap:
+                    v = smap[key]
+                    if v.strip() in ("", "-"):   # "pending=-": this source value never changes the status
+                        continue
             if v.strip() == "" and skip_empty:
                 continue
             try:
@@ -146,8 +158,22 @@ def mapped(src: dict, records: list[dict], db: Session) -> tuple[dict[str, dict]
             except PoolError as e:
                 if len(problems) < 200:
                     problems.append(f"{num}: {e}")
-        if vals:
-            out.setdefault(num, {}).update(vals)
+        cur = out.setdefault(num, {})
+        for f, v in vals.items():
+            if f in clash.get(num, ()):
+                continue
+            if f in cur and cur[f] != v:
+                clash.setdefault(num, set()).add(f)
+                del cur[f]
+                continue
+            cur[f] = v
+    for num, fields in clash.items():
+        if len(problems) < 200:
+            problems.append(f"{num}: comes {seen[num]} times with different {', '.join(sorted(fields))}: left unchanged")
+    out = {n: v for n, v in out.items() if v}
+    if stats is not None:
+        stats["duplicates"] = sum(1 for c in seen.values() if c > 1)
+        stats["conflicts"] = len(clash)
     return out, problems
 
 
@@ -156,10 +182,11 @@ def run(db: Session, src: dict, dry: bool = False) -> dict:
     """Fetch, map and apply one source. Returns a report; with dry=True nothing is written."""
     from .changes import RequestError, apply_values, compute_after, create
     rep = {"records": 0, "numbers": 0, "changed": 0, "unchanged": 0, "locked": 0, "problems": [], "requests": [],
-           "sample": []}
-    records = fetch(src)
-    rep["records"] = len(records)
-    per, rep["problems"] = mapped(src, records, db)
+           "sample": [], "pages": 1, "total": None, "duplicates": 0, "conflicts": 0}
+    meta: dict = {}
+    records = fetch(src, meta=meta)
+    rep["records"], rep["pages"], rep["total"] = len(records), meta.get("pages", 1), meta.get("total")
+    per, rep["problems"] = mapped(src, records, db, rep)
     rep["numbers"] = len(per)
     nums = sorted(per)
     rows = rows_for(db, nums)
@@ -240,7 +267,8 @@ def run_and_record(db: Session, src: dict) -> dict | None:
         log.warning("API source %s: %s", src.get("name"), e)
         record(db, src["id"], False, f"{type(e).__name__}: {e}")
         return None
-    msg = (f"{rep['records']:,} records, {rep['numbers']:,} numbers, {rep['changed']:,} changed, "
+    msg = (f"{rep['records']:,} records" + (f" ({rep['pages']} pages)" if rep.get("pages", 1) > 1 else "")
+           + (f", {rep['duplicates']:,} repeated numbers" if rep.get("duplicates") else "") + f", {rep['numbers']:,} numbers, {rep['changed']:,} changed, "
            f"{rep['unchanged']:,} unchanged, {rep['locked']:,} locked, {len(rep['problems']):,} problems")
     if rep["requests"]:
         msg += " · request " + ", ".join(f"#{r}" for r in rep["requests"][:5])

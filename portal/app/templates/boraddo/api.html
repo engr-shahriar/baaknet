@@ -2,7 +2,8 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-cloud-download"></i> Baak Boraddo: API sources</h1>
-  {% if not edit %}<a class="btn btn-baak btn-sm" href="/boraddo/api?new=1"><i class="bi bi-plus-lg"></i> Add API source</a>{% endif %}
+  {% if not edit %}<div class="d-flex gap-2"><a class="btn btn-outline-primary btn-sm" href="/boraddo/api?new=1&preset=iptsp"><i class="bi bi-lightning"></i> Add IPTSP source</a>
+    <a class="btn btn-baak btn-sm" href="/boraddo/api?new=1"><i class="bi bi-plus-lg"></i> Add API source</a></div>{% endif %}
 </div>
 <p class="small text-secondary">The server pulls number data from another system (billing, CRM, switch …) on a schedule and updates the numbers.
   Each source says where the records are in the answer and which field of a record fills which number field. Numbers are matched by their number
@@ -28,6 +29,7 @@
 </tbody></table></div></div>
 {% else %}
 {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+{% set e = edit %}
 <form method="post" action="/boraddo/api" class="card mb-3">{{ csrf_field() }}<input type="hidden" name="id" value="{{ edit.id }}">
 <div class="card-header">{{ 'Edit ' ~ edit.name if edit.id else 'New API source' }}</div>
 <div class="card-body row g-3">
@@ -38,10 +40,11 @@
   <div class="col-md-2 d-flex align-items-end"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="enabled" id="apEn" {% if edit.enabled %}checked{% endif %}><label class="form-check-label small" for="apEn">Enabled</label></div></div>
   <div class="col-12"><label class="form-label small">URL</label><input name="url" class="form-control form-control-sm font-monospace" value="{{ edit.url or '' }}" placeholder="https://billing.example.com/api/numbers?updated_since=…" required></div>
   <div class="col-md-6"><label class="form-label small">Request headers (one per line)</label>
-    <textarea name="headers" rows="3" class="form-control form-control-sm font-monospace" placeholder="{{ '(saved: leave empty to keep them)' if edit.id and edit.headers else 'Authorization: Bearer <token>&#10;X-Api-Key: <key>' }}"></textarea>
+    <textarea name="headers" rows="3" class="form-control form-control-sm font-monospace" placeholder="{{ '(saved: leave empty to keep them)' if edit.id and edit.headers else 'X-Custom-Header: value' }}"></textarea>
     {% if edit.id and edit.headers %}<div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="clear_headers" id="apClr"><label class="form-check-label small" for="apClr">Remove the saved headers</label></div>{% endif %}
-    <div class="form-text">Kept on the server and never shown again here (they usually hold a token).</div></div>
+    <div class="form-text">Extra headers. Kept on the server and never shown again here. For a user / password or API key use the credential fields.</div></div>
   <div class="col-md-6"><label class="form-label small">Request body (POST only, e.g. JSON)</label><textarea name="body" rows="3" class="form-control form-control-sm font-monospace">{{ edit.body or '' }}</textarea></div>
+  {% include "_api_conn.html" %}
   <div class="col-md-4"><label class="form-label small">Records are at (JSON path)</label><input name="records" class="form-control form-control-sm font-monospace" value="{{ edit.records or '' }}" placeholder="e.g. data.items (empty = the top level)">
     <div class="form-text">Dot path to the list of records. An object keyed by number also works (its key is <code>__key__</code>).</div></div>
   <div class="col-md-4"><label class="form-label small">Number is in field</label><input name="number" class="form-control form-control-sm font-monospace" value="{{ edit.number or 'number' }}" placeholder="e.g. msisdn"></div>
@@ -51,19 +54,26 @@
   <div class="col-12"><label class="form-label small mb-1">Field mapping: which field of a record fills each number field (dot paths allowed, e.g. <code>customer.name</code>; empty = not taken from this source)</label>
     <div class="row g-2">{% for f in fields %}<div class="col-md-3 col-6"><div class="input-group input-group-sm"><span class="input-group-text" style="min-width:7.5em">{{ field_labels[f] }}</span>
       <input name="map_{{ f }}" class="form-control font-monospace" value="{{ (edit.map or {}).get(f, '') }}"></div></div>{% endfor %}</div>
-    <div class="form-text">Status accepts Free / Prebooked / Allotted / Discontinued; dates YYYY-MM-DD or DD/MM/YYYY; Channel and Shortcode digits; Rate and Credit limit numbers.</div></div>
+    <div class="form-text">Status accepts Free / Prebooked / Allotted / Discontinued; dates YYYY-MM-DD or DD/MM/YYYY; Channel and Shortcode digits; Rate and Credit limit numbers.
+      A number that comes more than once takes the values its records agree on; a field with different values is left unchanged and reported.</div></div>
+  <div class="col-md-6"><label class="form-label small">Status values of the source (one <code>source=portal</code> per line)</label>
+    <textarea name="status_map" rows="2" class="form-control form-control-sm font-monospace" placeholder="active=allotted&#10;inactive=discontinued">{{ edit.status_map or '' }}</textarea>
+    <div class="form-text">Portal values: free, prebooked, allotted, discontinued. <code>value=-</code> = never change the status for that value.</div></div>
   <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="skip_empty" id="apSkip" {% if edit.skip_empty %}checked{% endif %}><label class="form-check-label small" for="apSkip">An empty value in the source keeps the number's current value (off: it clears it)</label></div></div>
   <div class="col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="verify_tls" id="apTls" {% if edit.verify_tls %}checked{% endif %}><label class="form-check-label small" for="apTls">Check the HTTPS certificate (switch off only for a self-signed source)</label></div></div>
 </div>
 <div class="card-footer d-flex gap-2 justify-content-end">
   <a class="btn btn-outline-secondary btn-sm me-auto" href="/boraddo/api">Back</a>
+  <button name="action" value="preset" class="btn btn-outline-secondary btn-sm" formnovalidate title="Fill in the IPTSP numbers API URL, paging and field mapping"><i class="bi bi-lightning"></i> IPTSP preset</button>
+  <button name="action" value="health" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plug"></i> Check connection</button>
   <button name="action" value="test" class="btn btn-outline-primary btn-sm"><i class="bi bi-eye"></i> Test: fetch and show changes</button>
   <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
 </div>
 </form>
 {% if preview %}
 <div class="card"><div class="card-header">Test result (nothing was saved)</div><div class="card-body small">
-  <p class="mb-2">{{ '{:,}'.format(preview.records) }} record(s) · {{ '{:,}'.format(preview.numbers) }} number(s) matched · <b>{{ '{:,}'.format(preview.changed) }} would change</b> ·
+  <p class="mb-2">{{ '{:,}'.format(preview.records) }} record(s){% if preview.pages > 1 %} from {{ preview.pages }} pages{% endif %}{% if preview.total is not none %} (API total {{ '{:,}'.format(preview.total) }}){% endif %} ·
+    {% if preview.duplicates %}{{ '{:,}'.format(preview.duplicates) }} number(s) repeated ({{ preview.conflicts }} with different values) · {% endif %} {{ '{:,}'.format(preview.numbers) }} number(s) matched · <b>{{ '{:,}'.format(preview.changed) }} would change</b> ·
     {{ '{:,}'.format(preview.unchanged) }} unchanged · {{ '{:,}'.format(preview.locked) }} in a pending request · {{ preview.problems|length }} problem(s)</p>
   {% if preview.problems %}<ul class="mb-2">{% for p in preview.problems[:20] %}<li>{{ p }}</li>{% endfor %}{% if preview.problems|length > 20 %}<li>…</li>{% endif %}</ul>{% endif %}
   {% if preview.sample %}<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Number</th><th>Change (first 20)</th></tr></thead><tbody>

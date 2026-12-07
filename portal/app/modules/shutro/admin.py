@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ... import apiclient
 from ...core import get_setting, queue_email, set_setting
 from ...config import config
 from ...db import get_db
@@ -85,6 +86,28 @@ def parse_curl(cmd: str) -> dict:
         raise ValueError("no URL in the curl command")
     out["headers"] = "\n".join(out["headers"])
     return out
+
+
+# IPTSP numbers API as a stakeholder source: the client of each number (cdr_name), address as description
+IPTSP_STAKE = {"name_field": "cdr_name", "desc_field": "address", "params": "status=active", "curl": ""}
+
+
+def iptsp(src: dict) -> dict:
+    src = dict(src)
+    src.update(apiclient.IPTSP_PRESET, **IPTSP_STAKE)
+    if not src.get("name") or src.get("name") == "API source":
+        src["name"] = "IPTSP clients"
+    return src
+
+
+def view(src: dict | None) -> dict | None:
+    """A source as the form shows it: the sealed secret only as an opaque blob, plus whether one is saved."""
+    if src is None:
+        return None
+    v = dict(src)
+    v["sealed"] = v.pop("secret", "")
+    v["has_pass"], v["has_key"] = apiclient.has_secret(src, "password"), apiclient.has_secret(src, "api_key")
+    return v
 
 
 def fetch_names(src: dict) -> list[tuple[str, str]]:
@@ -162,8 +185,10 @@ def run_due_sources(db: Session) -> None:
 
 # ================================================================== stakeholder pages
 @router.get("/stakeholders")
-def stakeholders_page(request: Request, edit_src: str = "", user: User = Depends(_any), db: Session = Depends(get_db)):
+def stakeholders_page(request: Request, edit_src: str = "", preset: str = "", user: User = Depends(_any), db: Session = Depends(get_db)):
     srcs = sources(db)
+    if preset == "iptsp":
+        return _stake_page(request, user, db, iptsp({"id": "", "enabled": True, "mode": "add", "every": 1440}))
     return _stake_page(request, user, db, next((s for s in srcs if s["id"] == edit_src), None) if edit_src else None)
 
 
@@ -174,7 +199,7 @@ def _stake_page(request: Request, user: User, db: Session, edit_src: dict | None
     srcs = sources(db)
     return render(request, "shutro/stakeholders.html", {
         "rows": rows, "counts": counts, "sources": srcs, "src_names": {f"api:{s['id']}": s.get("name", "") for s in srcs},
-        "can_manage": "shutro.stakeholders" in perms_of(user), "edit_src": edit_src})
+        "can_manage": "shutro.stakeholders" in perms_of(user), "edit_src": view(edit_src)})
 
 
 @router.post("/stakeholders")
@@ -295,15 +320,27 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
            "every": max(0, int(data.get("every") or 0)) if str(data.get("every", "0")).isdigit() else 0,
            "verify_tls": data.get("verify_tls") == "on", "enabled": data.get("enabled") == "on",
            "last_run": src.get("last_run", 0) if src else 0, "last_status": src.get("last_status", "") if src else ""}
+    apiclient.conn_from_form(data, new, src)
     form_src = dict(new, id=src["id"] if src else "")  # what the person typed, shown again after a test or an error
+    if act == "preset":
+        return _stake_page(request, user, db, iptsp(form_src))
     if new["curl"]:
         try:
             parse_curl(new["curl"])
         except ValueError as e:
             flash(request, str(e), "danger")
             return _stake_page(request, user, db, form_src)
-    elif not new["url"].lower().startswith(("http://", "https://")):
-        flash(request, "Give a URL (http:// or https://) or paste a curl command.", "danger")
+    else:
+        try:
+            apiclient.check_url(new["url"])
+        except apiclient.ApiError as e:
+            flash(request, f"Give a URL (http:// or https://) or paste a curl command: {e}.", "danger")
+            return _stake_page(request, user, db, form_src)
+    if act == "health":
+        try:
+            flash(request, f"Connection OK: {apiclient.health(new)}")
+        except Exception as e:  # noqa: BLE001
+            flash(request, f"Connection check failed: {e}", "danger")
         return _stake_page(request, user, db, form_src)
     if act == "test":
         try:
