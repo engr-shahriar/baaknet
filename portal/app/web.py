@@ -20,6 +20,8 @@ templates.env.globals["subject_choices"] = subject_choices
 templates.env.globals["subject_labels"] = SUBJECT_LABELS
 templates.env.globals["module_info"] = MODULES
 templates.env.globals["config"] = config
+from .apiclient import sched_label as _sched_label  # noqa: E402
+templates.env.globals["sched_label"] = _sched_label
 
 # Navigation registry: modules append {"section", "label", "url", "perm" | "perm_any": [...], "icon"}
 NAV: list[dict] = []

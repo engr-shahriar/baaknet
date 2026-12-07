@@ -425,6 +425,14 @@ def record(db: Session, sid: str, ok: bool, msg: str, changed: int = 0) -> None:
     db.commit()
 
 
+def _mark_sched(db: Session, sid: str, day: str) -> None:
+    items = sources(db)
+    for s in items:
+        if s["id"] == sid:
+            s["last_sched"] = day
+    save_sources(db, items)
+
+
 def run_due(db: Session, budget: float = TICK_SECONDS) -> int:
     """Worker: continue running jobs, and queue enabled sources whose interval has passed. Returns the sources worked on."""
     n = 0
@@ -435,14 +443,20 @@ def run_due(db: Session, budget: float = TICK_SECONDS) -> int:
         if j.get("state") not in ACTIVE:
             if not src.get("enabled") or not src.get("url"):
                 continue
-            every = max(1, int(src.get("interval") or 60))
-            last = src.get("last_run")
-            try:
-                due = not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(minutes=every)
-            except ValueError:
-                due = True
-            if not due:
-                continue
+            if src.get("sched") == "days":   # every X days at HH:MM (portal time zone)
+                local = apiclient.now_local()
+                if not apiclient.days_due(src, local):
+                    continue
+                _mark_sched(db, src["id"], local.date().isoformat())
+            else:
+                every = max(1, int(src.get("interval") or 60))
+                last = src.get("last_run")
+                try:
+                    due = not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(minutes=every)
+                except ValueError:
+                    due = True
+                if not due:
+                    continue
             start(db, src, "schedule")
         if time.monotonic() > deadline:
             break

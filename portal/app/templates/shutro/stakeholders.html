@@ -23,7 +23,7 @@
 <h2 class="h5"><i class="bi bi-cloud-download"></i> API / curl sources</h2>
 <div class="card mb-3"><div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Name</th><th>From</th><th>Every</th><th>Mode</th><th>Last run</th>{% if can_manage %}<th></th>{% endif %}</tr></thead><tbody>
 {% for s in sources %}<tr><td class="fw-semibold">{{ s.name }}{% if not s.enabled %} <span class="badge text-bg-secondary">off</span>{% endif %}</td>
-  <td class="small"><code>{{ (s.url or (s.curl[:60] ~ '…')) }}</code></td><td>{{ (s.every ~ ' min') if s.every else 'by hand' }}</td>
+  <td class="small"><code>{{ (s.url or (s.curl[:60] ~ '…')) }}</code></td><td>{{ sched_label(s, s.every or 0) }}</td>
   <td class="small">{{ 'add / update, switch off missing' if s.mode == 'sync' else 'add / update' }}</td>
   <td class="small">{% set j = jobs.get(s.id) or {} %}{% if j.state in ('queued', 'running') %}<div class="text-primary"><span class="spinner-border spinner-border-sm"></span>
     {{ 'waiting for the worker' if j.state == 'queued' else 'pulling' }}: page {{ j.page }}{% if j.total_pages %} of {{ '{:,}'.format(j.total_pages) }}{% endif %} · {{ (j.names or [])|length }} name(s)</div>
@@ -47,6 +47,7 @@
   <div class="col-md-2"><label class="form-label small">Method</label><select name="method" class="form-select form-select-sm"><option {{ 'selected' if e.method != 'POST' }}>GET</option><option {{ 'selected' if e.method == 'POST' }}>POST</option></select></div>
   <div class="col-md-2"><label class="form-label small">Answer is</label><select name="format" class="form-select form-select-sm"><option value="">detect</option><option value="json" {{ 'selected' if e.format == 'json' }}>JSON</option><option value="csv" {{ 'selected' if e.format == 'csv' }}>CSV</option></select></div>
   <div class="col-md-2"><label class="form-label small">Pull every (min)</label><input name="every" type="number" min="0" class="form-control form-control-sm" value="{{ e.every or 0 }}" title="0 = only with Pull now"></div>
+  {% include "_api_sched.html" %}
   <div class="col-md-6"><label class="form-label small">Headers (one per line)</label><textarea name="headers" rows="2" class="form-control form-control-sm font-monospace" placeholder="Authorization: Bearer ...">{{ e.headers or '' }}</textarea></div>
   <div class="col-md-6"><label class="form-label small">POST body</label><textarea name="body" rows="2" class="form-control form-control-sm font-monospace">{{ e.body or '' }}</textarea></div>
   {% include "_api_conn.html" %}

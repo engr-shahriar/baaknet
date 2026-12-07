@@ -70,6 +70,7 @@ def _from_form(data: dict, old: dict | None) -> dict:
         status_map=str(data.get("status_map", "")).replace("\r", "").strip()[:1000],
     )
     apiclient.conn_from_form(data, src, old)
+    apiclient.sched_from_form(data, src, old)
     headers = str(data.get("headers", "")).replace("\r", "")
     if headers.strip() or data.get("clear_headers") == "on" or not old:
         src["headers"] = headers.strip()[:5000]   # empty box on edit = keep the saved headers (they may hold a token)

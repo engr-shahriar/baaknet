@@ -254,9 +254,21 @@ def run_due_sources(db: Session, budget: float = TICK_SECONDS) -> None:
     for s in sources(db):
         j = job(db, s["id"])
         if j.get("state") not in ("queued", "running"):
-            every = int(s.get("every") or 0)
-            if not s.get("enabled", True) or every <= 0 or time.time() - float(s.get("last_run") or 0) < every * 60:
+            if not s.get("enabled", True):
                 continue
+            if s.get("sched") == "days":   # every X days at HH:MM (portal time zone)
+                local = apiclient.now_local()
+                if not apiclient.days_due(s, local):
+                    continue
+                items = sources(db)
+                for x in items:
+                    if x["id"] == s["id"]:
+                        x["last_sched"] = local.date().isoformat()
+                save_sources(db, items)
+            else:
+                every = int(s.get("every") or 0)
+                if every <= 0 or time.time() - float(s.get("last_run") or 0) < every * 60:
+                    continue
             start_pull(db, s)
         if time.monotonic() > deadline:
             break
@@ -400,6 +412,9 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
            "verify_tls": data.get("verify_tls") == "on", "enabled": data.get("enabled") == "on",
            "last_run": src.get("last_run", 0) if src else 0, "last_status": src.get("last_status", "") if src else ""}
     apiclient.conn_from_form(data, new, src)
+    if src and src.get("last_sched"):
+        new["last_sched"] = src["last_sched"]
+    apiclient.sched_from_form(data, new, src)
     form_src = dict(new, id=src["id"] if src else "")  # what the person typed, shown again after a test or an error
     if act == "preset":
         return _stake_page(request, user, db, iptsp(form_src))

@@ -1,0 +1,9 @@
+{# Schedule of an API source (3.27.2): every N minutes (the field before this) or every X days at a time. Needs `e`. #}
+<div class="col-md-6"><div class="row g-2">
+  <div class="col-5"><label class="form-label small">Schedule</label><select name="sched" class="form-select form-select-sm" onchange="this.closest('.row').querySelectorAll('.sched-days').forEach(function (x) { x.classList.toggle('opacity-50', this.value != 'days'); }, this)">
+    <option value="minutes" {{ 'selected' if e.sched != 'days' }}>every N minutes</option>
+    <option value="days" {{ 'selected' if e.sched == 'days' }}>every X days at a time</option></select></div>
+  <div class="col-3 sched-days {{ '' if e.sched == 'days' else 'opacity-50' }}"><label class="form-label small">Every X days</label><input name="every_days" type="number" min="1" max="365" class="form-control form-control-sm" value="{{ e.every_days or 1 }}"></div>
+  <div class="col-4 sched-days {{ '' if e.sched == 'days' else 'opacity-50' }}"><label class="form-label small">At (portal time)</label><input name="at_time" type="time" class="form-control form-control-sm" value="{{ e.at_time or '02:00' }}"></div>
+  <div class="col-12 form-text mt-0">"Every X days": the first run is at the next such time, then every X days at that time (portal time zone). A run that is still going when the next one is due is not started twice.</div>
+</div></div>

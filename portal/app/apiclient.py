@@ -18,9 +18,11 @@ Written to the "IPTSP API Integration Guide" (iptsp.entrysystembd.com) and usabl
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import time
@@ -297,3 +299,53 @@ def fetch_pages(src: dict, records_of, timeout: float = 60, max_records: int = 5
             break
         page += 1
     return rows, {"pages": page, "total": info.get("total"), "total_pages": info.get("total_pages"), "more": not last}
+
+
+# ------------------------------------------------------------------ schedule "every X days at HH:MM" (3.27.2)
+def now_local() -> dt.datetime:
+    """Now in the portal's display time zone (Settings -> Time zone, e.g. Asia/Dhaka), naive."""
+    from .core import to_local
+    return to_local(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None))[0].replace(tzinfo=None)
+
+
+def _hhmm(v: str) -> str:
+    m = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", v or "")
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else "02:00"
+
+
+def sched_from_form(data: dict, src: dict, old: dict | None) -> dict:
+    """Schedule fields: sched "minutes" (every N minutes, the module's own field) or "days" (every_days at at_time).
+    A new or changed day schedule gets an anchor date so the first run is at the next at_time."""
+    src["sched"] = "days" if data.get("sched") == "days" else "minutes"
+    d = str(data.get("every_days", "")).strip()
+    src["every_days"] = max(1, min(365, int(d))) if d.isdigit() else 1
+    src["at_time"] = _hhmm(str(data.get("at_time", "")))
+    o = old or {}
+    if src["sched"] == "days" and (o.get("sched") != "days" or o.get("every_days") != src["every_days"]
+                                   or o.get("at_time") != src["at_time"] or not o.get("last_sched")):
+        src["last_sched"] = anchor(src["every_days"], src["at_time"], now_local())
+    return src
+
+
+def anchor(every_days: int, at: str, now: dt.datetime) -> str:
+    """The 'last run' date that makes the next run the next time `at` comes (today if still ahead, else tomorrow)."""
+    h, m = map(int, at.split(":"))
+    first = now.date() if now.time() < dt.time(h, m) else now.date() + dt.timedelta(days=1)
+    return (first - dt.timedelta(days=every_days)).isoformat()
+
+
+def days_due(src: dict, now: dt.datetime) -> bool:
+    """Day schedule: due when at_time has passed today and every_days have passed since the last scheduled run."""
+    h, m = map(int, _hhmm(src.get("at_time", "")).split(":"))
+    try:
+        last = dt.date.fromisoformat(src.get("last_sched") or "")
+    except ValueError:
+        return False
+    return now.time() >= dt.time(h, m) and (now.date() - last).days >= int(src.get("every_days") or 1)
+
+
+def sched_label(src: dict, minutes: int) -> str:
+    if src.get("sched") == "days":
+        n = int(src.get("every_days") or 1)
+        return ("daily" if n == 1 else f"every {n} days") + f" at {_hhmm(src.get('at_time', ''))}"
+    return f"every {minutes} min" if minutes else "by hand"

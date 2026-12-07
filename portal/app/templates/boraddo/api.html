@@ -16,7 +16,7 @@
 {% for s in sources %}
 <tr><td><div class="fw-semibold">{{ s.name }} {% if not s.enabled %}<span class="badge text-bg-secondary">off</span>{% endif %}</div>
     <div class="small text-secondary font-monospace text-break">{{ s.method }} {{ s.url }}</div></td>
-  <td class="small">{{ s.interval }} min</td>
+  <td class="small">{{ sched_label(s, s.interval) }}</td>
   <td class="small">{{ 'change request for approval' if s.mode == 'approval' else 'direct update' }}</td>
   <td class="small">{% set j = jobs.get(s.id) or {} %}{% if j.state in ('queued', 'running', 'stopping') %}
     <div class="text-primary fw-semibold"><span class="spinner-border spinner-border-sm"></span> {{ {'queued': 'waiting for the worker', 'running': 'running', 'stopping': 'stopping after this page'}[j.state] }}:
@@ -48,6 +48,7 @@
   <div class="col-md-2"><label class="form-label small">Method</label><select name="method" class="form-select form-select-sm">{% for m in ['GET', 'POST'] %}<option {% if edit.method == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></div>
   <div class="col-md-2"><label class="form-label small">Answer format</label><select name="format" class="form-select form-select-sm"><option value="json" {% if edit.format != 'csv' %}selected{% endif %}>JSON</option><option value="csv" {% if edit.format == 'csv' %}selected{% endif %}>CSV</option></select></div>
   <div class="col-md-2"><label class="form-label small">Every (minutes)</label><input name="interval" type="number" min="1" max="10080" class="form-control form-control-sm" value="{{ edit.interval or 60 }}"></div>
+  {% set e = edit %}{% include "_api_sched.html" %}
   <div class="col-md-2 d-flex align-items-end"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="enabled" id="apEn" {% if edit.enabled %}checked{% endif %}><label class="form-check-label small" for="apEn">Enabled</label></div></div>
   <div class="col-12"><label class="form-label small">URL</label><input name="url" class="form-control form-control-sm font-monospace" value="{{ edit.url or '' }}" placeholder="https://billing.example.com/api/numbers?updated_since=…" required></div>
   <div class="col-md-6"><label class="form-label small">Request headers (one per line)</label>
