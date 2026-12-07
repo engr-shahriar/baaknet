@@ -18,15 +18,26 @@
     <div class="small text-secondary font-monospace text-break">{{ s.method }} {{ s.url }}</div></td>
   <td class="small">{{ s.interval }} min</td>
   <td class="small">{{ 'change request for approval' if s.mode == 'approval' else 'direct update' }}</td>
-  <td class="small">{% if s.last_run %}<span class="{{ 'text-success' if s.last_ok else 'text-danger' }}"><i class="bi bi-{{ 'check-circle' if s.last_ok else 'x-circle' }}"></i> {{ s.last_run|replace('T', ' ') }} UTC</span>
+  <td class="small">{% set j = jobs.get(s.id) or {} %}{% if j.state in ('queued', 'running', 'stopping') %}
+    <div class="text-primary fw-semibold"><span class="spinner-border spinner-border-sm"></span> {{ {'queued': 'waiting for the worker', 'running': 'running', 'stopping': 'stopping after this page'}[j.state] }}:
+      page {{ j.page or 1 }}{% if j.total_pages %} of {{ '{:,}'.format(j.total_pages) }}{% endif %}</div>
+    {% if j.total_pages %}<div class="progress my-1" style="height:6px"><div class="progress-bar" style="width:{{ [100, ((j.page or 1) - 1) * 100 // j.total_pages]|min }}%"></div></div>{% endif %}
+    <div class="text-secondary">{{ '{:,}'.format(j.records or 0) }} records · {{ '{:,}'.format(j.changed or 0) }} changed · {{ '{:,}'.format(j.problem_count or 0) }} problems</div>
+  {% elif s.last_run %}<span class="{{ 'text-success' if s.last_ok else 'text-danger' }}"><i class="bi bi-{{ 'check-circle' if s.last_ok else 'x-circle' }}"></i> {{ s.last_run|replace('T', ' ') }} UTC</span>
     <div class="text-secondary">{{ s.last_msg }}</div>{% else %}<span class="text-secondary">not run yet</span>{% endif %}</td>
   <td class="text-end text-nowrap">
-    <form method="post" action="/boraddo/api" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="run" class="btn btn-sm btn-outline-primary"><i class="bi bi-play"></i> Run now</button></form>
+    {% set j = jobs.get(s.id) or {} %}
+    <form method="post" action="/boraddo/api" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}">
+    {% if j.state in ('queued', 'running', 'stopping') %}<button name="action" value="stop" class="btn btn-sm btn-outline-warning" {{ 'disabled' if j.state == 'stopping' }}><i class="bi bi-stop-circle"></i> Stop</button>
+    {% else %}{% if j.state in ('stopped', 'failed') and (j.page or 1) > 1 %}<button name="action" value="resume" class="btn btn-sm btn-outline-success"><i class="bi bi-skip-end"></i> Continue from page {{ j.page }}</button>{% endif %}
+    <button name="action" value="run" class="btn btn-sm btn-outline-primary"><i class="bi bi-play"></i> {{ 'Run from page 1' if j.state in ('stopped', 'failed') and (j.page or 1) > 1 else 'Run now' }}</button>{% endif %}</form>
     <a class="btn btn-sm btn-outline-secondary" href="/boraddo/api?edit={{ s.id }}"><i class="bi bi-pencil"></i> Edit</a>
     <form method="post" action="/boraddo/api" class="d-inline" onsubmit="return confirm('Remove this API source? Numbers keep their values.')">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="delete" class="btn btn-sm btn-outline-danger" title="Remove"><i class="bi bi-trash"></i></button></form>
   </td></tr>
 {% else %}<tr><td colspan="5" class="text-center text-secondary py-4">No API source yet. <a href="/boraddo/api?new=1">Add one</a>.</td></tr>{% endfor %}
 </tbody></table></div></div>
+<p class="small text-secondary mt-2">Runs go to the worker and are read <b>page by page</b>: each page is applied and its place saved, so a big source never slows the portal, <b>Stop</b> ends it after the current page and <b>Continue</b> carries on from the next page (also after a restart).</p>
+{% if jobs.values()|selectattr('state', 'in', ['queued', 'running', 'stopping'])|list %}<script>setTimeout(function () { location.reload(); }, 10000);</script>{% endif %}
 {% else %}
 {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
 {% set e = edit %}
@@ -66,12 +77,12 @@
   <a class="btn btn-outline-secondary btn-sm me-auto" href="/boraddo/api">Back</a>
   <button name="action" value="preset" class="btn btn-outline-secondary btn-sm" formnovalidate title="Fill in the IPTSP numbers API URL, paging and field mapping"><i class="bi bi-lightning"></i> IPTSP preset</button>
   <button name="action" value="health" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plug"></i> Check connection</button>
-  <button name="action" value="test" class="btn btn-outline-primary btn-sm"><i class="bi bi-eye"></i> Test: fetch and show changes</button>
+  <button name="action" value="test" class="btn btn-outline-primary btn-sm" title="Reads the first {{ test_pages }} pages only"><i class="bi bi-eye"></i> Test: fetch and show changes</button>
   <button name="action" value="save" class="btn btn-baak btn-sm"><i class="bi bi-check-lg"></i> Save</button>
 </div>
 </form>
 {% if preview %}
-<div class="card"><div class="card-header">Test result (nothing was saved)</div><div class="card-body small">
+<div class="card"><div class="card-header">Test result (nothing was saved){% if preview.more %}: first {{ preview.pages }} of {{ '{:,}'.format(preview.total_pages) if preview.total_pages else 'more' }} pages only, Run reads them all{% endif %}</div><div class="card-body small">
   <p class="mb-2">{{ '{:,}'.format(preview.records) }} record(s){% if preview.pages > 1 %} from {{ preview.pages }} pages{% endif %}{% if preview.total is not none %} (API total {{ '{:,}'.format(preview.total) }}){% endif %} ·
     {% if preview.duplicates %}{{ '{:,}'.format(preview.duplicates) }} number(s) repeated ({{ preview.conflicts }} with different values) · {% endif %} {{ '{:,}'.format(preview.numbers) }} number(s) matched · <b>{{ '{:,}'.format(preview.changed) }} would change</b> ·
     {{ '{:,}'.format(preview.unchanged) }} unchanged · {{ '{:,}'.format(preview.locked) }} in a pending request · {{ preview.problems|length }} problem(s)</p>

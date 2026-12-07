@@ -11,6 +11,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -110,14 +111,21 @@ def view(src: dict | None) -> dict | None:
     return v
 
 
-def fetch_names(src: dict) -> list[tuple[str, str]]:
-    """(name, description) records of a source. Raises ValueError / OSError."""
-    from ..boraddo.apisync import _dig, fetch
+TEST_PAGES = 5          # "Test" reads at most this many pages
+TICK_SECONDS = 20       # worker time per tick for stakeholder pulls
+
+
+def _req(src: dict) -> dict:
     req = dict(src)
     if (src.get("curl") or "").strip():
         req.update(parse_curl(src["curl"]))
-    rows = fetch(req, timeout=60)
-    out, seen = [], set()
+    return req
+
+
+def names_of(src: dict, rows: list[dict], seen: set | None = None) -> list[tuple[str, str]]:
+    """(name, description) of records, each name once (case-insensitive)."""
+    from ..boraddo.apisync import _dig
+    out, seen = [], set() if seen is None else seen
     for r in rows:
         name = _dig(r, src.get("name_field") or "name")
         if name is None or isinstance(name, (dict, list)):
@@ -129,6 +137,12 @@ def fetch_names(src: dict) -> list[tuple[str, str]]:
         desc = _dig(r, src.get("desc_field") or "") if src.get("desc_field") else ""
         out.append((name, "" if desc is None or isinstance(desc, (dict, list)) else str(desc).strip()[:255]))
     return out
+
+
+def fetch_names(src: dict, max_pages: int = TEST_PAGES) -> list[tuple[str, str]]:
+    """(name, description) records of the first `max_pages` pages of a source (Test). Raises ValueError / OSError."""
+    from ..boraddo.apisync import fetch
+    return names_of(src, fetch(_req(src), timeout=60, max_pages=max_pages))
 
 
 def merge(db: Session, items: list[tuple[str, str]], source: str, update: bool, sync: bool = False) -> tuple[int, int, int]:
@@ -156,31 +170,97 @@ def merge(db: Session, items: list[tuple[str, str]], source: str, update: bool, 
     return a, u, off
 
 
-def run_source(db: Session, src: dict) -> str:
+def _job_key(sid: str) -> str:
+    return f"shutro_src_job:{sid}"
+
+
+def job(db: Session, sid: str) -> dict:
     try:
-        items = fetch_names(src)
-        a, u, off = merge(db, items, f"api:{src['id']}", True, src.get("mode") == "sync")
-        msg = f"ok: {len(items)} record(s), {a} added, {u} updated" + (f", {off} switched off" if off else "")
-    except Exception as e:  # noqa: BLE001
-        msg = f"failed: {e}"[:500]
-    return msg
+        j = json.loads(get_setting(db, _job_key(sid)) or "{}")
+        return j if isinstance(j, dict) else {}
+    except ValueError:
+        return {}
 
 
-def run_due_sources(db: Session) -> None:
-    """Worker: pull the sources whose interval has passed."""
+def save_job(db: Session, sid: str, j: dict) -> None:
+    set_setting(db, _job_key(sid), json.dumps(j))
+
+
+def start_pull(db: Session, src: dict) -> dict:
+    """Queue a pull for the worker (page by page, 3.27.1)."""
+    j = job(db, src["id"])
+    if j.get("state") in ("queued", "running"):
+        return j
+    j = {"state": "queued", "page": 1, "names": [], "added": 0, "updated": 0, "records": 0}
+    save_job(db, src["id"], j)
+    db.commit()
+    return j
+
+
+def _finish(db: Session, sid: str, status: str) -> None:
     items = sources(db)
-    changed = False
     for s in items:
-        every = int(s.get("every") or 0)
-        if not s.get("enabled", True) or every <= 0 or time.time() - float(s.get("last_run") or 0) < every * 60:
-            continue
-        s["last_status"] = run_source(db, s)
-        s["last_run"] = time.time()
-        changed = True
-        logx.info("stakeholder source %s: %s", s.get("name"), s["last_status"])
-    if changed:
-        save_sources(db, items)
+        if s["id"] == sid:
+            s["last_status"], s["last_run"] = status[:500], time.time()
+    save_sources(db, items)
+    db.commit()
+
+
+def step_pull(db: Session, src: dict, deadline: float) -> dict:
+    """Worker: continue a pull page by page until it ends or `deadline` (time.monotonic) passes."""
+    from ..boraddo.apisync import _paged, fetch, records_of
+    sid, req = src["id"], _req(src)
+    j = job(db, sid)
+    while j.get("state") in ("queued", "running") and time.monotonic() < deadline:
+        page = int(j.get("page") or 1)
+        j["state"] = "running"
+        try:
+            if _paged(req):
+                rows, last, info = apiclient.fetch_page(req, page, lambda d: records_of(req, d))
+            else:
+                rows, last, info = fetch(req, timeout=60), True, {"total_pages": 1}
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            j.update(state="failed", error=str(e)[:300])
+            save_job(db, sid, j)
+            _finish(db, sid, f"failed at page {page}: {e}")
+            return j
+        seen = set(j.get("names") or [])
+        items = names_of(src, rows, seen)
+        a, u, _ = merge(db, items, f"api:{sid}", True, False)
+        j.update(page=page + 1, total_pages=info.get("total_pages"), names=sorted(seen),
+                 added=j.get("added", 0) + a, updated=j.get("updated", 0) + u, records=j.get("records", 0) + len(rows))
+        if last:
+            off = 0
+            if src.get("mode") == "sync":
+                for st in db.scalars(select(ShStakeholder).where(ShStakeholder.source == f"api:{sid}", ShStakeholder.active.is_(True))):
+                    if st.name.lower() not in seen:
+                        st.active, st.updated_at = False, utcnow()
+                        off += 1
+            j["state"] = "done"
+            save_job(db, sid, j)
+            _finish(db, sid, f"ok: {len(seen)} name(s) from {j['records']:,} record(s), {page} page(s), {j['added']} added, "
+                             f"{j['updated']} updated" + (f", {off} switched off" if off else ""))
+            logx.info("stakeholder source %s: done", src.get("name"))
+            return j
+        save_job(db, sid, j)
         db.commit()
+    return j
+
+
+def run_due_sources(db: Session, budget: float = TICK_SECONDS) -> None:
+    """Worker: continue running pulls and queue the sources whose interval has passed."""
+    deadline = time.monotonic() + budget
+    for s in sources(db):
+        j = job(db, s["id"])
+        if j.get("state") not in ("queued", "running"):
+            every = int(s.get("every") or 0)
+            if not s.get("enabled", True) or every <= 0 or time.time() - float(s.get("last_run") or 0) < every * 60:
+                continue
+            start_pull(db, s)
+        if time.monotonic() > deadline:
+            break
+        step_pull(db, s, deadline)
 
 
 # ================================================================== stakeholder pages
@@ -198,7 +278,7 @@ def _stake_page(request: Request, user: User, db: Session, edit_src: dict | None
     counts = dict(db.execute(select(ShTask.stakeholder, func.count()).group_by(ShTask.stakeholder)).all())
     srcs = sources(db)
     return render(request, "shutro/stakeholders.html", {
-        "rows": rows, "counts": counts, "sources": srcs, "src_names": {f"api:{s['id']}": s.get("name", "") for s in srcs},
+        "rows": rows, "counts": counts, "sources": srcs, "jobs": {x["id"]: job(db, x["id"]) for x in srcs}, "src_names": {f"api:{s['id']}": s.get("name", "") for s in srcs},
         "can_manage": "shutro.stakeholders" in perms_of(user), "edit_src": view(edit_src)})
 
 
@@ -306,10 +386,9 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
         flash(request, f"Source '{src.get('name')}' removed (its stakeholders stay).")
         return back("/shutro/stakeholders")
     if act == "run" and src:
-        src["last_status"], src["last_run"] = run_source(db, src), time.time()
-        save_sources(db, items)
-        db.commit()
-        flash(request, f"{src.get('name')}: {src['last_status']}", "success" if src["last_status"].startswith("ok") else "danger")
+        start_pull(db, src)
+        flash(request, f"{src.get('name')}: pulling in the background, page by page (first page within 20 seconds). "
+                       "The list below shows the progress.")
         return back("/shutro/stakeholders")
     new = {"id": src["id"] if src else secrets.token_hex(4), "name": str(data.get("name", "")).strip()[:64] or "API source",
            "curl": str(data.get("curl", "")).strip(), "url": str(data.get("url", "")).strip(),
@@ -338,14 +417,14 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
             return _stake_page(request, user, db, form_src)
     if act == "health":
         try:
-            flash(request, f"Connection OK: {apiclient.health(new)}")
+            flash(request, f"Connection OK: {await run_in_threadpool(apiclient.health, new)}")
         except Exception as e:  # noqa: BLE001
             flash(request, f"Connection check failed: {e}", "danger")
         return _stake_page(request, user, db, form_src)
     if act == "test":
         try:
-            got = fetch_names(new)
-            flash(request, f"Test OK: {len(got)} name(s): " + ", ".join(n for n, _ in got[:15]) + (" ..." if len(got) > 15 else ""))
+            got = await run_in_threadpool(fetch_names, new)
+            flash(request, f"Test OK (first {TEST_PAGES} pages at most): {len(got)} name(s): " + ", ".join(n for n, _ in got[:15]) + (" ..." if len(got) > 15 else ""))
         except Exception as e:  # noqa: BLE001
             flash(request, f"Test failed: {e}", "danger")
         return _stake_page(request, user, db, form_src)

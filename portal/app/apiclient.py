@@ -264,27 +264,36 @@ def dig(obj, path: str):
     return obj
 
 
-def fetch_pages(src: dict, records_of, timeout: float = 60, max_records: int = 500_000) -> tuple[list, dict]:
-    """JSON source -> (records, meta). Follows pages when src["paginate"]. records_of(data) -> list."""
+def _tp(v):
+    return int(v) if isinstance(v, (int, float)) or str(v or "").isdigit() else None
+
+
+def fetch_page(src: dict, page: int, records_of, timeout: float = 60) -> tuple[list, bool, dict]:
+    """One page of a JSON source -> (records, last page?, {"total_pages", "total"}). Without paging: the whole answer."""
     base = with_params(str(src.get("url") or "").strip(), parse_lines(src.get("params", ""), "="))
     if not src.get("paginate"):
         data = get_json(src, base, timeout)
-        rows = records_of(data)
-        return rows, {"pages": 1, "total": dig(data, "pagination.total") if isinstance(data, dict) else None}
+        return records_of(data), True, {"total_pages": 1, "total": dig(data, "pagination.total") if isinstance(data, dict) else None}
     per = int(src.get("per_page") or 200)
     pp, ppp = src.get("page_param") or "page", src.get("per_page_param") or "per_page"
+    data = get_json(src, with_params(base, [(pp, str(page)), (ppp, str(per))]), timeout)
+    part = records_of(data)
+    tp = _tp(dig(data, src.get("pages_path") or "pagination.total_pages"))
+    last = not part or (tp is not None and page >= tp) or (tp is None and len(part) < per) or page >= MAX_PAGES
+    return part, last, {"total_pages": tp, "total": dig(data, "pagination.total")}
+
+
+def fetch_pages(src: dict, records_of, timeout: float = 60, max_records: int = 500_000,
+                max_pages: int = MAX_PAGES) -> tuple[list, dict]:
+    """JSON source -> (records, meta). Follows pages when src["paginate"], at most max_pages (meta "more": stopped early)."""
     rows: list = []
-    page, total_pages, total = 1, None, None
-    while page <= MAX_PAGES:
-        data = get_json(src, with_params(base, [(pp, str(page)), (ppp, str(per))]), timeout)
-        part = records_of(data)
+    page, info = 1, {}
+    while True:
+        part, last, info = fetch_page(src, page, records_of, timeout)
         rows.extend(part)
         if len(rows) > max_records:
             raise ApiError(f"more than {max_records:,} records: at most {max_records:,} per run")
-        tp = dig(data, src.get("pages_path") or "pagination.total_pages")
-        total = dig(data, "pagination.total") if total is None else total
-        total_pages = int(tp) if isinstance(tp, (int, float)) or str(tp or "").isdigit() else None
-        if not part or (total_pages is not None and page >= total_pages) or (total_pages is None and len(part) < per):
+        if last or page >= max_pages:
             break
         page += 1
-    return rows, {"pages": page, "total": total, "total_pages": total_pages}
+    return rows, {"pages": page, "total": info.get("total"), "total_pages": info.get("total_pages"), "more": not last}

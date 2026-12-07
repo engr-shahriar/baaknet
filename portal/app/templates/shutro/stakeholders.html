@@ -25,7 +25,10 @@
 {% for s in sources %}<tr><td class="fw-semibold">{{ s.name }}{% if not s.enabled %} <span class="badge text-bg-secondary">off</span>{% endif %}</td>
   <td class="small"><code>{{ (s.url or (s.curl[:60] ~ '…')) }}</code></td><td>{{ (s.every ~ ' min') if s.every else 'by hand' }}</td>
   <td class="small">{{ 'add / update, switch off missing' if s.mode == 'sync' else 'add / update' }}</td>
-  <td class="small">{{ s.last_run|ts if s.last_run else 'never' }}<div class="{{ 'text-success' if s.last_status.startswith('ok') else 'text-danger' }}">{{ s.last_status }}</div></td>
+  <td class="small">{% set j = jobs.get(s.id) or {} %}{% if j.state in ('queued', 'running') %}<div class="text-primary"><span class="spinner-border spinner-border-sm"></span>
+    {{ 'waiting for the worker' if j.state == 'queued' else 'pulling' }}: page {{ j.page }}{% if j.total_pages %} of {{ '{:,}'.format(j.total_pages) }}{% endif %} · {{ (j.names or [])|length }} name(s)</div>
+    <script>setTimeout(function () { if (!document.activeElement || !document.activeElement.form) location.reload(); }, 10000);</script>{% else %}
+    {{ s.last_run|ts if s.last_run else 'never' }}<div class="{{ 'text-success' if (s.last_status or '').startswith('ok') else 'text-danger' }}">{{ s.last_status }}</div>{% endif %}</td>
   {% if can_manage %}<td class="text-end text-nowrap"><form method="post" action="/shutro/sources" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}">
     <button name="action" value="run" class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-repeat"></i> Pull now</button>
     <a class="btn btn-sm btn-outline-secondary" href="?edit_src={{ s.id }}#srcForm"><i class="bi bi-pencil"></i></a>

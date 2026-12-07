@@ -22,6 +22,7 @@ import io
 import json
 import logging
 import secrets
+import time
 import types
 
 from sqlalchemy.orm import Session
@@ -68,35 +69,38 @@ def parse_headers(text: str) -> dict[str, str]:
 _dig = apiclient.dig
 
 
-def fetch(src: dict, timeout: float = 60, meta: dict | None = None) -> list[dict]:
-    """Download the source and return its records (list of dicts); `meta` gets pages / total. Raises ValueError / OSError.
+def records_of(src: dict, data) -> list[dict]:
+    rows = _dig(data, src.get("records", ""))
+    if isinstance(rows, dict):   # {"0961...": {...}, ...}: the keys are the numbers
+        rows = [{"__key__": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in rows.items()]
+    if not isinstance(rows, list):
+        raise ValueError(f"no list of records at '{src.get('records') or '(top level)'}'")
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _paged(src: dict) -> bool:
+    return bool(src.get("paginate")) and (src.get("format") or "json") == "json"
+
+
+def fetch(src: dict, timeout: float = 60, meta: dict | None = None, max_pages: int = apiclient.MAX_PAGES) -> list[dict]:
+    """Download the source and return its records (list of dicts); `meta` gets pages / total / more. Raises ValueError / OSError.
 
     Credentials, query filters, paging, retries and error handling: see app/apiclient.py (IPTSP API guide)."""
     url = str(src.get("url") or "").strip()
     apiclient.check_url(url)
-
-    def records_of(data):
-        rows = _dig(data, src.get("records", ""))
-        if isinstance(rows, dict):   # {"0961...": {...}, ...}: the keys are the numbers
-            rows = [{"__key__": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in rows.items()]
-        if not isinstance(rows, list):
-            raise ValueError(f"no list of records at '{src.get('records') or '(top level)'}'")
-        return [r for r in rows if isinstance(r, dict)]
-
-    fmt = src.get("format") or ""
-    if fmt == "csv" or (not fmt and not src.get("paginate")):   # CSV, or "detect" from the Content-Type
+    if not _paged(src):   # CSV, JSON in one answer, or "detect" from the Content-Type
         full = apiclient.with_params(url, apiclient.parse_lines(src.get("params", ""), "="))
         raw, ctype = apiclient.request(src, full, timeout)
-        if fmt == "csv" or "csv" in ctype.lower():
+        if src.get("format") == "csv" or (not src.get("format") and "csv" in ctype.lower()):
             text = raw.decode("utf-8-sig", errors="replace")
             rows = [r for r in csv.DictReader(io.StringIO(text)) if isinstance(r, dict)]
             info = {"pages": 1, "total": None}
         else:
             data = apiclient.parse_json(raw, ctype)
-            rows = records_of(data)
+            rows = records_of(src, data)
             info = {"pages": 1, "total": _dig(data, "pagination.total") if isinstance(data, dict) else None}
     else:
-        rows, info = apiclient.fetch_pages(src, records_of, timeout, MAX_RECORDS)
+        rows, info = apiclient.fetch_pages(src, lambda d: records_of(src, d), timeout, MAX_RECORDS, max_pages)
     if len(rows) > MAX_RECORDS:
         raise ValueError(f"{len(rows):,} records: at most {MAX_RECORDS:,} per run")
     if meta is not None:
@@ -178,22 +182,47 @@ def mapped(src: dict, records: list[dict], db: Session, stats: dict | None = Non
 
 
 # ------------------------------------------------------------------ run
-def run(db: Session, src: dict, dry: bool = False) -> dict:
-    """Fetch, map and apply one source. Returns a report; with dry=True nothing is written."""
-    from .changes import RequestError, apply_values, compute_after, create
-    rep = {"records": 0, "numbers": 0, "changed": 0, "unchanged": 0, "locked": 0, "problems": [], "requests": [],
-           "sample": [], "pages": 1, "total": None, "duplicates": 0, "conflicts": 0}
-    meta: dict = {}
-    records = fetch(src, meta=meta)
-    rep["records"], rep["pages"], rep["total"] = len(records), meta.get("pages", 1), meta.get("total")
-    per, rep["problems"] = mapped(src, records, db, rep)
-    rep["numbers"] = len(per)
+# A run is a background job of the worker (3.27.1): it reads one page at a time, applies that page and saves its
+# place (setting "boraddo_api_job:<id>") in the same commit, so a big source never blocks the portal, can be
+# stopped, and continues from the next page after a restart. "Test" reads only the first TEST_PAGES pages.
+TEST_PAGES = 5
+TICK_SECONDS = 40       # worker time per tick for API jobs (the worker also sends reminders, pushes rules ...)
+ACTIVE = ("queued", "running", "stopping")
+
+
+def _job_key(sid: str) -> str:
+    return f"boraddo_api_job:{sid}"
+
+
+def job(db: Session, sid: str) -> dict:
+    try:
+        j = json.loads(get_setting(db, _job_key(sid)) or "{}")
+        return j if isinstance(j, dict) else {}
+    except ValueError:
+        return {}
+
+
+def save_job(db: Session, sid: str, j: dict) -> None:
+    set_setting(db, _job_key(sid), json.dumps(j))
+
+
+def jobs(db: Session) -> dict[str, dict]:
+    return {s["id"]: job(db, s["id"]) for s in sources(db)}
+
+
+def _blank_report() -> dict:
+    return {"records": 0, "numbers": 0, "changed": 0, "unchanged": 0, "locked": 0, "problems": [], "requests": [],
+            "sample": [], "pages": 1, "total": None, "duplicates": 0, "conflicts": 0}
+
+
+def _changes(db: Session, per: dict, who: str, rep: dict) -> dict:
+    """{number: (before, after)} for the numbers whose values would change; counts unchanged / locked in rep."""
+    from .changes import compute_after
     nums = sorted(per)
     rows = rows_for(db, nums)
     held = locked(db, nums)
-    who = f"api:{src.get('name') or src['id']}"
     on = today().isoformat()
-    changes = {}
+    out = {}
     for n in nums:
         if n in held:
             rep["locked"] += 1
@@ -203,36 +232,46 @@ def run(db: Session, src: dict, dry: bool = False) -> dict:
         if after == before:
             rep["unchanged"] += 1
             continue
-        changes[n] = (before, after)
-    rep["changed"] = len(changes)
+        out[n] = (before, after)
+    rep["changed"] += len(out)
+    return out
+
+
+def run(db: Session, src: dict, dry: bool = True, max_pages: int = TEST_PAGES) -> dict:
+    """Test: fetch the first `max_pages` pages, map them and report what would change. Writes nothing."""
+    rep = _blank_report()
+    meta: dict = {}
+    records = fetch(src, meta=meta, max_pages=max_pages)
+    rep.update(records=len(records), pages=meta.get("pages", 1), total=meta.get("total"), more=meta.get("more", False),
+               total_pages=meta.get("total_pages"))
+    per, rep["problems"] = mapped(src, records, db, rep)
+    rep["numbers"] = len(per)
+    changes = _changes(db, per, f"api:{src.get('name') or src['id']}", rep)
     for n in list(changes)[:20]:
         b, a = changes[n]
         rep["sample"].append((n, b, a, [k for k in FIELDS if b.get(k) != a.get(k)]))
-    if dry or not changes:
-        return rep
+    db.rollback()
+    return rep
 
-    if src.get("mode") == "approval":
-        limit = max(1, get_int(db, "boraddo_max_request", 10000))
-        keys = list(changes)
-        actor = types.SimpleNamespace(email=who)
-        for i in range(0, len(keys), limit):
-            part = keys[i:i + limit]
-            try:
-                req = create(db, actor, part, {}, f"From API source {src.get('name')}", source="api",
-                             per_number={n: per[n] for n in part})
-                rep["requests"].append(req.id)
-            except RequestError as e:
-                rep["problems"].append(str(e))
-        db.commit()
-        return rep
 
+def _apply_direct(db: Session, src: dict, j: dict, per: dict, changes: dict, who: str) -> None:
+    """Write one page of changes into the run's approved request (one request per run, items added page by page)."""
+    from .changes import apply_values
+    if not changes:
+        return
     pfx = prefixes(db)
     keys = sorted(changes)
-    req = BoraddoRequest(requested_by=who, source="api", status="approved", note=f"API source {src.get('name')}",
-                         fields_json="{}", requested_fields_json="{}", count=len(keys), first_number=keys[0],
-                         last_number=keys[-1], decided_by=who, decided_at=utcnow(),
-                         decision_note="applied directly (API source in direct mode)")
-    db.add(req)
+    req = db.get(BoraddoRequest, j["req_id"]) if j.get("req_id") else None
+    if req is None:
+        req = BoraddoRequest(requested_by=who, source="api", status="approved", note=f"API source {src.get('name')}",
+                             fields_json="{}", requested_fields_json="{}", count=0, first_number=keys[0],
+                             last_number=keys[-1], decided_by=who, decided_at=utcnow(),
+                             decision_note="applied directly (API source in direct mode)")
+        db.add(req)
+        db.flush()
+        j["req_id"] = req.id
+        j.setdefault("requests", []).append(req.id)
+    rows = rows_for(db, keys)
     for n in keys:
         before, after = changes[n]
         row = rows.get(n)
@@ -243,11 +282,138 @@ def run(db: Session, src: dict, dry: bool = False) -> dict:
         apply_values(row, after, who)
         req.items.append(BoraddoRequestItem(number=n, values_json=json.dumps(per[n]), before_json=json.dumps(before),
                                             after_json=json.dumps(after)))
-    db.flush()
-    rep["requests"].append(req.id)
-    audit(db, who, "boraddo.api.apply", f"#{req.id}", f"{len(keys)} number(s) from {src.get('url')}", module="boraddo")
+    req.count = (req.count or 0) + len(keys)
+    req.first_number = min(req.first_number or keys[0], keys[0])
+    req.last_number = max(req.last_number or keys[-1], keys[-1])
+
+
+def _flush_approval(db: Session, src: dict, j: dict, who: str, final: bool) -> None:
+    """Approval mode: changed numbers wait in the job until a full request (boraddo_max_request) or the end."""
+    from .changes import RequestError, create
+    limit = max(1, get_int(db, "boraddo_max_request", 10000))
+    pend = j.get("pending") or {}
+    while pend and (len(pend) >= limit or final):
+        part = sorted(pend)[:limit]
+        try:
+            req = create(db, types.SimpleNamespace(email=who), part, {}, f"From API source {src.get('name')}",
+                         source="api", per_number={n: pend[n] for n in part})
+            j.setdefault("requests", []).append(req.id)
+        except RequestError as e:
+            j["problem_count"] = j.get("problem_count", 0) + 1
+            j.setdefault("problems", []).append(str(e)[:300])
+        for n in part:
+            pend.pop(n, None)
+    j["pending"] = pend
+
+
+def start(db: Session, src: dict, by: str, resume: bool = False) -> dict:
+    """Queue a run for the worker. resume=True continues a stopped / failed run from its next page."""
+    old = job(db, src["id"])
+    if old.get("state") in ACTIVE:
+        return old
+    if resume and old.get("state") in ("stopped", "failed") and old.get("page", 1) > 1:
+        j = dict(old, state="queued", by=by, error="", recorded=False)
+    else:
+        j = {"state": "queued", "page": 1, "by": by, "started": utcnow().isoformat(timespec="seconds"), "records": 0,
+             "numbers": 0, "changed": 0, "unchanged": 0, "locked": 0, "duplicates": 0, "conflicts": 0,
+             "problem_count": 0, "problems": [], "requests": [], "pending": {}, "req_id": None}
+    save_job(db, src["id"], j)
     db.commit()
-    return rep
+    return j
+
+
+def stop(db: Session, sid: str) -> dict:
+    j = job(db, sid)
+    if j.get("state") == "queued":
+        j["state"] = "stopped"
+    elif j.get("state") == "running":
+        j["state"] = "stopping"
+    save_job(db, sid, j)
+    db.commit()
+    return j
+
+
+def _summary(j: dict) -> str:
+    msg = (f"{j.get('records', 0):,} records, {max(0, j.get('page', 1) - 1):,} pages, {j.get('numbers', 0):,} numbers, "
+           f"{j.get('changed', 0):,} changed, {j.get('unchanged', 0):,} unchanged, {j.get('locked', 0):,} locked, "
+           f"{j.get('problem_count', 0):,} problems")
+    if j.get("duplicates"):
+        msg += f", {j['duplicates']:,} repeated numbers"
+    if j.get("requests"):
+        msg += " · request " + ", ".join(f"#{r}" for r in j["requests"][:5])
+    return msg
+
+
+def step(db: Session, src: dict, deadline: float) -> dict:
+    """Worker: continue the source's job page by page until it ends or `deadline` (time.monotonic) passes."""
+    sid = src["id"]
+    j = job(db, sid)
+    who = f"api:{src.get('name') or sid}"
+    while j.get("state") in ("queued", "running"):
+        if time.monotonic() > deadline:
+            return j
+        page = int(j.get("page") or 1)
+        j["state"] = "running"
+        try:
+            if _paged(src):
+                records, last, info = apiclient.fetch_page(src, page, lambda d: records_of(src, d))
+            else:
+                meta: dict = {}
+                records, last, info = fetch(src, meta=meta), True, {"total": meta.get("total"), "total_pages": 1}
+        except Exception as e:  # noqa: BLE001 - the run stops here and can continue from this page
+            db.rollback()
+            j = job(db, sid)
+            j.update(state="failed", error=str(e)[:300])
+            save_job(db, sid, j)
+            db.commit()
+            log.warning("API source %s page %d: %s", src.get("name"), page, e)
+            record(db, sid, False, f"stopped at page {page}: {e}"[:500], j.get("changed", 0))
+            return j
+        stats: dict = {}
+        per, problems = mapped(src, records, db, stats)
+        rep = {"changed": 0, "unchanged": 0, "locked": 0}
+        changes = _changes(db, per, who, rep)
+        if src.get("mode") == "approval":
+            pend = j.setdefault("pending", {})
+            for n in changes:
+                pend[n] = per[n]
+            _flush_approval(db, src, j, who, final=last)
+        else:
+            _apply_direct(db, src, j, per, changes, who)
+        for k in ("changed", "unchanged", "locked"):
+            j[k] = j.get(k, 0) + rep[k]
+        j["records"] = j.get("records", 0) + len(records)
+        j["numbers"] = j.get("numbers", 0) + len(per)
+        j["duplicates"] = j.get("duplicates", 0) + stats.get("duplicates", 0)
+        j["conflicts"] = j.get("conflicts", 0) + stats.get("conflicts", 0)
+        j["problem_count"] = j.get("problem_count", 0) + len(problems)
+        j["problems"] = (j.get("problems", []) + problems)[:50]
+        j["page"], j["total_pages"], j["total"] = page + 1, info.get("total_pages"), info.get("total")
+        fresh = job(db, sid)   # the Stop button may have been pressed meanwhile
+        if fresh.get("state") == "stopping":
+            j["state"] = "stopping"
+        if last:
+            j["state"] = "done"
+        elif j["state"] == "stopping":
+            if src.get("mode") == "approval":
+                _flush_approval(db, src, j, who, final=True)
+            j["state"] = "stopped"
+        j["updated"] = utcnow().isoformat(timespec="seconds")
+        save_job(db, sid, j)
+        db.commit()
+    if j.get("state") == "stopping":   # stopped before a page was read
+        j["state"] = "stopped"
+        save_job(db, sid, j)
+        db.commit()
+    if j.get("state") in ("done", "stopped") and not j.get("recorded"):
+        if j.get("req_id"):
+            audit(db, who, "boraddo.api.apply", f"#{j['req_id']}", f"{j.get('changed', 0)} number(s) from {src.get('url')}",
+                  module="boraddo")
+        j["recorded"] = True
+        save_job(db, sid, j)
+        record(db, sid, True, ("stopped at page %d: " % j.get("page", 1) if j["state"] == "stopped" else "") + _summary(j),
+               j.get("changed", 0))
+    return j
 
 
 def record(db: Session, sid: str, ok: bool, msg: str, changed: int = 0) -> None:
@@ -259,37 +425,27 @@ def record(db: Session, sid: str, ok: bool, msg: str, changed: int = 0) -> None:
     db.commit()
 
 
-def run_and_record(db: Session, src: dict) -> dict | None:
-    try:
-        rep = run(db, src)
-    except Exception as e:  # noqa: BLE001 - any failure is shown on the page
-        db.rollback()
-        log.warning("API source %s: %s", src.get("name"), e)
-        record(db, src["id"], False, f"{type(e).__name__}: {e}")
-        return None
-    msg = (f"{rep['records']:,} records" + (f" ({rep['pages']} pages)" if rep.get("pages", 1) > 1 else "")
-           + (f", {rep['duplicates']:,} repeated numbers" if rep.get("duplicates") else "") + f", {rep['numbers']:,} numbers, {rep['changed']:,} changed, "
-           f"{rep['unchanged']:,} unchanged, {rep['locked']:,} locked, {len(rep['problems']):,} problems")
-    if rep["requests"]:
-        msg += " · request " + ", ".join(f"#{r}" for r in rep["requests"][:5])
-    record(db, src["id"], True, msg, rep["changed"])
-    return rep
-
-
-def run_due(db: Session) -> int:
-    """Worker: run every enabled source whose interval has passed."""
+def run_due(db: Session, budget: float = TICK_SECONDS) -> int:
+    """Worker: continue running jobs, and queue enabled sources whose interval has passed. Returns the sources worked on."""
     n = 0
     now = utcnow()
+    deadline = time.monotonic() + budget
     for src in sources(db):
-        if not src.get("enabled") or not src.get("url"):
-            continue
-        every = max(1, int(src.get("interval") or 60))
-        last = src.get("last_run")
-        try:
-            due = not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(minutes=every)
-        except ValueError:
-            due = True
-        if due:
-            run_and_record(db, src)
-            n += 1
+        j = job(db, src["id"])
+        if j.get("state") not in ACTIVE:
+            if not src.get("enabled") or not src.get("url"):
+                continue
+            every = max(1, int(src.get("interval") or 60))
+            last = src.get("last_run")
+            try:
+                due = not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(minutes=every)
+            except ValueError:
+                due = True
+            if not due:
+                continue
+            start(db, src, "schedule")
+        if time.monotonic() > deadline:
+            break
+        step(db, src, deadline)
+        n += 1
     return n

@@ -5,6 +5,7 @@ import json
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from ... import apiclient
@@ -22,7 +23,7 @@ _perm = require("boraddo.settings")
 def _page(request, db, edit: dict | None = None, preview: dict | None = None, error: str = ""):
     items = apisync.sources(db)
     return render(request, "boraddo/api.html", {
-        "sources": items, "edit": _view(edit) if edit else None, "preview": preview, "error": error, "fields": FIELDS, "field_labels": FIELD_LABELS,
+        "sources": items, "jobs": apisync.jobs(db), "test_pages": apisync.TEST_PAGES, "edit": _view(edit) if edit else None, "preview": preview, "error": error, "fields": FIELDS, "field_labels": FIELD_LABELS,
         "status_labels": STATUS_LABELS, "status_badges": STATUS_BADGES,
     })
 
@@ -98,17 +99,28 @@ async def api_save(request: Request, user: User = Depends(_perm), db: Session = 
     if action == "delete" and old:
         items = [s for s in items if s["id"] != sid]
         apisync.save_sources(db, items)
+        from ...models import Setting
+        row = db.get(Setting, apisync._job_key(sid))
+        if row is not None:
+            db.delete(row)
         audit(db, user.email, "boraddo.api.delete", old.get("name", ""), old.get("url", ""), module="boraddo",
               ip=client_ip(request))
         db.commit()
         flash(request, f"API source {old.get('name')} removed.")
         return RedirectResponse("/boraddo/api", 303)
-    if action == "run" and old:
-        rep = apisync.run_and_record(db, old)
-        audit(db, user.email, "boraddo.api.run", old.get("name", ""), "", module="boraddo", ip=client_ip(request))
+    if action in ("run", "resume") and old:
+        j = apisync.start(db, old, user.email, resume=action == "resume")
+        audit(db, user.email, "boraddo.api.run", old.get("name", ""), action, module="boraddo", ip=client_ip(request))
         db.commit()
-        src = next((s for s in apisync.sources(db) if s["id"] == sid), old)
-        flash(request, f"{src.get('name')}: {src.get('last_msg')}", "success" if rep is not None else "danger")
+        flash(request, f"{old.get('name')}: " + ("continues from page %d" % j.get("page", 1) if action == "resume" and j.get("page", 1) > 1
+                                                 else "started") + ". The worker reads it page by page in the background "
+              "(first page within 20 seconds); this page shows the progress, and Stop ends it after the current page.")
+        return RedirectResponse("/boraddo/api", 303)
+    if action == "stop" and old:
+        apisync.stop(db, sid)
+        audit(db, user.email, "boraddo.api.stop", old.get("name", ""), "", module="boraddo", ip=client_ip(request))
+        db.commit()
+        flash(request, f"{old.get('name')}: stopping after the current page. Continue later with Continue.", "warning")
         return RedirectResponse("/boraddo/api", 303)
     src = _from_form(data, old)
     if action == "preset":
@@ -119,14 +131,14 @@ async def api_save(request: Request, user: User = Depends(_perm), db: Session = 
         return _page(request, db, dict(src, id=sid if old else ""), error=f"URL: {e}.")
     if action == "health":
         try:
-            msg = apiclient.health(src)
+            msg = await run_in_threadpool(apiclient.health, src)
         except Exception as e:  # noqa: BLE001
             return _page(request, db, dict(src, id=sid if old else ""), error=f"Connection check failed: {e}")
         flash(request, f"Connection OK: {msg}")
         return _page(request, db, dict(src, id=sid if old else ""))
     if action == "test":   # fetch and show what would change, write nothing
         try:
-            rep = apisync.run(db, src, dry=True)
+            rep = await run_in_threadpool(apisync.run, db, src)   # first pages only; never blocks the portal
         except Exception as e:  # noqa: BLE001
             return _page(request, db, dict(src, id=sid if old else ""), error=f"Test failed: {e}")
         return _page(request, db, dict(src, id=sid if old else ""), preview=rep)
