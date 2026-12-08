@@ -115,6 +115,13 @@ if "shutro" in config.installed_modules:
         {"section": "shutro", "label": "Emails & schedules", "url": "/shutro/settings", "perm": "shutro.settings", "icon": "envelope-paper"},
     ])
 
+# ---- Knowledge base (3.29.0): one "Knowledge base" link per module, shown to the roles that see at least one guide
+from .kb import routes as kb_routes  # noqa: E402
+app.include_router(kb_routes.router)
+for _m in ("ruddho", "sutra", "boraddo", "shutro"):
+    if _m in config.installed_modules:
+        NAV.append({"section": _m, "label": "Knowledge base", "url": f"/kb/{_m}", "perm_any": kb_routes.module_perms(_m), "icon": "life-preserver"})
+
 # ---- Administration (common to every module)
 NAV.extend([
     {"section": "admin", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
@@ -124,6 +131,7 @@ NAV.extend([
     {"section": "admin", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
     {"section": "admin", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
     {"section": "admin", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
+    {"section": "admin", "label": "Knowledge base", "url": "/kb/admin", "icon": "life-preserver"},
 ])
 
 

@@ -59,6 +59,15 @@
         <a class="d-block text-center small py-2 border-top" href="/notifications">All notifications</a>
       </div>
     </div>
+    <div class="dropdown" id="kbHelp">{# 3.29.0: knowledge base, guides for this page first #}
+      <button class="btn btn-sm btn-outline-light" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Help: step-by-step guides"><i class="bi bi-question-lg"></i><span class="d-none d-xl-inline"> Help</span></button>
+      <div class="dropdown-menu dropdown-menu-end kb-menu">
+        {% if kb_here %}<h6 class="dropdown-header">Guides for this page</h6>
+        {% for s in kb_here %}<a class="dropdown-item" href="/kb/{{ s.module }}/{{ s.slug }}"><i class="bi bi-signpost-2"></i> {{ s.title }}</a>{% endfor %}
+        <div class="dropdown-divider"></div>{% endif %}
+        <a class="dropdown-item fw-semibold" href="/kb"><i class="bi bi-life-preserver"></i> Knowledge base: all guides</a>
+      </div>
+    </div>
     <button class="btn btn-sm btn-outline-light d-none d-sm-inline-block" type="button" data-bs-toggle="modal" data-bs-target="#aboutModal" title="About this portal (version)"><i class="bi bi-info-circle"></i></button>
     <div class="dropdown">
       <button class="btn btn-sm btn-outline-light dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Theme"><i class="bi bi-palette"></i><span class="d-none d-lg-inline"> Theme</span></button>

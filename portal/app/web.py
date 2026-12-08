@@ -135,6 +135,17 @@ def _col_prefs(user) -> dict:
     return v if isinstance(v, dict) else {}
 
 
+def _kb_here(user, path: str) -> list:
+    """3.29.0: knowledge base guides for this page (the "?" menu in the navbar)."""
+    if user is None or path.startswith("/kb"):
+        return []
+    try:
+        from .kb.routes import here
+        return here(user, path)
+    except Exception:  # noqa: BLE001 - help must never break a page
+        return []
+
+
 def render(request: Request, name: str, ctx: dict | None = None, status_code: int = 200):
     user = getattr(request.state, "user", None)
     perms = user_permissions(user)
@@ -149,6 +160,7 @@ def render(request: Request, name: str, ctx: dict | None = None, status_code: in
                   or any(p in navp for p in n.get("perm_any", [])))],
         csrf=csrf_token(request),
         col_prefs=_col_prefs(user),
+        kb_here=_kb_here(user, request.url.path),
         flashes=request.session.pop("flash", []),
         app_name=config.app_name,
         version=config.version,

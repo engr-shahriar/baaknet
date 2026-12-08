@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Knowledge base · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+  <div>{% if module %}<a href="/kb" class="small">&larr; All guides</a>{% endif %}
+  <h1 class="h4 mb-0"><i class="bi bi-life-preserver"></i> Knowledge base{% if module %} <span class="text-secondary fw-normal">· {{ groups[0].title if groups|length == 1 else 'Getting started & Administration' }}</span>{% endif %}</h1></div>
+  <div class="input-group kb-search"><span class="input-group-text"><i class="bi bi-search"></i></span>
+    <input class="form-control" id="kbSearch" placeholder="What do you want to do? e.g. add host, book number, approve…" value="{{ q }}" autofocus></div>
+</div>
+<p class="text-secondary small mb-3">Step-by-step guides with pictures of the real pages. Each numbered red box in a picture matches the step
+  with the same number. You see the guides for the work your role allows.</p>
+{% for g in groups %}
+<section class="kb-group mod-{{ g.module }} mb-4" data-kb-group>
+  <h2 class="h5 kb-group-title"><i class="bi bi-{{ g.icon }}"></i> {{ g.title }} <small class="text-secondary fw-normal">{{ g.subtitle }}</small></h2>
+  <div class="row g-3">
+  {% for s in g['items'] %}
+    <div class="col-sm-6 col-lg-4 col-xxl-3" data-kb-item data-kb-text="{{ (s.title ~ ' ' ~ s.summary ~ ' ' ~ g.title)|lower }}">
+      <a class="card h-100 kb-card text-decoration-none" href="/kb/{{ s.module }}/{{ s.slug }}">
+        {% if has_image(s, 1) %}<img src="/static/{{ s.image(1) }}?v={{ version }}" class="card-img-top kb-thumb" alt="" loading="lazy">{% else %}<div class="kb-thumb kb-thumb-empty"><i class="bi bi-{{ g.icon }}"></i></div>{% endif %}
+        <div class="card-body">
+          <div class="fw-semibold text-body mb-1">{{ s.title }}</div>
+          <div class="small text-secondary kb-sum">{{ s.summary|kbmd }}</div>
+        </div>
+        <div class="card-footer small text-secondary d-flex justify-content-between bg-transparent">
+          <span><i class="bi bi-list-ol"></i> {{ s.step_count() }} steps</span>
+          {% if s.level == 'advanced' %}<span class="badge text-bg-warning">advanced</span>{% endif %}
+        </div>
+      </a>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% else %}
+<div class="alert alert-secondary">No guide fits your role yet.</div>
+{% endfor %}
+<div class="alert alert-secondary d-none" id="kbNone">No guide matches your search. Try other words, e.g. <i>host</i>, <i>number</i>, <i>task</i>, <i>password</i>.</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const inp = document.getElementById('kbSearch'); if (!inp) return;
+  const run = () => {
+    const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean); let shown = 0;
+    document.querySelectorAll('[data-kb-group]').forEach(g => {
+      let n = 0;
+      g.querySelectorAll('[data-kb-item]').forEach(it => {
+        const ok = words.every(w => it.dataset.kbText.includes(w)); it.classList.toggle('d-none', !ok); if (ok) n++;
+      });
+      g.classList.toggle('d-none', !n); shown += n;
+    });
+    document.getElementById('kbNone').classList.toggle('d-none', shown > 0);
+  };
+  inp.addEventListener('input', run); run();
+})();
+</script>
+{% endblock %}

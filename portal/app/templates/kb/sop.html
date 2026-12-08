@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ sop.title }} · Knowledge base{% endblock %}
+{% block content %}
+<div class="kb-sop mod-{{ sop.module }}">
+<nav class="small mb-1 d-print-none" aria-label="breadcrumb"><a href="/kb">Knowledge base</a> › <a href="/kb/{{ sop.module }}">{{ mod_title }}</a></nav>
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+  <h1 class="h3 mb-0 kb-title">{{ sop.title }}{% if sop.level == 'advanced' %} <span class="badge text-bg-warning fs-6 align-middle">advanced</span>{% endif %}</h1>
+  <div class="d-flex gap-2 d-print-none">
+    {% if open_url %}<a class="btn btn-sm btn-baak" href="{{ open_url }}"><i class="bi bi-box-arrow-up-right"></i> Open the page</a>{% endif %}
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i> Print / PDF</button></div>
+</div>
+<p class="lead fs-6 mb-3">{{ sop.summary|kbmd }}</p>
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-6"><div class="card h-100 kb-who"><div class="card-body small">
+    <div class="fw-semibold mb-1"><i class="bi bi-person-badge"></i> Who can do this</div>
+    {% if not sop.perms %}Every signed-in user.
+    {% else %}Users with {% if roles %}the role{{ 's' if roles|length > 1 }} {% for r in roles %}<b>{{ r }}</b>{{ ', ' if not loop.last }}{% endfor %}, {% endif %}superadmins{% if scoped %}, and people given access to some hosts (access grants){% endif %}.
+      <div class="text-secondary mt-1">Permission{{ 's' if perm_desc|length > 1 }} (any of): {% for p, d in perm_desc %}<code title="{{ d }}">{{ p }}</code>{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+  </div></div></div>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-body small">
+    <div class="fw-semibold mb-1"><i class="bi bi-clipboard-check"></i> Before you start</div>
+    {% if sop.need %}<ul class="mb-0 ps-3">{% for n in sop.need %}<li>{{ n|kbmd }}</li>{% endfor %}</ul>{% else %}Nothing special: you only need to be signed in to the portal.{% endif %}
+  </div></div></div>
+</div>
+
+{% for sec in sections %}
+<div class="card mb-3 kb-section">
+  {% if sec.shot and has_image(sop, sec.index) %}
+  <a href="/static/{{ sop.image(sec.index) }}?v={{ version }}" target="_blank" class="kb-shot" title="Open the picture in full size">
+    <img src="/static/{{ sop.image(sec.index) }}?v={{ version }}" alt="Picture {{ sec.index }} of {{ sop.title }}" class="img-fluid" loading="lazy"></a>
+  {% if sec.shot.caption %}<div class="small text-secondary px-3 pt-2">{{ sec.shot.caption|kbmd }}</div>{% endif %}
+  {% endif %}
+  <ol class="kb-steps list-unstyled mb-0">
+  {% for n, text in sec.steps %}<li><span class="kb-num">{{ n }}</span><span class="kb-text">{{ text|kbmd }}</span></li>{% endfor %}
+  </ol>
+</div>
+{% endfor %}
+
+{% if sop.result %}<div class="alert alert-success d-flex gap-2"><i class="bi bi-check-circle-fill"></i><div><b>Done.</b> {{ sop.result|kbmd }}</div></div>{% endif %}
+{% if sop.tips %}<div class="alert alert-warning kb-tips"><div class="fw-semibold mb-1"><i class="bi bi-lightbulb"></i> Good to know</div>
+  <ul class="mb-0 ps-3">{% for t in sop.tips %}<li>{{ t|kbmd }}</li>{% endfor %}</ul></div>{% endif %}
+{% if related %}<div class="mb-3 d-print-none"><span class="small text-secondary">Related guides:</span>
+  {% for r in related %}<a class="btn btn-sm btn-outline-secondary ms-1 mb-1" href="/kb/{{ r.module }}/{{ r.slug }}">{{ r.title }}</a>{% endfor %}</div>{% endif %}
+<div class="d-flex justify-content-between border-top pt-2 d-print-none small">
+  <span>{% if prev %}<a href="/kb/{{ prev.module }}/{{ prev.slug }}">&larr; {{ prev.title }}</a>{% endif %}</span>
+  <span>{% if next %}<a href="/kb/{{ next.module }}/{{ next.slug }}">{{ next.title }} &rarr;</a>{% endif %}</span>
+</div>
+<div class="small text-secondary mt-2">Pictures show demo data from Baak SHOILI {{ version }}; your pages may show more or fewer options depending on your role.</div>
+</div>
+{% endblock %}

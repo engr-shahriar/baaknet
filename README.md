@@ -41,12 +41,14 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 20. [Baak Boraddo: number pool booking (module 3)](#20-baak-boraddo-number-pool-booking-module-3)
 21. [Android app](#21-android-app)
 22. [Baak Shutro: tasks, tickets and workflow (module 4)](#22-baak-shutro-tasks-tickets-and-workflow-module-4)
+23. [Knowledge base: picture guides (SOPs) per module](#23-knowledge-base-picture-guides-sops-per-module)
 
 ---
 
 ## 1. Features
 
 **Portal and Administration (common)**
+- **Knowledge base (3.29.0, §23)**: every module has a *Knowledge base* in its sidebar section with step-by-step picture guides (SOPs) for each task, e.g. *Add a host*, *Enroll the agent*, *Search and book numbers*, *Approve a request*, *Add a task*, *Add a widget to my dashboard*. Real screenshots with numbered red marks that match the numbered steps, written for first-time users. Each user sees only the guides for what their role allows. The navbar **? Help** menu lists the guides for the page you are on. Print / save as PDF from any guide.
 - **Modules**: the sidebar has one collapsible section per installed module (*Baak Songjom · Securing Remote Host*, *Baakkalap · Accessing Remote Host*) plus *Administration*, common to all. Folded sections are remembered per browser.
 - **Per-module roles**: the role editor groups permissions by module (one card each, with an *all of this module* switch), so a role can be limited to one module or to some options of it.
 
@@ -150,6 +152,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.29.0** | 2026-12-07 | **Knowledge base: picture guides (SOPs) for every module** (§23). New sidebar link *Knowledge base* in Baak Songjom, Baakkalap, Baak Boraddo, Baak Shutro and Administration, and a navbar **? Help** menu (*Guides for this page*, *Knowledge base: all guides*). 53 guides with 94 annotated screenshots: Administration 13 (sign in, my account, bell, dashboard widgets, allow logins, add a user, create a role, user groups, email settings, send a message, modules on/off, backup, audit log), Baak Songjom 16 (add a host, enroll the agent, create / apply / edit a policy, check a host, baseline, request and approve changes, events, run a command, preset scripts, access, CSV, bulk enrollment, GeoIP), Baakkalap 8 (add a host, save a credential, SSH session, SFTP, RDP / VNC / WinBox, end other sessions, session logs, access), Baak Boraddo 8 (search, book, approve, number history, import, export, prefixes and approvers, API sources) and Baak Shutro 8 (stakeholders, add / update / edit a task, dashboard widgets, matrix, reminders, email settings). Each guide shows who can do it (roles), what you need first, numbered steps beside the picture, the result, tips and related guides. A guide is shown only when its module is on and the user holds one of its permissions (the same permissions as the page itself; no new permissions). New `portal/app/kb/` (catalogue in Python), `templates/kb/`, `static/kb/<module>/*.webp` and the picture tool `tools/kb-screens/capture.py`, which rebuilds every screenshot from a test portal. |
 | **3.28.0** | 2026-12-07 | **Baak Shutro emails and stakeholder details.** `{lead}` in an email subject is now the Lead's **name only** ("New task for Tasnif Khan"; `{lead_email}` gives the address). Each event gets an editable **email intro** under its subject in *Shutro → Settings* (several lines, e.g. "Dear Mr. {lead},⏎The following task is for your lead:"), shown above the task table; placeholders `{lead}`, `{lead_email}`, `{taskid}`, `{agenda}`, `{stakeholder}`, `{status}`, `{deadline}`, `{creator}`, `{by}`. Stakeholders get **Description 2** and **Description 3** (typed in, CSV columns `description2`, `description3`, API sources *Description field2 / field3*). Tasks get **Additional Information** after *Details*: choosing a stakeholder fills it with that stakeholder's descriptions 1–3, one per line (empty ones skipped); it can be edited, is never overwritten once you typed in it, is in the change history and every task email. New columns `sh_stakeholders.description2/3`, `sh_tasks.additional_info` (added automatically). |
 | **3.27.4** | 2026-12-07 | **Baak Boraddo field names**: *Date* is now **Act. Date** (activation date) and *On* is now **Updated On** everywhere on the pages (Search & book columns and filters, bulk change, requests, number history, API field mapping). Only the names changed: stored values, URLs and the CSV export header (`on`, `date`) stay the same, and CSV import also accepts `updated on`, `act. date`, `act date`, `activation date`. |
 | **3.27.3** | 2026-12-07 | **Sort Search & book by any column.** Click a column header (Number, Status, Channel, Client, By, On, Shortcode, CDR name, Rate, Date, Address, Credit limit, History, Remarks) to sort the whole result, click again to reverse; the arrow shows the sort. Sorting is done by the database over all matching numbers (not only the page shown), keeps the search, filters and page size, and also applies to *Export this search*. Numbers (Channel, Shortcode, Rate, Credit limit) sort as numbers, Status in the order Free → Prebooked → Allotted → Discontinued, and empty values always go last. URL parameters `sort=<field>&dir=desc` (`pool.Search.sort/desc`, `_order()`; `_py_key()` while a pool is still being generated). |
@@ -321,6 +324,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.29.0**: just run `sudo ./install.sh`. No database change. The guides and pictures are part of the image; press Ctrl+F5 once if the *? Help* menu does not show.
 - **3.28.0**: just run `sudo ./install.sh`; the new columns are added automatically. A subject that used `{lead}` now shows only the name.
 - **3.27.4**: just run `sudo ./install.sh`.
 - **3.27.3**: just run `sudo ./install.sh`.
@@ -824,6 +828,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `winbox-gw/Dockerfile`, `winbox-gw/gateway.py` | WinBox gateway image (python:3.12-slim-bookworm + Xvfb, x11vnc, matchbox, Qt/X libraries; user 10002). `gateway.py` (standard library only): WinBox download / update (`ensure_winbox`, `WINBOX_URL`, hand-copied zip), `start()` (display :20 and up, VNC port 5900 + display, one-time VNC password via `-passwdfile rm:`), `stop()`, `reaper()` (ends desktops whose WinBox or x11vnc exited), HTTP API `/health`, `/start`, `/stop` with header `X-Token`. `WINBOX_CMD` runs another program instead of WinBox (tests) |
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
 | `tools/ruddho-bulk-agent/` | Workstation tool, not deployed (§8.5): `baak-bulk-agent.py` (CLI: reads the enrollment CSV, checks tokens via `/agent/install.sh`, downloads `/agent/files/*` once, SSH with paramiko, thread pool, `Job` per host, `HostKeyBook` trust-on-first-use, results CSV, state file), `remote-setup.sh` (runs on the host as root in phases `prepare`, `enroll`, `conf`, `start`, `cleanup`; prints `@@KEY value` lines the tool reads; keep it in step with `agent/install-agent.sh`), `run-windows.bat`, `requirements.txt`, `hosts-example.csv` |
+| `tools/kb-screens/` | Picture tool for the knowledge base (§23.4), not deployed: `capture.py` signs in to a **test** portal with Playwright, creates the demo data through the real pages, takes every guide's screenshots, draws the red boxes and numbered badges and saves WebP files into `portal/app/static/kb/` |
 | `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java`, `build.sh` (builds and signs the APK) |
 
 ### 11.2 Portal backend (`portal/app/`)
@@ -832,6 +837,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 |---|---|
 | `main.py` | Creates the FastAPI app, session middleware, security headers and error handlers. Includes the routers **of the installed modules only** (`if "ruddho" in config.modules` / `"sutra"`), registers **NAV** menu entries with a `section` (`ruddho`, `sutra`, `admin`), runs `migrate()`, role seeding and (Sutra) `mark_stale_ended()` at start. `/healthz`, `/favicon.ico` |
 | `config.py` | Reads environment variables into `config` (URLs, secrets, Google, break-glass, SMTP defaults, version, **`installed_modules`** from `BAAKNET_MODULES`, **`modules`** = installed minus the setting `modules_off` (3.20.0, cached 5 s; `winbox_gateway` likewise follows `winbox_enabled`), `main._gate()` answers *switched off* on a module's pages, `guacd_host` / `guacd_port`, `sutra_log_dir`) |
+| `kb/model.py`, `kb/catalog.py`, `kb/sops_<module>.py`, `kb/routes.py` (3.29.0) | Knowledge base (§23). `model.py`: `SOP` (module, slug, title, summary, perms, steps, pages, need, result, tips, related, level) and `Shot` (url, `do` actions, `marks` = step number → CSS selector or `nav:/url`, `then`, size, login, caption) plus the action helpers `click`, `fill`, `select`, `check`, `goto`, `wait`, `js`, `press`. `sops_admin.py`, `sops_ruddho.py`, `sops_sutra.py`, `sops_boraddo.py`, `sops_shutro.py`: the guides' text and how each picture is taken. `catalog.py`: `SOPS`, `BY_KEY`, `MODULE_ORDER`, `GETTING_STARTED`, `capture_order()`. `routes.py`: `/kb`, `/kb/<module>`, `/kb/<module>/<slug>`, visibility (`can_see`: module on and any of the SOP's permissions in `nav_perms`), `module_perms()` for the sidebar links, `here()` for the Help menu, the `kbmd` filter (`**bold**`, `*italic*`, `` `code` ``) |
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
 | `models.py` | All tables. Core: `User` (3.19.0: `role` + `extra_roles` through table `user_roles`; `own_roles` = direct roles; properties `roles`, `role_names`, `group_names`), `UserGroup` + `user_group_members`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox`. Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent`, `HostGroup`, `AccessGrant`, `ChangeRequest`; `NotifyRule` (`notify_rules`, 3.19.0); Baak Songjom `ScriptRun` (`br_script_runs`, 3.19.0) |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
@@ -930,6 +936,7 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 - `static/app.js` also makes tables sortable (3.11.0): `<table data-sortable id=…>`; a cell's `data-sort` wins over its text, IPv4 addresses and numbers sort by value, empty cells last, `<th data-nosort>` stays fixed, the last sort is kept in `localStorage` (`sort:<table id>`). Used on both Hosts pages.
 - Column chooser (3.17.0, top of `static/app.js`): add `data-columns="<key>"` to a list `<table>` (key unique per table, e.g. `ruddho-hosts`) and it gets a *Columns* button. Each header cell is named by its `data-col` or, if absent, its text (`Last seen` → `last-seen`); header cells without text (tick box, buttons) stay put. The script moves the cells of every full row (rows with `colspan` are left alone) and hides columns with the `.col-off` class, before the search / sort / bulk code runs. It sets `data-col` on every header cell; the sort (`localStorage` `sort:<table id or key>`) and the *Filter by* ticks are stored by that name. Renaming a header's text therefore resets that column's saved position for users, so give a renamed column a fixed `data-col`.
 - `static/app.js` also has a generic table filter: an input with `data-table-filter="#tableId"` hides rows that match none of the comma-separated values (each value: every word must be in the row text or its `data-search` attribute); `data-filter-count` shows *n / total*. Since 3.16.0 a header cell with `data-facet` gets a multi-select drop-down, built into `[data-facets="#tableId"]`, from the cells' `data-facet` values (`|` between several, else the cell text). Search text and ticks are kept in `sessionStorage` per page.
+- `kb/index.html` (cards with thumbnails, search box, *advanced* badge; one page per module or all) and `kb/sop.html` (breadcrumb, *Open the page*, *Print / PDF*, *Who can do this*, *Before you start*, one picture per section with its numbered steps, result, tips, related, previous / next). Styles `.kb-*` at the end of `static/app.css` (print rules hide the sidebar). `base.html` has the navbar **? Help** menu (`#kbHelp`, filled from `kb_here`, set in `web.render()` by `_kb_here()`). Pictures: `static/kb/<module>/<slug>-<n>.webp` (§23.4).
 - `shutro/*` (3.23.0): see §11.3c. Colour of the module: `.mod-shutro` (`#ef6c00`) in `static/app.css`, with the board / matrix styles (`.sh-*`).
 - `sutra/*`: `hosts`, `host_detail`, `access`, `credentials`, `console` (tab bar + panes, data in `#sutraData`), `sessions`.
 - `ruddho/*`: `hosts`, `host_detail` (status, apply checklist, baseline, preview, events, change-request banner), `profiles`, `profile_detail`, `events`, `access`, `group_detail`, `_grants` (the *Who can access* card included on host, group and profile pages), `listing` (iptables -nvL view), `net` (ifconfig / route -n / ping -4 view, 3.9.0), `command` (Run command and, with `mode = 'script'`, Run preset script page, 3.10.0 / 3.13.0), `scripts` (Preset scripts list and editor, 3.13.0), `approvals`, `approval_detail`, `transfer`, `_macros`.
@@ -947,6 +954,7 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 - **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
 - **New column**: add it to `models.py` **and** `migrate.ADDED_COLUMNS`.
 - **New module**: add it to `rbac.MODULES` (title, subtitle, icon) and its permissions to `PERMISSIONS` with that module key; create `portal/app/modules/<name>/` (`routes.py`, `access.py`); in `main.py` include the router and `NAV.extend([...])` with `"section": "<name>"` inside `if "<name>" in config.modules`; add the key to `config.modules`' allowed list, to the sidebar loop in `base.html`, to the role page order in `core_routes.py` and to the installer menu (`normalize_modules` in `install.sh`). Tables go in `models.py` with a `<prefix>_` table name. A Settings section of a module goes in `SECTION_MODULE` in `core_routes.py` so it hides with the module.
+- **New or changed screen**: update its guide in `portal/app/kb/sops_<module>.py` (text and selectors) and rebuild its pictures (`--only <module>/<slug>`, §23.4). A new module gets a `sops_<module>.py`, an entry in `catalog.MODULE_ORDER` / `SOPS` and its colour in the `.kb-*` styles.
 - **Agent change**: bump `VERSION` in `nirbaak-agent.py` (agents 1.9.0+ upgrade themselves to it after the portal upgrade), keep it standard-library only and Python 3.6-compatible, and make sure `nirbaak-agent.py version` still works without root (the self-upgrade test-runs it). Never rename `upgrade_guard()` out of the `run` path: it is what rolls back a broken release.
 
 ### 11.7 Run locally (Linux Mint or any Linux)
@@ -964,6 +972,7 @@ To test the agent safely, use a throwaway network namespace: `sudo unshare --net
 cd /opt/baaknet
 sudo docker compose ps                         # container health
 sudo docker compose logs -f portal             # web app (logins, errors, agent syncs)
+sudo docker compose logs portal | grep ' /kb'   # knowledge base page requests (403 = guide not allowed for that user)
 sudo docker compose logs -f worker             # emails, offline detection, auto-push, approval auto-submit
 sudo ./baaknet-admin.sh mail-test --to you@company.com   # SMTP step by step
 sudo docker compose logs -f web                # nginx access / TLS
@@ -1011,6 +1020,8 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 
 | Symptom | Check / fix |
 |---|---|
+| A user does not see *Knowledge base* or a guide (3.29.0) | Guides follow the permissions of the page they describe: the user's role (or a scoped grant) must allow that page, and the module must be on (*Settings → Modules*). The *Who can do this* box of the guide names the roles. Administration's knowledge base is visible to everyone, but each guide in it still needs its permission |
+| A guide shows its steps without a picture, or an old screen (3.29.0) | The WebP file is missing from `portal/app/static/kb/<module>/`, or the page changed after the pictures were taken. Rebuild that guide's pictures against a test portal (§23.4), commit them and run `sudo ./install.sh` |
 | Portal (Docker) unreachable after `iptables -F` | `iptables -F` also empties Docker's chains and FORWARD (policy DROP); the agent restores only the `BR_` chains. Run `sudo systemctl restart docker && cd /opt/baaknet && sudo docker compose up -d`, then check `sudo iptables -S FORWARD` lists `-j DOCKER-USER` and `-j DOCKER-FORWARD`. Never flush on a Docker host without restarting Docker afterwards |
 | SSH and the portal stop answering after a reboot of a host that runs its own agent | From the console: `sudo systemctl stop NirBAAK-agent; sudo iptables -I INPUT 1 -j ACCEPT; sudo iptables -I DOCKER-USER 1 -j ACCEPT` (temporary, gone at the next reboot). Then `sudo iptables -S INPUT`, `sudo iptables -S FORWARD`, `sudo journalctl -u NirBAAK-agent -b`. Typical causes: the address you connect from (e.g. a LAN IP like 10.1.1.x) is not in any policy, so the default DROP stops SSH; or FORWARD lost Docker's rules (row above). Add a policy / `BR_BASE_TOP_IN` own rule for your admin address, remove the two ACCEPT rules (`-D` instead of `-I 1`) and start the agent |
 | A Docker container port (e.g. MySQL 3306) answers from anywhere although the host has a default DROP | Published ports bypass INPUT. Switch on the *Docker guard* (host page → *Baseline*, §10.3) and list only the public ports under *Open to everyone* |
@@ -1654,3 +1665,48 @@ Baak Shutro → **Stakeholders** (`shutro.stakeholders`): add / edit / switch of
 
 **IPTSP clients as stakeholders (3.27.0).** *IPTSP clients preset* (or the *IPTSP preset* button on an open form) fills in `https://iptsp.entrysystembd.com/api/numbers.php`, records at `data`, **name field `cdr_name`** (the client of each number), **description `address`**, the filter `status=active`, *Read all pages* with 200 per page and 3 retries, and the health URL `…/health.php`. Type the Basic auth user, password and API key in the *Credentials* box (same rules as in §20.4c), press *Check connection*, then *Test*, then *Save source*. Each client name comes once even if it has many numbers. Choose *Sync* to switch off clients that no longer have an active number.
 
+## 23. Knowledge base: picture guides (SOPs) per module
+
+Since 3.29.0 every module has a **Knowledge base**: short, step-by-step guides with real screenshots, made so that someone who has never used the portal can follow them. Each picture has red boxes with **numbers**; the steps next to it use the same numbers.
+
+### 23.1 Where to find it
+- **Sidebar**: the last link of each module's section (*Baak Songjom → Knowledge base*, *Baakkalap → Knowledge base*, …) and *Administration → Knowledge base* (getting started and admin tasks).
+- **Navbar → ? Help**: *Guides for this page* lists the guides that belong to the page you are on; *Knowledge base: all guides* opens the full list (`/kb`).
+- Each list has a **search box** (title and summary). Guides marked *advanced* are for administrators.
+- A guide has **Open the page** (goes straight to the real page) and **Print / PDF** (the browser's print dialog; choose *Save as PDF* to keep or email a copy).
+
+### 23.2 Who sees which guide
+- A guide is shown only when its **module is switched on** and the user's role holds **one of the permissions** the real page needs (for Baak Songjom and Baakkalap a scoped grant on a host or group counts too). No new permissions were added, so roles need no change.
+- Each guide's **Who can do this** box lists the roles that may do the task, so a user can see whom to ask.
+- Opening a guide you are not allowed to see shows *This guide is for roles that may use this feature*, with no content.
+
+### 23.3 The guides (53)
+| Module | Guides |
+|---|---|
+| Administration (`/kb/admin`) | Sign in, My account (password, theme), The bell, Dashboard widgets, Allow people to log in, Add a user, Create a role, User groups, Email settings, Send a message, Switch modules on / off, Backup and restore, Audit log |
+| Baak Songjom (`/kb/ruddho`) | Add a host, Enroll the agent, Create a policy, Apply a policy to a host, Edit a policy, Check a host, Baseline, Request a change (approval), Approve a change, Firewall events, Run a command, Preset scripts, Give access to hosts, CSV import / export, Bulk enrollment, GeoIP countries |
+| Baakkalap (`/kb/sutra`) | Add a host, Save a credential, Open an SSH session, Copy files (SFTP), RDP / VNC / WinBox, End other people's sessions, Session logs, Give access |
+| Baak Boraddo (`/kb/boraddo`) | Search numbers, Book or allot numbers, Approve or reject a request, Number history, Import CSV, Export, Prefixes and approvers, API sources |
+| Baak Shutro (`/kb/shutro`) | Stakeholders, Add a task, Add an update, Edit a task, Dashboard widgets, Eisenhower matrix, Reminders, Email settings |
+
+### 23.4 Rebuild the pictures (developers)
+The pictures are taken automatically from a **test portal**, never production: the tool creates demo users, hosts, policies, numbers and tasks through the real pages.
+```bash
+pip install playwright pillow        # once; then either: python -m playwright install chromium
+                                     # or pass an installed Chrome with --chrome /usr/bin/google-chrome
+cd ~/baaknet/portal && BAAKNET_LOCAL_ADMIN_PASSWORD=Admin12345 uvicorn app.main:app --port 8000   # empty test DB (§11.7)
+cd ~/baaknet
+python3 tools/kb-screens/capture.py --portal http://localhost:8000 --user admin --password Admin12345           # all guides (~10 min)
+python3 tools/kb-screens/capture.py --portal http://localhost:8000 --password Admin12345 --only boraddo/book    # one guide
+python3 tools/kb-screens/capture.py --portal http://localhost:8000 --password Admin12345 --only shutro         # one module
+```
+Options: `--out` (static folder, default `portal/app/static`), `--quality` (WebP, default 74), `--chrome`, `--cdn-dir` (offline copy of the npm packages for machines without internet), `--agent-version` (the version the simulated agents report), `--strict` (stop at the first failed step). At the end it lists every mark that found no element (a selector to fix).
+- Hosts in the pictures are **simulated agents** (the tool enrolls them through `/api/agent/enroll` and syncs them like a real agent); no firewall is touched.
+- The SSH / SFTP pictures need an SSH server for host `web-01.lab` port 2222 with user `netops` (any test server; add `web-01.lab` to `/etc/hosts`). Without it, those pictures show a connection error.
+- Start from an **empty database**: the guides use fixed demo names (web-01, SSH-Admins, 0960912…, T-00001) and the order in `catalog.capture_order()`.
+
+### 23.5 Add or change a guide
+1. Open `portal/app/kb/sops_<module>.py` and copy an existing `SOP(...)`. Give it a unique `slug`, a title that says the task (*Add a host*), a one-line summary, the `perms` of the real page and its `pages` (for the Help menu).
+2. `steps` is a list: a `Shot(...)` starts a picture, the strings after it are its steps (numbered across the whole guide). In `marks`, give each step number the CSS selector of what to click (`nav:/ruddho/hosts` marks a sidebar link). `do` fills in the form before the picture; `then` runs after it (e.g. click Save) so the next picture shows the result.
+3. Write steps in plain words: one action per step, button names in `**bold**`.
+4. Run the tool with `--only <module>/<slug>`, check the picture, and commit the `.py` and the `.webp` files.
