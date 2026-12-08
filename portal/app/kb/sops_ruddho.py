@@ -182,7 +182,41 @@ SOPS = [
         ],
         tips=["Before switching DROP on, check the green line *SSH (tcp/22) is whitelisted*, or you may lose SSH access.",
               "The table under it lets you add your own ACCEPT / DROP / REJECT rules to the baseline and change their order."],
-        related=["apply-policy"]),
+        related=["apply-policy", "global-baseline"]),
+
+    SOP("ruddho", "global-baseline", "Enforce a rule on every host (global baseline)",
+        "A global baseline rule goes into BR_BASE_TOP_IN (incoming) or BR_BASE_TOP_OUT (outgoing) of every host at once, "
+        "also of hosts added later, right after the portal rule. Example: always let the NOC jump host in by SSH.",
+        perms=["ruddho.baseline.global", "ruddho.baseline.override"], pages=["/ruddho/baseline", "/ruddho/hosts/"],
+        level="advanced",
+        need=["The permission **ruddho.baseline.global** (built-in *Admin* role) to add or change global rules.",
+              "Hosts need agent **1.20.0** or newer (they upgrade themselves)."],
+        steps=[
+            Shot("/ruddho/baseline", do=[js(SHOW.format("gAdd")), select("#gForm select[name=chain]", "top"),
+                                         select("#gForm select[name=protocol]", "tcp"),
+                                         fill("#gForm input[name=src]", "10.10.0.5"), fill("#gForm input[name=dport]", "22"),
+                                         fill("#gForm input[name=comment]", "NOC jump host")],
+                 marks={1: "nav:/ruddho/baseline", 2: "#gAddBtn", 3: "#gForm select[name=chain]",
+                        4: ["#gForm select[name=target]", "#gForm select[name=protocol]", "#gForm input[name=src]",
+                            "#gForm input[name=dport]"],
+                        5: "#gSave"},
+                 then=[click("#gSave")]),
+            "Open **Baak Songjom → Global baseline** (or *Administration → Settings → Manage global baseline rules*).",
+            "Click **Add a global rule**.",
+            "Choose the chain: **BR_BASE_TOP_IN** for traffic coming in, **BR_BASE_TOP_OUT** for traffic going out.",
+            "Fill in the rule like any firewall rule: action, protocol, source / destination IP, ports and a comment.",
+            "Click **Add to all hosts**. Every host gets it on its agent's next check (about 15 seconds).",
+            Shot(None, do=[*OPEN_WEB, js("document.getElementById('baseRules').scrollIntoView({block:'start'})")],
+                 marks={6: "#baseRules tr.table-info"}),
+            "On each host page the rule shows in the **Baseline** table with a blue **global** badge, right after the portal rule. "
+            "Users with **ruddho.baseline.override** may switch it off or move it for that one host; nobody can edit or delete it there.",
+        ],
+        result="The rule is on every host, and new hosts get it automatically.",
+        tips=["The Global baseline page shows on how many hosts a rule was switched off or moved. "
+              "**Enforce on all hosts** puts it back on everywhere.",
+              "A rule that drops everything is refused: use the default DROP on the hosts for that.",
+              "Editing, switching off or deleting a global rule also changes every host at once."],
+        related=["baseline", "enroll-agent"]),
 
     SOP("ruddho", "request-approval", "Send a firewall change for approval",
         "If your role needs approval, your changes (apply, remove, enable, disable, baseline) are held in a change request. "

@@ -56,6 +56,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     **{f"mail_from_{m}": "" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
     **{f"mail_prefix_{m}": f"[{config.app_name}]" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
     "auto_push_minutes": "5",
+    "ruddho_global_base": "{}",          # 3.30.0: global baseline rules (modules/ruddho/baseline.py)
     "auto_push_now": "true",   # 3.24.2: push policy edits to their hosts on save
     "approval_submit_minutes": "1",
     "notify_portal_changes": "true",   # email every change made in the portal

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-bricks"></i> Global baseline</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-hdd-network"></i> Hosts</a>
+</div>
+<p class="text-secondary small">Rules added here are enforced on <b>every host</b> ({{ host_count }} now) and on every host added later:
+<code>BR_BASE_TOP_IN</code> rules run first in filter / INPUT, right after the portal rule; <code>BR_BASE_TOP_OUT</code> rules run first in filter / OUTPUT, right after the portal rule.
+They sit above each host's own baseline rules and above the whitelist policies, in the order shown here.
+Every change goes to all hosts at once; each agent applies it on its next poll (about 15 s).
+On a host page, users with the permission <code>ruddho.baseline.override</code> may switch a global rule off or move it for that host only;
+<b>Enforce on all hosts</b> takes those host changes back.</p>
+{% if old_agents %}<div class="alert alert-warning small py-2">These hosts run an agent older than 1.20.0 (or none yet) and leave the global rules out until the agent upgrades itself:
+{% for h in old_agents %}<a href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> ({{ h.agent_version or 'no agent' }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+
+{% for chain in ('top', 'out') %}{% set rows = glob[chain] %}
+<div class="card mb-3" id="chain-{{ chain }}"><div class="card-header"><code>{{ chains[chain] }}</code> <span class="small text-secondary">{{ '(filter / INPUT, after the portal rule)' if chain == 'top' else '(filter / OUTPUT, after the portal rule)' }}</span></div>
+<div class="table-responsive"><table class="table table-sm align-middle mb-0"><tbody>
+<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">first</span></td><td style="width:1%"><span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled></span></td>
+  <td>{% if chain == 'top' %}<code>-s &lt;portal IP&gt; -j ACCEPT</code>{% else %}<code>-d &lt;portal IP&gt; -p tcp --dport &lt;portal port&gt; -j ACCEPT</code>{% endif %} <span class="small">Baak SHOILI portal (always first on every host)</span></td><td></td><td></td></tr>
+{% for r in rows %}
+<tr class="{{ '' if r.on else 'opacity-50' }}">
+  <td class="text-nowrap">{% if can_manage %}{{ position_box('/ruddho/baseline/rules/%s/move' % r.id, loop.index, rows|length) }}{% else %}<span class="badge text-bg-light border">#{{ loop.index }}</span>{% endif %}</td>
+  <td>{% if can_manage %}<form method="post" action="/ruddho/baseline/rules/{{ r.id }}/toggle" class="m-0">{{ csrf_field() }}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} onchange="this.form.submit()" title="{{ 'Switch off on every host' if r.on else 'Switch on on every host' }}"></span></form>{% else %}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} disabled></span>{% endif %}</td>
+  <td><code>{{ base_text(r) }}</code></td>
+  <td class="small">{% set o = ov.get(r.id, []) %}{% if not r.on %}<span class="text-secondary">off everywhere</span>{% elif o %}<span class="text-warning-emphasis" title="{% for h, w in o %}{{ h.name }}: {{ w }}&#10;{% endfor %}"><i class="bi bi-exclamation-triangle"></i> changed on {{ o|length }} host{{ '' if o|length == 1 else 's' }}:</span>
+    {% for h, w in o[:8] %}<a href="/ruddho/hosts/{{ h.id }}#baseRules">{{ h.name }}</a> ({{ w }}){{ ', ' if not loop.last }}{% endfor %}{% if o|length > 8 %} …{% endif %}{% else %}<span class="text-success"><i class="bi bi-check-circle"></i> on every host</span>{% endif %}</td>
+  <td class="text-end text-nowrap">{% if can_manage %}
+    {% if ov.get(r.id) %}{{ post_button('/ruddho/baseline/rules/%s/enforce' % r.id, 'Enforce on all hosts', 'btn-outline-warning btn-sm', 'Switch this rule on again and put it back in its global position on every host that changed it?', 'shield-check') }}{% endif %}
+    {{ move_buttons('/ruddho/baseline/rules/%s' % r.id, loop.first, loop.last) }}
+    <button type="button" class="btn btn-outline-secondary btn-sm" title="Edit" data-gedit='{{ r|tojson|forceescape }}' data-chain="{{ chain }}"><i class="bi bi-pencil"></i></button>
+    {{ post_button('/ruddho/baseline/rules/%s/delete' % r.id, '', 'btn-outline-danger btn-sm', 'Delete this global rule from EVERY host?', 'trash') }}{% endif %}</td>
+</tr>{% else %}<tr><td colspan="5" class="small text-secondary">No global rule in {{ chains[chain] }} yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endfor %}
+
+{% if can_manage %}
+<button class="btn btn-baak btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#gAdd" id="gAddBtn"><i class="bi bi-plus-lg"></i> Add a global rule</button>
+<div class="collapse" id="gAdd"><form method="post" action="/ruddho/baseline/rules" class="row g-2 align-items-end border rounded p-2 mt-2" id="gForm">{{ csrf_field() }}<input type="hidden" name="id" value="">
+  <div class="col-md-3"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm"><option value="top">BR_BASE_TOP_IN (INPUT)</option><option value="out">BR_BASE_TOP_OUT (OUTPUT)</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Action</label><select name="target" class="form-select form-select-sm"><option>ACCEPT</option><option>DROP</option><option>REJECT</option><option>RETURN</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Protocol</label><select name="protocol" class="form-select form-select-sm"><option>all</option><option>tcp</option><option>udp</option><option>icmp</option></select></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Source IP</label><input name="src" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-3"><label class="form-label small mb-1">Destination IP</label><input name="dst" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1" title="-i in BR_BASE_TOP_IN, -o in BR_BASE_TOP_OUT">Interface (-i / -o)</label><input name="in_iface" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Src port</label><input name="sport" class="form-control form-control-sm" placeholder="any"></div>
+  <div class="col-md-2"><label class="form-label small mb-1">Dst port</label><input name="dport" class="form-control form-control-sm" placeholder="22 or 80,443"></div>
+  <div class="col-md-4"><label class="form-label small mb-1">Comment</label><input name="comment" class="form-control form-control-sm" maxlength="120" placeholder="Global: NOC jump host"></div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100" id="gSave">Add to all hosts</button></div>
+</form></div>
+<script>(function(){const f=document.getElementById('gForm');if(!f)return;
+document.querySelectorAll('[data-gedit]').forEach(b=>b.addEventListener('click',()=>{const r=JSON.parse(b.dataset.gedit);
+ const E=f.elements;E.id.value=r.id;E.chain.value=b.dataset.chain;E.chain.disabled=true;['target','protocol','src','dst','in_iface','sport','dport','comment'].forEach(k=>{E[k].value=(k==='in_iface'?(r.in_iface||r.out_iface):r[k])||(k==='target'?'ACCEPT':k==='protocol'?'all':'');});
+ document.getElementById('gSave').textContent='Save on all hosts';bootstrap.Collapse.getOrCreateInstance(document.getElementById('gAdd')).show();f.scrollIntoView({block:'center'});}));
+document.getElementById('gAddBtn').addEventListener('click',()=>{f.reset();f.elements.id.value='';f.elements.chain.disabled=false;document.getElementById('gSave').textContent='Add to all hosts';});})();</script>
+{% endif %}
+{% endblock %}

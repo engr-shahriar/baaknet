@@ -10,11 +10,25 @@ target (ACCEPT | DROP | REJECT | RETURN).
 The portal rule is always first in BR_BASE_TOP_IN and the default DROP is always last in BR_BASE_END_IN,
 so the agent can never lock itself out and nothing placed after the DROP would be dead.
 The old flags (base_established / base_loopback / base_icmp) are kept in step for agents before 1.19.0.
+
+3.30.0: global baseline rules (Baak Songjom -> Global baseline, setting `ruddho_global_base`)
+    {"top": [{"id", "on", <custom rule fields>}, ...], "out": [...]}
+are merged into every host's BR_BASE_TOP_IN / BR_BASE_TOP_OUT when the host is loaded, so a new host has them
+from the start and an edit reaches every host. On a host a global rule is a row of kind "global"; the host keeps
+only {"id": "g<gid>", "kind": "global", "gid", "on", "pinned"} of it:
+    on      False = switched off on this host (permission ruddho.baseline.override)
+    pinned  True  = moved on this host (same permission) and kept at that position;
+            (moving one pins all of that chain's global rules on that host);
+            not pinned = enforced: the global rules sit right after the portal rule, in the global order,
+            and the host's own rules cannot be placed above them.
+"Enforce on all hosts" drops these host entries again. The agent sees a global rule as an ordinary custom rule.
 """
 from __future__ import annotations
 
 import json
 import secrets
+
+from sqlalchemy.orm import object_session
 
 from .rules import RuleError, norm_iface, norm_ip, norm_ports
 
@@ -54,8 +68,80 @@ def _new_id() -> str:
     return secrets.token_hex(4)
 
 
-def load(host) -> dict:
-    """The host's baseline rules; built from the old flags when never edited."""
+GLOBAL_KEY = "ruddho_global_base"
+GLOBAL_CHAINS = ("top", "out")
+RULE_KEYS = ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment")
+
+
+def load_global(db) -> dict:
+    """3.30.0: the global baseline rules (all of them, switched off ones too)."""
+    from ...core import get_setting
+    try:
+        data = json.loads(get_setting(db, GLOBAL_KEY) or "{}")
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    out = {}
+    for c in GLOBAL_CHAINS:
+        out[c] = [r for r in data.get(c) or [] if isinstance(r, dict) and r.get("id")]
+        for r in out[c]:
+            r["kind"] = "custom"
+            r.setdefault("on", True)
+    return out
+
+
+def save_global(db, data: dict) -> None:
+    from ...core import set_setting
+    keep = ("id", "on") + RULE_KEYS
+    set_setting(db, GLOBAL_KEY, json.dumps({c: [{k: r[k] for k in keep if k in r} for r in data[c]]
+                                            for c in GLOBAL_CHAINS}, separators=(",", ":")))
+
+
+def _host_global(host) -> dict:
+    db = object_session(host)
+    return load_global(db) if db is not None else {c: [] for c in GLOBAL_CHAINS}
+
+
+def _merge_global(lst: list, glob: list, after_portal: bool) -> list:
+    """Host list with the global rules put in: enforced ones (not pinned) as one block right after the portal
+    (or first), in the global order; pinned ones where the host placed them. Gone / globally off ones dropped."""
+    g = {r["id"]: r for r in glob if r.get("on", True)}
+    host_entry, rest = {}, []
+    for r in lst:
+        if r.get("kind") == "global":
+            gid = str(r.get("gid") or "")
+            if gid in g and gid not in host_entry:
+                host_entry[gid] = r
+                if r.get("pinned"):
+                    rest.append(r)
+        else:
+            rest.append(r)
+
+    def full(gid):
+        h = host_entry.get(gid, {})
+        row = {k: g[gid][k] for k in RULE_KEYS if k in g[gid]}
+        row.update(id="g" + gid, kind="global", gid=gid, on=bool(h.get("on", True)), pinned=bool(h.get("pinned")))
+        return row
+
+    rest = [full(r["gid"]) if r.get("kind") == "global" else r for r in rest]
+    block = [full(gid) for gid in g if not host_entry.get(gid, {}).get("pinned")]
+    at = 1 if after_portal and rest and rest[0].get("kind") == "portal" else 0
+    return rest[:at] + block + rest[at:]
+
+
+def enforced_count(data: dict, chain: str) -> int:
+    """Rows at the start of the chain that only the global rules may take (portal + enforced global block)."""
+    lst = data[chain]
+    i = 1 if chain == "top" else 0
+    while i < len(lst) and lst[i].get("kind") == "global" and not lst[i].get("pinned"):
+        i += 1
+    return i
+
+
+def load(host, glob: dict | None = None) -> dict:
+    """The host's baseline rules; built from the old flags when never edited. 3.30.0: with the global rules
+    (`glob`, default: read from the host's database session)."""
     data = None
     try:
         data = json.loads(host.base_rules_json or "null")
@@ -63,9 +149,9 @@ def load(host) -> dict:
         data = None
     if not isinstance(data, dict):
         data = {"top": [{"id": k, "kind": k, "on": True} for k in BUILTIN_TOP], "end": [], "out": []}
-    top = [r for r in data.get("top") or [] if isinstance(r, dict) and r.get("kind") in BUILTIN_TOP + ("custom",)]
+    top = [r for r in data.get("top") or [] if isinstance(r, dict) and r.get("kind") in BUILTIN_TOP + ("custom", "global")]
     end = [r for r in data.get("end") or [] if isinstance(r, dict) and r.get("kind") == "custom"]
-    out = [r for r in data.get("out") or [] if isinstance(r, dict) and r.get("kind") == "custom"]
+    out = [r for r in data.get("out") or [] if isinstance(r, dict) and r.get("kind") in ("custom", "global")]
     have = {r["kind"] for r in top}
     for k in BUILTIN_TOP:   # every built-in is always in the list (switched off at most)
         if k not in have:
@@ -80,11 +166,21 @@ def load(host) -> dict:
     top.sort(key=lambda r: 0 if r["kind"] == "portal" else 1)   # stable: portal first, the rest as stored
     for r in end + out:
         r.setdefault("id", _new_id())
+    glob = glob if glob is not None else _host_global(host)
+    top = _merge_global(top, glob.get("top", []), True)
+    out = _merge_global(out, glob.get("out", []), False)
     return {"top": top, "end": end, "out": out}
 
 
+def _stored(r: dict) -> dict:
+    if r.get("kind") == "global":   # the rule itself lives in the global list; the host keeps only its overrides
+        return {"id": r["id"], "kind": "global", "gid": r["gid"], "on": bool(r.get("on")), "pinned": bool(r.get("pinned"))}
+    return r
+
+
 def save(host, data: dict) -> None:
-    host.base_rules_json = json.dumps({k: data[k] for k in ("top", "end", "out")}, separators=(",", ":"))
+    host.base_rules_json = json.dumps({k: [_stored(r) for r in data[k]] for k in ("top", "end", "out")},
+                                      separators=(",", ":"))
     on = {r["kind"]: bool(r.get("on")) for r in data["top"] if r["kind"] in ("loopback", "established", "icmp")}
     host.base_loopback, host.base_established, host.base_icmp = on["loopback"], on["established"], on["icmp"]
 
@@ -110,13 +206,13 @@ def validate_custom(form: dict, chain: str = "top") -> dict:
 
 
 def is_catch_all(r: dict) -> bool:
-    return r["kind"] == "custom" and r.get("target") in ("DROP", "REJECT") and not any(
+    return r["kind"] in ("custom", "global") and r.get("target") in ("DROP", "REJECT") and not any(
         r.get(k) for k in ("src", "dst", "in_iface", "out_iface", "sport", "dport")) and r.get("protocol", "all") == "all"
 
 
 def text(r: dict) -> str:
     """iptables-like text of one rule, for the page and the preview."""
-    if r["kind"] != "custom":
+    if r["kind"] in BUILTIN_TOP:
         return {"portal": "-s <portal IP> -j ACCEPT", "loopback": "-i lo -j ACCEPT",
                 "established": "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
                 "icmp": "-p icmp -j ACCEPT"}[r["kind"]]
@@ -142,10 +238,16 @@ def text(r: dict) -> str:
 
 def for_agent(data: dict) -> dict:
     """What the agent (1.19.0+) gets: the switched-on rules in order (portal first / DROP last are added by it)."""
-    keys = ("kind", "protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment")
-    return {"top_rules": [{k: r[k] for k in keys if k in r} for r in data["top"] if r.get("on") and r["kind"] != "portal"],
-            "end_rules": [{k: r[k] for k in keys if k in r} for r in data["end"] if r.get("on")],
-            "out_rules": [{k: r[k] for k in keys if k in r} for r in data["out"] if r.get("on")]}
+    keys = ("kind",) + RULE_KEYS
+
+    def one(r):   # a global rule is an ordinary own rule for the agent (no agent change)
+        d = {k: r[k] for k in keys if k in r}
+        if d["kind"] == "global":
+            d["kind"] = "custom"
+        return d
+    return {"top_rules": [one(r) for r in data["top"] if r.get("on") and r["kind"] != "portal"],
+            "end_rules": [one(r) for r in data["end"] if r.get("on")],
+            "out_rules": [one(r) for r in data["out"] if r.get("on")]}
 
 
 def find(data: dict, rid: str):
@@ -157,11 +259,19 @@ def find(data: dict, rid: str):
 
 
 def move(data: dict, chain: str, r: dict, action: str, to=None) -> None:
-    """top / up / down / bottom / move (to = 1-based position). The portal rule never moves."""
+    """top / up / down / bottom / move (to = 1-based position). The portal rule never moves.
+    3.30.0: an own rule cannot go above the enforced global rules; moving a global rule pins every global rule
+    of the chain (the host keeps its own order of them from then on)."""
     lst = data[chain]
     if r["kind"] == "portal":
         return
     first = 1 if chain == "top" else 0   # position 1 of BR_BASE_TOP_IN is the portal
+    if r["kind"] == "global":   # the host takes over the order of the global rules of this chain
+        for x in lst:
+            if x["kind"] == "global":
+                x["pinned"] = True
+    else:
+        first = enforced_count(data, chain)
     i = lst.index(r)
     lst.pop(i)
     if action == "up":

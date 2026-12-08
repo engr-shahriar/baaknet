@@ -292,7 +292,9 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "host": host, "available": available, "events": events, "status": host.last_status,
         "enroll_cmd": enroll_command(token) if token else None,
         "preview": preview_commands(host),
-        "base": _bl().load(host), "base_text": _bl().text, "base_labels": _bl().LABELS,
+        "base": (base := _bl().load(host)), "base_text": _bl().text, "base_labels": _bl().LABELS,
+        "base_first": {c: _bl().enforced_count(base, c) for c in ("top", "end", "out")},
+        "can_override": "ruddho.baseline.override" in user_permissions(user),
         "base_rules_ok": _agent_at_least(host, _bl().BASE_RULES_AGENT_MIN),
         "docker_ok": _agent_at_least(host, _bl().DOCKER_AGENT_MIN),
         "ssh_ok": ssh_allowed(host),
@@ -941,6 +943,10 @@ async def baseline_rule_save(hid: int, request: Request, user: User = Depends(cu
     chain, old = bl.find(base, rid) if rid else (None, None)
     if rid and old is None:
         return back(f"/ruddho/hosts/{hid}#baseRules")
+    if old is not None and old["kind"] == "global":
+        flash(request, "This is a global baseline rule: change it on Baak Songjom → Global baseline (it changes on every "
+              "host). On this host you can only switch it off or move it.", "warning")
+        return back(f"/ruddho/hosts/{hid}#baseRules")
     if old is None:
         chain = data.get("chain") if data.get("chain") in bl.CHAINS else "top"
     try:
@@ -985,6 +991,10 @@ async def baseline_rule_action(hid: int, rid: str, action: str, request: Request
         return back(f"/ruddho/hosts/{hid}#baseRules")
     if action == "delete" and r["kind"] != "custom":
         return back(f"/ruddho/hosts/{hid}#baseRules")
+    if r["kind"] == "global" and "ruddho.baseline.override" not in user_permissions(user):
+        flash(request, "Global baseline rules are enforced on every host. Switching one off or moving it on a host needs "
+              "the permission ruddho.baseline.override.", "danger")
+        return back(f"/ruddho/hosts/{hid}#baseRules")
     before = base[chain].index(r)
     if action in MOVE_ACTIONS:
         bl.move(base, chain, r, action, data.get("to"))
@@ -994,7 +1004,7 @@ async def baseline_rule_action(hid: int, rid: str, action: str, request: Request
     name = bl.CHAINS[chain]
     if action == "toggle":
         r["on"] = not r.get("on")
-        what = f"{'enable' if r['on'] else 'disable'} rule"
+        what = f"{'enable' if r['on'] else 'disable'} {'global ' if r['kind'] == 'global' else ''}rule"
     elif action == "delete":
         base[chain].remove(r)
         what = "delete rule"

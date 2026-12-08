@@ -29,6 +29,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.scripts.run": ("ruddho", "Run preset scripts as root on the hosts they may manage (Run preset script on the host page)"),
     "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (Baak Songjom → GeoIP countries)"),
     "ruddho.hosts.command": ("ruddho", "Run any shell command as root on the hosts they may manage (Run command on the host page; every command is audited)"),
+    "ruddho.baseline.global": ("ruddho", "Add / edit / delete global baseline rules (BR_BASE_TOP_IN / BR_BASE_TOP_OUT on EVERY host, Baak Songjom → Global baseline)"),
+    "ruddho.baseline.override": ("ruddho", "Switch off or move a global baseline rule on a single host they may manage (host page)"),
 }
 
 MODULES: dict[str, dict] = {
@@ -147,6 +149,11 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {"ruddho.geoip.manage"})
         set_setting(db, "roles_upgraded_v321", "true")
+    if get_setting(db, "roles_upgraded_v330") != "true":  # v3.30: global baseline permissions for the built-in Admin, once
+        admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
+        if admin is not None:
+            admin.permissions = sorted(set(admin.permissions) | {"ruddho.baseline.global", "ruddho.baseline.override"})
+        set_setting(db, "roles_upgraded_v330", "true")
     if get_setting(db, "roles_upgraded_v323") != "true":  # v3.23: the built-in Admin role also gets Baak Shutro, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:

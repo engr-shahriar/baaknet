@@ -315,9 +315,10 @@ def _docker(host) -> dict:
     return {"on": bool(getattr(host, "base_docker", False)), "open": ports}
 
 
-def _base_rules(host) -> dict:
+def _base_rules(host, data: dict | None = None) -> dict:
+    """data: baseline rules already loaded (3.30.0: a held host's approved baseline with new global rules)."""
     from .baseline import for_agent, load
-    d = for_agent(load(host))
+    d = for_agent(data if data is not None else load(host))
     if not agent_supports_target(host):   # agent 1.19.0 knows ACCEPT / DROP / REJECT only and no out_rules
         d = {k: [r for r in v if r.get("target", "ACCEPT") != "RETURN"] for k, v in d.items() if k != "out_rules"}
     return d  # the agent must always be able to reach the portal

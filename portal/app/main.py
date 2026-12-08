@@ -47,9 +47,11 @@ if "ruddho" in config.installed_modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
     from .modules.ruddho import approvals as ruddho_approvals
     from .modules.ruddho import bulk_enroll as ruddho_bulk_enroll
+    from .modules.ruddho import global_baseline as ruddho_global_baseline
     from .modules.ruddho import routes as ruddho_routes
     app.include_router(ruddho_routes.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_bulk_enroll.router, dependencies=_gate("ruddho"))
+    app.include_router(ruddho_global_baseline.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_agent_api.router)
     app.include_router(ruddho_approvals.router, dependencies=_gate("ruddho"))
 
@@ -67,6 +69,7 @@ if "ruddho" in config.installed_modules:
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
         {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
         {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
+        {"section": "ruddho", "label": "Global baseline", "url": "/ruddho/baseline", "perm_any": ["ruddho.baseline.global", "ruddho.hosts.view", "ruddho.baseline.override"], "icon": "bricks"},
         {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
         {"section": "ruddho", "label": "GeoIP countries", "url": "/ruddho/geoip", "perm_any": ["ruddho.geoip.manage", "ruddho.profiles.view"], "icon": "globe2"},
     ])

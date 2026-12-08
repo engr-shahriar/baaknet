@@ -51,6 +51,10 @@
 {% endfor %}
 <button class="btn btn-baak">Save settings</button>
 </form>
+{% if global_base is not none %}<div class="card mt-4" id="globalBaseline"><div class="card-header"><i class="bi bi-bricks"></i> Baak Songjom: global baseline rules</div><div class="card-body small">
+  {{ global_base.top }} rule{{ '' if global_base.top == 1 else 's' }} in <code>BR_BASE_TOP_IN</code> and {{ global_base.out }} in <code>BR_BASE_TOP_OUT</code>, enforced on every host (also new ones).
+  <a class="btn btn-outline-primary btn-sm ms-2" href="/ruddho/baseline"><i class="bi bi-pencil-square"></i> Manage global baseline rules</a>
+  <div class="text-secondary mt-1">Needs the permission <code>ruddho.baseline.global</code>; switching one off or moving it on a single host needs <code>ruddho.baseline.override</code>.</div></div></div>{% endif %}
 <div class="card mt-4" id="modules"><div class="card-header"><i class="bi bi-grid-3x3-gap"></i> Modules <span class="small text-secondary">switch modules on or off here instead of in the installer</span></div>
 <form method="post" action="/admin/settings/modules" class="card-body">{{ csrf_field() }}
   {% for k, m in mod_installed %}<div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" name="on_{{ k }}" id="mod_{{ k }}" {% if k in mod_on %}checked{% endif %} {% if not user.is_superadmin %}disabled{% endif %}>

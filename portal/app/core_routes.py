@@ -681,6 +681,15 @@ def settings_form() -> list:
             if all(module_enabled(m) for m in SECTION_MODULE.get(sec, "admin").split("+"))] + [mail_section()]
 
 
+def _global_base_counts(db: Session) -> dict | None:
+    """3.30.0: how many global baseline rules Baak Songjom has (None when the module is off)."""
+    if not module_enabled("ruddho"):
+        return None
+    from .modules.ruddho.baseline import load_global
+    g = load_global(db)
+    return {c: len(g[c]) for c in g}
+
+
 @router.get("/admin/settings")
 def settings_page(request: Request, user: User = Depends(require("settings.manage")),
                   db: Session = Depends(get_db)):
@@ -693,6 +702,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
     except ValueError:
         sync_skipped = []
     return render(request, "settings.html", {
+        "global_base": _global_base_counts(db),
         "form": settings_form(), "values": values, "sync_skipped": sync_skipped, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
         "mail_modules": [(k, v) for k, v in MAIL_MODULES.items() if k == "core" or module_enabled(k)],
