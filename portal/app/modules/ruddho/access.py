@@ -4,7 +4,7 @@ Global role permissions (rbac.PERMISSIONS) still work exactly as before and cove
   ruddho.hosts.view, ruddho.hosts.manage, ruddho.profiles.view, ruddho.apply, ruddho.profiles.edit(_all).
 On top of that, AccessGrant rows give a role, an email or a domain rights on a SUBSET:
   hosts:    all | one host group | one host
-  profiles: all | one profile
+  profiles: all | one policy group (3.31.0) | one profile
   level:    view < apply < edit      (+ manage_host for host settings)
 Example: "role Field Ops may apply + edit profile 'Customer SIP' on hosts of group 'Softswitches'",
 without being able to add/edit/delete hosts or touch other profiles.
@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...core import subject_matches_user
-from ...models import AccessGrant, Host, HostGroup, Profile, User
+from ...models import AccessGrant, Host, HostGroup, PolicyGroup, Profile, User
 from ...rbac import user_permissions
 
 LEVELS = {"view": 1, "apply": 2, "edit": 3}
@@ -31,6 +31,7 @@ class Access:
         self.perms = user_permissions(user)
         self.grants = [g for g in db.scalars(select(AccessGrant)) if grant_matches_user(g, user)]
         self._group_hosts: dict[int, set[int]] = {}
+        self._group_profiles: dict[int, set[int]] = {}
 
     # ---- scope helpers
     def _hosts_of_group(self, gid: int) -> set[int]:
@@ -50,9 +51,20 @@ class Access:
             return g.host_ref is not None and host_id in self._hosts_of_group(g.host_ref)
         return False
 
-    @staticmethod
-    def _covers_profile(g: AccessGrant, profile_id: int | None) -> bool:
-        return g.profile_scope == "all" or (profile_id is not None and g.profile_ref == profile_id)
+    def _profiles_of_group(self, gid: int) -> set[int]:
+        if gid not in self._group_profiles:
+            g = self.db.get(PolicyGroup, gid)
+            self._group_profiles[gid] = {p.id for p in g.profiles} if g else set()
+        return self._group_profiles[gid]
+
+    def _covers_profile(self, g: AccessGrant, profile_id: int | None) -> bool:
+        if g.profile_scope == "all":
+            return True
+        if profile_id is None:
+            return False
+        if g.profile_scope == "group":   # 3.31.0: every policy of the policy group (members change -> rights follow)
+            return g.profile_ref is not None and profile_id in self._profiles_of_group(g.profile_ref)
+        return g.profile_ref == profile_id
 
     def _granted(self, level: str, host_id: int | None = None, profile_id: int | None = None,
                  any_host: bool = False, any_profile: bool = False, manage: bool = False) -> bool:
@@ -117,6 +129,9 @@ def describe(g: AccessGrant, db: Session) -> dict:
     if g.profile_scope == "profile":
         p = db.get(Profile, g.profile_ref) if g.profile_ref else None
         profiles = f"policy {p.name}" if p else "policy (deleted)"
+    elif g.profile_scope == "group":
+        pg = db.get(PolicyGroup, g.profile_ref) if g.profile_ref else None
+        profiles = f"policy group {pg.name}" if pg else "policy group (deleted)"
     else:
         profiles = "all policies"
     return {"hosts": hosts, "profiles": profiles}

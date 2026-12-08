@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, object_session
 from ...config import config
 from ...core import audit, get_int, get_setting, parse_subject, set_setting, subject_matches_user
 from ...db import get_db
-from ...models import (AccessGrant, GeoList, Host, HostEvent, HostGroup, HostProfile, Profile, ProfileEditor, ProfileRule,
+from ...models import (AccessGrant, GeoList, Host, HostEvent, HostGroup, HostProfile, PolicyGroup, Profile, ProfileEditor, ProfileRule,
                        Role, User, utcnow)
 from . import geoip
 from ...rbac import user_permissions
@@ -1069,7 +1069,9 @@ def profiles(request: Request, user: User = Depends(current_user), db: Session =
     acc = Access(user, db)
     if not acc.can_see_module():
         raise PermissionDenied("Missing permission: ruddho.profiles.view (or a scoped access grant)")
-    return render(request, "ruddho/profiles.html", {"profiles": acc.visible_profiles(), **_csv_ctx(request)})
+    pgroups = db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all()
+    return render(request, "ruddho/profiles.html", {"profiles": acc.visible_profiles(), "pgroups": pgroups,
+                                                    **_csv_ctx(request)})
 
 
 @router.post("/profiles")
@@ -1133,7 +1135,7 @@ def _unique_slug(db: Session, name: str) -> str:
 @router.post("/profiles/{pid}/duplicate")
 async def profile_duplicate(pid: int, request: Request, user: User = Depends(require("ruddho.profiles.create")),
                             db: Session = Depends(get_db)):
-    """New policy with the same description and rules (3.11.0). Not applied to any host, no editors copied."""
+    """New policy with the same description, rules and policy groups (3.11.0 / 3.31.0). Not applied to any host, no editors copied."""
     data = await form_data(request)
     src = _profile(db, pid, Access(user, db))
     name = str(data.get("name", "")).strip()
@@ -1149,6 +1151,7 @@ async def profile_duplicate(pid: int, request: Request, user: User = Depends(req
         flash(request, str(exc), "danger")
         return back(f"/ruddho/profiles/{pid}")
     p = Profile(name=name, slug=slug, description=src.description, created_by=user.email, updated_by=user.email)
+    p.groups = list(src.groups)   # 3.31.0: same policy groups, so the same grants cover the copy
     for r in src.rules:
         p.rules.append(ProfileRule(position=r.position, created_by=user.email,
                                    **{k: getattr(r, k) for k in RULE_COPY_FIELDS}))
@@ -1197,6 +1200,7 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
                   if h.id not in assigned_host_ids and acc.can_apply(h, p)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "gc": _grant_ctx(db, acc, profile=p),
+        "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),   # 3.31.0
     })
 
 
@@ -1491,6 +1495,7 @@ def access_page(request: Request, user: User = Depends(require("ruddho.access.ma
     grants = db.scalars(select(AccessGrant).order_by(AccessGrant.subject_kind, AccessGrant.subject_value)).all()
     return render(request, "ruddho/access.html", {
         "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all(),
+        "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),
         "hosts": db.scalars(select(Host).order_by(Host.name)).all(),
         "profiles": db.scalars(select(Profile).order_by(Profile.name)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
@@ -1558,7 +1563,10 @@ async def grant_add(request: Request, user: User = Depends(require("ruddho.acces
         return back(ret)
     pc, hc = str(data.get("profile_choice", "")), str(data.get("host_choice", ""))
     if pc:  # compact form on a host / group page
-        data["profile_scope"], data["profile_id"] = ("all", "") if pc == "all" else ("profile", pc)
+        if pc[:2] == "pg" and pc[2:].isdigit():   # 3.31.0: a policy group
+            data["profile_scope"], data["pgroup_id"] = "group", pc[2:]
+        else:
+            data["profile_scope"], data["profile_id"] = ("all", "") if pc == "all" else ("profile", pc)
     if hc:  # compact form on a profile page
         data["host_scope"] = "all"
         if hc[:1] == "g" and hc[1:].isdigit():
@@ -1580,6 +1588,12 @@ async def grant_add(request: Request, user: User = Depends(require("ruddho.acces
         profile_ref = int(data.get("profile_id", 0) or 0) or None
         if profile_ref is None:
             flash(request, "Pick the policy for this grant.", "danger")
+            return back(ret)
+    elif profile_scope == "group":   # 3.31.0
+        ref = str(data.get("pgroup_id", "") or "")
+        profile_ref = int(ref) if ref.isdigit() and db.get(PolicyGroup, int(ref)) else None
+        if profile_ref is None:
+            flash(request, "Pick the policy group for this grant.", "danger")
             return back(ret)
     else:
         profile_scope = "all"
@@ -1610,7 +1624,7 @@ async def grant_delete(gid: int, request: Request, user: User = Depends(require(
     return back(_return_to(data))
 
 
-RETURN_RE = re.compile(r"^/ruddho/(access|hosts/\d+|profiles/\d+|groups/\d+)$")
+RETURN_RE = re.compile(r"^/ruddho/(access|hosts/\d+|profiles/\d+|groups/\d+|policy-groups/\d+)$")
 
 
 def _return_to(data) -> str:
@@ -1619,7 +1633,7 @@ def _return_to(data) -> str:
 
 
 def _grant_ctx(db: Session, acc: Access, host: Host | None = None, group: HostGroup | None = None,
-               profile: Profile | None = None) -> dict | None:
+               profile: Profile | None = None, pgroup: PolicyGroup | None = None) -> dict | None:
     """Data for the 'Who can access' card on a host, host group or profile page (access managers only)."""
     if "ruddho.access.manage" not in acc.perms:
         return None
@@ -1637,15 +1651,23 @@ def _grant_ctx(db: Session, acc: Access, host: Host | None = None, group: HostGr
             if not (g.host_scope == "group" and g.host_ref == group.id):
                 continue
             own = True
-        else:
-            if g.profile_scope == "profile" and g.profile_ref == profile.id:
+        elif pgroup is not None:   # 3.31.0
+            if g.profile_scope == "group" and g.profile_ref == pgroup.id:
                 own = True
             elif g.profile_scope == "all":
                 own = False
             else:
                 continue
+        else:
+            if g.profile_scope == "profile" and g.profile_ref == profile.id:
+                own = True
+            elif g.profile_scope == "all" or (g.profile_scope == "group" and g.profile_ref in {x.id for x in profile.groups}):
+                own = False
+            else:
+                continue
         rows.append((g, describe(g, db), own))
-    ctx = {"grants": rows, "roles": db.scalars(select(Role).order_by(Role.name)).all()}
+    ctx = {"grants": rows, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+           "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all()}
     if host is not None:
         ctx.update(what=f"host {host.name}", short="this host", pick="profile", return_to=f"/ruddho/hosts/{host.id}",
                    fixed={"host_scope": "host", "host_id": host.id},
@@ -1654,6 +1676,11 @@ def _grant_ctx(db: Session, acc: Access, host: Host | None = None, group: HostGr
         ctx.update(what=f"group {group.name}", short="these hosts", pick="profile",
                    return_to=f"/ruddho/groups/{group.id}", fixed={"host_scope": "group", "group_id": group.id},
                    profiles=db.scalars(select(Profile).order_by(Profile.name)).all())
+    elif pgroup is not None:
+        ctx.update(what=f"policy group {pgroup.name}", short="", pick="host", return_to=f"/ruddho/policy-groups/{pgroup.id}",
+                   fixed={"profile_scope": "group", "pgroup_id": pgroup.id},
+                   hosts=db.scalars(select(Host).order_by(Host.name)).all(),
+                   groups=db.scalars(select(HostGroup).order_by(HostGroup.name)).all())
     else:
         ctx.update(what=f"policy {profile.name}", short="", pick="host", return_to=f"/ruddho/profiles/{profile.id}",
                    fixed={"profile_scope": "profile", "profile_id": profile.id},
@@ -1671,6 +1698,79 @@ def group_detail(gid: int, request: Request, user: User = Depends(require("ruddh
     acc = Access(user, db)
     return render(request, "ruddho/group_detail.html", {
         "g": g, "gc": _grant_ctx(db, acc, group=g), "hosts": db.scalars(select(Host).order_by(Host.name)).all()})
+
+
+# ============================================================ policy groups (3.31.0)
+@router.post("/access/policy-groups")
+async def pgroup_save(request: Request, user: User = Depends(require("ruddho.access.manage")),
+                      db: Session = Depends(get_db)):
+    """Create / edit a policy group: name, description, member policies. Grants on the group then cover every
+    policy in it (also policies added later)."""
+    data = await form_data(request)
+    gid = int(data["group_id"]) if str(data.get("group_id", "")).isdigit() else None
+    ret = f"/ruddho/policy-groups/{gid}" if gid and data.get("from") == "detail" else "/ruddho/access#policyGroups"
+    name = data.get("name", "").strip()
+    if not NAME_RE.match(name):
+        flash(request, "Policy group name: letters, digits, space, dot, dash, underscore (max 64).", "danger")
+        return back(ret)
+    if db.scalar(select(PolicyGroup).where(func.lower(PolicyGroup.name) == name.lower(), PolicyGroup.id != (gid or 0))):
+        flash(request, "A policy group with that name already exists.", "danger")
+        return back(ret)
+    g = db.get(PolicyGroup, gid) if gid else None
+    if g is None:
+        g = PolicyGroup(name=name)
+        db.add(g)
+    g.name, g.description = name, data.get("description", "").strip()[:255]
+    wanted = _ids(data, "profile_ids[]")
+    g.profiles = [p for p in db.scalars(select(Profile).order_by(Profile.name)) if p.id in wanted]
+    log(db, request, user, "policy_group.save", name, ", ".join(p.name for p in g.profiles) or "no policies")
+    db.commit()
+    flash(request, f"Policy group '{name}' saved with {len(g.profiles)} policy(ies).")
+    return back(ret)
+
+
+@router.post("/access/policy-groups/{gid}/delete")
+async def pgroup_delete(gid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
+                        db: Session = Depends(get_db)):
+    await form_data(request)
+    g = db.get(PolicyGroup, gid)
+    if g:
+        n = 0
+        for gr in db.scalars(select(AccessGrant).where(AccessGrant.profile_scope == "group", AccessGrant.profile_ref == gid)):
+            db.delete(gr)
+            n += 1
+        log(db, request, user, "policy_group.delete", g.name, f"{n} grant(s) removed")
+        db.delete(g)
+        db.commit()
+        flash(request, f"Policy group deleted ({n} access grant(s) on it removed). The policies themselves are kept.")
+    return back("/ruddho/access#policyGroups")
+
+
+@router.post("/profiles/{pid}/groups")
+async def profile_groups(pid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
+                         db: Session = Depends(get_db)):
+    """The policy groups of one policy, from the policy page."""
+    data = await form_data(request)
+    p = db.get(Profile, pid)
+    if p is None:
+        return back("/ruddho/profiles")
+    wanted = _ids(data, "pgroup_ids[]")
+    p.groups = [g for g in db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)) if g.id in wanted]
+    log(db, request, user, "profile.groups", p.name, ", ".join(g.name for g in p.groups) or "none")
+    db.commit()
+    flash(request, f"Policy groups of '{p.name}' saved.")
+    return back(f"/ruddho/profiles/{pid}")
+
+
+@router.get("/policy-groups/{gid}")
+def pgroup_detail(gid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
+                  db: Session = Depends(get_db)):
+    g = db.get(PolicyGroup, gid)
+    if g is None:
+        return back("/ruddho/access")
+    return render(request, "ruddho/policy_group_detail.html", {
+        "g": g, "gc": _grant_ctx(db, Access(user, db), pgroup=g),
+        "profiles": db.scalars(select(Profile).order_by(Profile.name)).all()})
 
 
 # ============================================================ CSV import / export

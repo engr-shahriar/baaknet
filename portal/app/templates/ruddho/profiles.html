@@ -21,6 +21,7 @@
 {% set bulk_ok = 'ruddho.profiles.delete' in perms and profiles %}
 <div class="input-group mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
   <input class="form-control" data-unit="policy(ies)" data-table-filter="#profTable" placeholder="Search any text: policy name, description, chain, host, source IP, port, reference…" autofocus>
+  {% if pgroups %}<select class="form-select" style="max-width:14em" id="pgFilter" aria-label="Policy group" title="Show only the policies of one policy group"><option value="">All policy groups</option>{% for g in pgroups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>{% endif %}
   <span class="input-group-text small text-secondary" data-filter-count="#profTable"></span></div>
 {% if profiles %}
 <form method="post" action="/ruddho/profiles/bulk" id="profBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
@@ -31,11 +32,15 @@
 <div class="card"><table data-columns="ruddho-policies" class="table mb-0 align-middle" id="profTable" data-sortable data-bulk="#profBulk">
 <thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
-<tr data-id="{{ p.id }}" class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.src_geo }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td><td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}<div class="small text-secondary">{{ p.description }}</div></td>
+<tr data-id="{{ p.id }}" class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.src }} {{ r.src_geo }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}{% for g in p.groups %} {{ g.name }}{% endfor %}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td><td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}{% for g in p.groups %} <span class="badge text-bg-info" title="Policy group">{{ g.name }}</span>{% endfor %}<div class="small text-secondary">{{ p.description }}</div></td>
 <td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
 <td data-sort="{{ '%05d' % p.assignments|length }}">{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}bg-body-secondary text-body border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
 <td data-sort="{{ '%06d' % p.version }}">v{{ p.version }}</td><td class="small" data-sort="{{ p.updated_at.isoformat() if p.updated_at else '' }}">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>
 {% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No policies yet.</td></tr>{% endfor %}
 </tbody></table></div>
 {{ csv_import_modal('profiles', '/ruddho/profiles', csv_columns) }}
+{% if pgroups %}<script>(function(){const f=document.getElementById('pgFilter');if(!f)return;
+const members={ {% for g in pgroups %}"{{ g.id }}":[{% for p in g.profiles %}{{ p.id }},{% endfor %}],{% endfor %} };
+f.addEventListener('change',()=>{const ids=f.value?new Set(members[f.value].map(String)):null;
+ document.querySelectorAll('#profTable tbody tr[data-id]').forEach(tr=>{tr.classList.toggle('d-none',!!ids&&!ids.has(tr.dataset.id));});});})();</script>{% endif %}
 {% endblock %}

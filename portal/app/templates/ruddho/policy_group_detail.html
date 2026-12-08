@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/ruddho/access#policyGroups" class="small">&larr; Host groups, policy groups &amp; access</a>
+<h1 class="h4"><i class="bi bi-collection"></i> Policy group {{ g.name }}</h1>
+<p class="text-secondary small">{{ g.description }}{% if g.description %} · {% endif %}A grant here covers every policy in this group, also policies added to it later.</p>
+<div class="row g-3">
+<div class="col-lg-5"><div class="card mb-3"><div class="card-header">Policies ({{ g.profiles|length }})</div>
+<div class="p-3 pb-0">{% for p in g.profiles %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a> {% else %}<span class="small text-secondary">No policies yet.</span>{% endfor %}</div>
+<form method="post" action="/ruddho/access/policy-groups" class="p-3" id="pgroupEdit">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}"><input type="hidden" name="from" value="detail">
+  <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
+  <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
+  <select name="profile_ids[]" class="form-select form-select-sm mb-2" multiple size="10">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+  <button class="btn btn-baak btn-sm">Save policy group</button></form></div></div>
+<div class="col-lg-7">{% include "ruddho/_grants.html" %}</div>
+</div>
+{% endblock %}

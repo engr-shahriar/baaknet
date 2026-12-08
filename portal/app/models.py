@@ -235,6 +235,23 @@ class HostGroup(Base):
                                                order_by="Host.name")
 
 
+# 3.31.0: policy groups (like host groups, for whitelist policies), used by access grants (profile_scope "group")
+policy_group_members = Table(
+    "br_policy_group_members", Base.metadata,
+    Column("group_id", ForeignKey("br_policy_groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("profile_id", ForeignKey("br_profiles.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class PolicyGroup(Base):
+    __tablename__ = "br_policy_groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    profiles: Mapped[list["Profile"]] = relationship(secondary=policy_group_members, back_populates="groups",
+                                                     order_by="Profile.name")
+
+
 class AccessGrant(Base):
     """Scoped Baak Songjom access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
 
@@ -249,7 +266,7 @@ class AccessGrant(Base):
     subject_value: Mapped[str] = mapped_column(String(255))
     host_scope: Mapped[str] = mapped_column(String(8), default="all")     # all | group | host
     host_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    profile_scope: Mapped[str] = mapped_column(String(8), default="all")  # all | profile
+    profile_scope: Mapped[str] = mapped_column(String(8), default="all")  # all | profile | group (3.31.0: policy group)
     profile_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
     level: Mapped[str] = mapped_column(String(8), default="view")         # view | apply | edit
     manage_host: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -331,6 +348,8 @@ class Profile(Base):
     )
     editors: Mapped[list["ProfileEditor"]] = relationship(back_populates="profile", cascade="all, delete-orphan")
     assignments: Mapped[list["HostProfile"]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+    groups: Mapped[list[PolicyGroup]] = relationship(secondary=policy_group_members, back_populates="profiles",
+                                                     order_by="PolicyGroup.name")   # 3.31.0
 
 
 class ProfileRule(Base):

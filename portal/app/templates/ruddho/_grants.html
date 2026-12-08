@@ -16,7 +16,7 @@
   <div class="col-md-8">{{ subject_picker() }}</div>
   <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="view">View only</option><option value="apply">Apply / remove / enable / push</option><option value="edit">Edit rules + apply</option></select></div>
   {% if gc.pick == 'profile' %}
-  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all policies of {{ gc.short }}</option>{% for p in gc.profiles %}<option value="{{ p.id }}">only policy {{ p.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all policies of {{ gc.short }}</option>{% for g in gc.pgroups %}<option value="pg{{ g.id }}">on policy group {{ g.name }}</option>{% endfor %}{% for p in gc.profiles %}<option value="{{ p.id }}">only policy {{ p.name }}</option>{% endfor %}</select></div>
   {% else %}
   <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm"><option value="all">on all hosts</option>{% for g in gc.groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in gc.hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
   {% endif %}

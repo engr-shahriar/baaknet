@@ -3,13 +3,14 @@
 {% from "ruddho/_csv_tools.html" import csv_menu, csv_import_modal, csv_report with context %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-2">
-<h1 class="h4 mb-0"><i class="bi bi-diagram-2"></i> Host groups &amp; scoped access</h1>
+<h1 class="h4 mb-0"><i class="bi bi-diagram-2"></i> Host groups, policy groups &amp; scoped access</h1>
 {{ csv_menu('groups', '#groupTable', '/ruddho/access', 'host groups') }}
 </div>
 {{ csv_report(import_report) }}
 <p class="text-secondary small mb-4">Roles give rights on <b>all</b> hosts and policies. Use the grants below to let a role, a user group, a person or a whole domain
 <b>view</b>, <b>apply</b> (apply / remove / enable / disable / push) or <b>edit</b> only <b>some</b> policies on <b>some</b> hosts,
-for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.</p>
+for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i> on group <i>Softswitches</i>" without being able to add, edit or delete hosts.
+A <b>policy group</b> collects policies so one grant covers all of them, for example "role <i>Voice NOC</i> may edit every policy of group <i>Voice</i>"; a policy added to the group later is covered at once.</p>
 
 <div class="row g-3">
 <div class="col-xl-5">
@@ -39,6 +40,32 @@ for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i>
   <select name="host_ids[]" class="form-select mb-2" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
   <button class="btn btn-baak">Create group</button>
 </form></div>
+
+<div class="card mb-3" id="policyGroups"><div class="card-header d-flex align-items-center gap-2"><span><i class="bi bi-collection"></i> Policy groups</span>
+  <input class="form-control form-control-sm ms-auto w-50" data-table-filter="#pgroupTable" data-unit="group(s)" placeholder="Search policy groups or policies"></div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="pgroupTable">
+<thead><tr><th>Policy group</th><th></th></tr></thead><tbody>
+{% for g in pgroups %}
+<tr data-id="{{ g.id }}"><td><a href="/ruddho/policy-groups/{{ g.id }}" class="fw-bold">{{ g.name }}</a><div class="small text-secondary">{{ g.description }}</div>
+  <div>{% for p in g.profiles %}<a class="badge bg-body-secondary text-body border text-decoration-none" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a> {% else %}<span class="small text-secondary">no policies</span>{% endfor %}</div></td>
+<td class="text-end text-nowrap"><a class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" href="#pg{{ g.id }}" title="Edit"><i class="bi bi-pencil"></i></a>
+  {{ post_button('/ruddho/access/policy-groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete this policy group and the access grants that use it? The policies are kept.', 'trash') }}</td></tr>
+<tr class="collapse" id="pg{{ g.id }}" data-filter-skip><td colspan="2">
+  <form method="post" action="/ruddho/access/policy-groups">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
+    <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
+    <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
+    <select name="profile_ids[]" class="form-select form-select-sm mb-1" multiple size="6">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    <button class="btn btn-baak btn-sm">Save policy group</button></form></td></tr>
+{% else %}<tr><td colspan="2" class="text-secondary p-3">No policy groups yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/ruddho/access/policy-groups" class="border-top p-3" id="pgroupForm">{{ csrf_field() }}
+  <div class="fw-semibold small mb-2">New policy group</div>
+  <input name="name" class="form-control mb-2" placeholder="Voice" required maxlength="64">
+  <input name="description" class="form-control mb-2" placeholder="description (optional)" maxlength="255">
+  <label class="form-label small">Policies (Ctrl/Cmd-click for several)</label>
+  <select name="profile_ids[]" class="form-select mb-2" multiple size="6">{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>
+  <button class="btn btn-baak">Create policy group</button>
+</form></div>
 </div>
 
 <div class="col-xl-7">
@@ -62,7 +89,9 @@ for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i>
   <div class="col-md-4"><label class="form-label small">Host</label>
     <select name="host_id" class="form-select"><option value="">-</option>{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><label class="form-label small">Policies</label>
-    <select name="profile_scope" class="form-select"><option value="all">All policies</option><option value="profile">One policy</option></select></div>
+    <select name="profile_scope" class="form-select"><option value="all">All policies</option><option value="group">A policy group</option><option value="profile">One policy</option></select></div>
+  <div class="col-md-4"><label class="form-label small">Policy group</label>
+    <select name="pgroup_id" class="form-select"><option value="">-</option>{% for g in pgroups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><label class="form-label small">Policy</label>
     <select name="profile_id" class="form-select"><option value="">-</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><label class="form-label small">Level</label>
@@ -70,7 +99,8 @@ for example "role <i>Field Ops</i> may apply and edit policy <i>Customer SIP</i>
   <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh"><label class="form-check-label small" for="mh">Also manage these hosts (name/IP, baseline, re-enroll). Adding and deleting hosts still needs the role permission <code>ruddho.hosts.manage</code>.</label></div></div>
   <div class="col-12"><button class="btn btn-baak">Add grant</button></div>
 </form></div>
-<div class="small text-secondary">A user gets the union of their role and every grant that matches their email, their email domain, their role or their user groups (and the roles those groups carry).
+<div class="small text-secondary">A grant on a policy group covers the policies in the group at the time of each check: add a policy to the group and the people in the grant get it at once; take it out and they lose it.
+A user gets the union of their role and every grant that matches their email, their email domain, their role or their user groups (and the roles those groups carry).
 Policies become visible to a user when they have any grant on them; creating policies still needs <code>ruddho.profiles.create</code>.</div>
 </div>
 </div>

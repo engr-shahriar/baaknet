@@ -25,7 +25,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .config import config
-from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, Profile,
+from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, PolicyGroup, Profile,
                      ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
 SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "boraddo", "shutro", "events", "audit"]
@@ -36,7 +36,7 @@ SECTION_LABELS = {
     "allowlist": "Login allowlist (emails / domains)",
     "profiles": "Whitelist policies with rules and editor ACLs",
     "hosts": "Hosts with baseline, applied policies (snapshots, order, enabled) and agent identity",
-    "groups": "Host groups and their members",
+    "groups": "Host groups and policy groups (3.31.0) with their members",
     "grants": "Scoped access grants",
     "sutra": "Baakkalap: remote hosts (with trusted SSH host keys), host groups and access grants. "
              "Users' saved credentials and session logs are never in a backup",
@@ -131,6 +131,8 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
     if "groups" in sections:
         out["groups"] = [{"name": g.name, "description": g.description, "hosts": [h.name for h in g.hosts]}
                          for g in db.scalars(select(HostGroup).order_by(HostGroup.name))]
+        out["policy_groups"] = [{"name": g.name, "description": g.description, "policies": [p.name for p in g.profiles]}
+                                for g in db.scalars(select(PolicyGroup).order_by(PolicyGroup.name))]
     if "grants" in sections:
         rows = []
         for g in db.scalars(select(AccessGrant)):
@@ -141,6 +143,8 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                 ref_name = (db.get(Host, g.host_ref) or Host(name=None)).name
             prof = db.get(Profile, g.profile_ref).name if g.profile_scope == "profile" and g.profile_ref \
                 and db.get(Profile, g.profile_ref) else None
+            if g.profile_scope == "group" and g.profile_ref:   # 3.31.0: policy group, by name
+                prof = (db.get(PolicyGroup, g.profile_ref) or PolicyGroup(name=None)).name
             rows.append({"subject_kind": g.subject_kind, "subject_value": g.subject_value, "host_scope": g.host_scope,
                          "host": ref_name, "profile_scope": g.profile_scope, "profile": prof, "level": g.level,
                          "manage_host": bool(g.manage_host), "created_by": g.created_by})
@@ -526,6 +530,29 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 rep.warn(f"group {g.name}: hosts not found: {', '.join(missing[:10])}")
         db.flush()
         rep.add("groups", c, u, d)
+        c = u = d = 0   # 3.31.0: policy groups
+        if replace:
+            for g in db.scalars(select(PolicyGroup)):
+                db.delete(g)
+                d += 1
+            db.flush()
+        pmap = {p.name: p for p in db.scalars(select(Profile))}
+        for r in data.get("policy_groups") or []:
+            g = db.scalar(select(PolicyGroup).where(PolicyGroup.name == r["name"]))
+            if g is None:
+                g = PolicyGroup(name=r["name"])
+                db.add(g)
+                c += 1
+            else:
+                u += 1
+            g.description = r.get("description", "")
+            g.profiles = [pmap[n] for n in r.get("policies") or [] if n in pmap]
+            missing = [n for n in r.get("policies") or [] if n not in pmap]
+            if missing:
+                rep.warn(f"policy group {g.name}: policies not found: {', '.join(missing[:10])}")
+        db.flush()
+        if c or u or d:
+            rep.add("policy groups", c, u, d)
 
     if "grants" in sections:
         c = d = sk = 0
@@ -543,8 +570,11 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
             if r.get("profile_scope") == "profile":
                 p = db.scalar(select(Profile).where(Profile.name == r.get("profile")))
                 profile_ref = p.id if p else None
+            elif r.get("profile_scope") == "group":
+                pg = db.scalar(select(PolicyGroup).where(PolicyGroup.name == r.get("profile")))
+                profile_ref = pg.id if pg else None
             if (r.get("host_scope") in ("group", "host") and host_ref is None) or \
-                    (r.get("profile_scope") == "profile" and profile_ref is None):
+                    (r.get("profile_scope") in ("profile", "group") and profile_ref is None):
                 rep.warn(f"grant {r.get('subject_kind')}:{r.get('subject_value')}: its host/group/profile is missing; skipped")
                 sk += 1
                 continue
