@@ -3,7 +3,7 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <div><a href="/ruddho/hosts" class="small">&larr; Hosts</a>
-  <h1 class="h4 mb-0">{{ host.name }} <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small> {{ host_badge(host) }}{% if 'ruddho.hosts.manage' in perms %} <button class="btn btn-sm btn-link p-0 align-baseline" data-bs-toggle="collapse" data-bs-target="#dupHost" title="New host with the same policies, groups and baseline"><i class="bi bi-copy"></i> Duplicate</button>{% endif %}</h1>
+  <h1 class="h4 mb-0">{{ host.name }} <small class="text-secondary fs-6"><code>{{ host.ip }}</code></small> {{ host_badge(host) }}{% if mutes %} <a href="#mute" class="badge text-bg-warning text-decoration-none fs-6 align-middle" title="Notifications muted for {{ mutes|map(attribute='user_email')|map('default', 'everyone', true)|join(', ') }}"><i class="bi bi-bell-slash"></i></a>{% endif %}{% if 'ruddho.hosts.manage' in perms %} <button class="btn btn-sm btn-link p-0 align-baseline" data-bs-toggle="collapse" data-bs-target="#dupHost" title="New host with the same policies, groups and baseline"><i class="bi bi-copy"></i> Duplicate</button>{% endif %}</h1>
   {% if 'ruddho.hosts.manage' in perms %}<div class="collapse mt-2" id="dupHost"><form method="post" action="/ruddho/hosts/{{ host.id }}/duplicate" class="d-flex flex-wrap gap-2 align-items-center">{{ csrf_field() }}
     <input name="name" class="form-control form-control-sm" style="max-width:16em" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" placeholder="new host name" aria-label="New host name">
     <input name="ip" class="form-control form-control-sm font-monospace" style="max-width:12em" required placeholder="IP address" aria-label="IP address">
@@ -225,6 +225,35 @@ document.getElementById('baseAddBtn').addEventListener('click',()=>{f.reset();f.
 <div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent iptables commands (desired state r{{ host.desired_revision }})</div>
 <div class="collapse" id="preview"><pre class="m-0 p-3 small bg-body-tertiary">{% for line in preview %}{{ line }}
 {% else %}# nothing applied{% endfor %}</pre></div></div>
+
+{# 3.34.0: mute this host's notifications for one person or everyone #}
+{% set mute_all = mutes|selectattr('user_email', 'none')|list %}
+{% set mute_me = mutes|selectattr('user_email', 'equalto', me)|list %}
+{% if mutes or can_manage %}
+<div class="card mb-3" id="mute"><div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2"><span><i class="bi bi-bell-slash"></i> Mute notifications</span>
+  <span class="small">{% if mute_all %}<span class="badge text-bg-warning"><i class="bi bi-bell-slash"></i> Muted for everyone</span>{% elif mute_me %}<span class="badge text-bg-warning"><i class="bi bi-bell-slash"></i> Muted for you</span>{% else %}<span class="text-secondary">Not muted for you</span>{% endif %}</span></div>
+<div class="card-body small">
+  {% if mutes %}<table class="table table-sm align-middle mb-3"><thead><tr><th>Muted for</th><th>Until</th><th>Reason</th><th>By</th>{% if can_manage %}<th></th>{% endif %}</tr></thead><tbody>
+  {% for m in mutes %}<tr><td>{{ m.user_email or 'Everyone' }}</td><td>{{ m.until|ts if m.until else 'switched off' }}</td><td>{{ m.reason or '-' }}</td><td>{{ m.by }} <span class="text-secondary">{{ m.created_at|ts }}</span></td>
+  {% if can_manage %}<td class="text-end"><form method="post" action="/ruddho/hosts/{{ host.id }}/unmute" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ m.id }}"><button class="btn btn-sm btn-outline-secondary"><i class="bi bi-bell"></i> Unmute</button></form></td>{% endif %}</tr>{% endfor %}
+  </tbody></table>{% endif %}
+  {% if can_manage %}
+  <form method="post" action="/ruddho/hosts/{{ host.id }}/mute" class="row g-2 align-items-end">{{ csrf_field() }}
+    <div class="col-md-3"><label class="form-label small">Mute for</label>
+      <select name="who" class="form-select form-select-sm" id="muteWho"><option value="me">Me ({{ me }})</option><option value="user">Another user</option><option value="all">Everyone</option></select></div>
+    <div class="col-md-3 d-none" id="muteUserBox"><label class="form-label small">User</label>
+      <input name="user_email" class="form-control form-control-sm" list="muteUsers" placeholder="name@example.com"><datalist id="muteUsers">{% for e in mute_users %}<option value="{{ e }}">{% endfor %}</datalist></div>
+    <div class="col-md-2"><label class="form-label small">For</label>
+      <select name="minutes" class="form-select form-select-sm">{% for label, mins in mute_durations %}<option value="{{ mins }}"{{ ' selected' if mins == 1440 }}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><label class="form-label small">Reason (optional)</label><input name="reason" class="form-control form-control-sm" maxlength="255" placeholder="e.g. maintenance window"></div>
+    <div class="col-md-1"><button class="btn btn-sm btn-outline-warning w-100"><i class="bi bi-bell-slash"></i> Mute</button></div>
+  </form>
+  <div class="text-secondary mt-2">Stops this host's emails and bell notifications (agent alerts, offline, apply results, change and approval-result mails) for that person or for everyone. Events are still recorded on this page. Requests asking approvers to approve a change are never muted. Muting again for the same person replaces the old mute.</div>
+  <script>(function () { const w = document.getElementById('muteWho'), b = document.getElementById('muteUserBox');
+    const f = () => b.classList.toggle('d-none', w.value !== 'user'); w.addEventListener('change', f); f(); })();</script>
+  {% endif %}
+</div></div>
+{% endif %}
 
 <div class="card mb-3"><div class="card-header">Recent events</div><div class="table-responsive"><table class="table table-sm mb-0">
 <tbody>{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td><td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}{% if e.details %} <a href="/ruddho/events/{{ e.id }}" target="_blank">details</a>{% endif %}</td></tr>

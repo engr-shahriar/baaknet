@@ -230,7 +230,7 @@ def submit(db: Session, req: ChangeRequest, by: str) -> list[str]:
             actor=req.requested_by,
             action=f"Approve or reject request #{req.id} with the button / link below (sign in first). "
                    f"Until then {host.name} keeps its current rules.",
-            link=url, to=_people(db, req), desired=build_desired(host),
+            link=url, to=_people(db, req), desired=build_desired(host), mutable=False,   # 3.34.0: never muted
             events=changes_block(req) + f"\n\nSubmitted by {by}. Approvers: "
                    + ", ".join(f"{a['kind']}:{a['value']}" for a in req.approvers))
     audit(db, by, "approval.submit", host.name, f"request #{req.id} to {', '.join(to) or 'nobody'}",

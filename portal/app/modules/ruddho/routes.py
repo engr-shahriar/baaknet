@@ -112,7 +112,9 @@ def hosts(request: Request, user: User = Depends(current_user), db: Session = De
     acc = Access(user, db)
     if not acc.can_see_module():
         raise PermissionDenied("Missing permission: ruddho.hosts.view (or a scoped access grant)")
+    from .mutes import muted_hosts
     return render(request, "ruddho/hosts.html", {"hosts": acc.visible_hosts(), "acc": acc, **_csv_ctx(request),
+                                                 "mutes": muted_hosts(db), "me": user.email.lower(),
                                                  "groups": db.scalars(select(HostGroup).order_by(HostGroup.name)).all()})
 
 
@@ -310,7 +312,56 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "can_script": "ruddho.scripts.run" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "remote": _remote_access(user, db, host),
+        "mutes": _mt().active(db, host.id), "mute_durations": _mt().DURATIONS, "me": user.email.lower(),
+        "mute_users": [u.email for u in db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email))
+                       if "@" in u.email] if acc.can_manage_host(host) else [],
     })
+
+
+def _mt():
+    from . import mutes
+    return mutes
+
+
+@router.post("/hosts/{hid}/mute")
+async def host_mute(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.34.0: mute this host's notifications for me / another user / everyone (needs the right to edit the host)."""
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    who = str(data.get("who", "me"))
+    if who == "all":
+        email = None
+    elif who == "user":
+        email = str(data.get("user_email", "")).strip().lower()
+        if not db.scalar(select(User).where(func.lower(User.email) == email)):
+            flash(request, "Pick a user from the list.", "danger")
+            return back(f"/ruddho/hosts/{hid}#mute")
+    else:
+        email = user.email.lower()
+    try:
+        minutes = max(0, min(int(data.get("minutes", 0)), 60 * 24 * 366))
+    except (TypeError, ValueError):
+        minutes = 0
+    m = _mt().set_mute(db, host.id, email, minutes, str(data.get("reason", "")), user.email)
+    log(db, request, user, "host.mute", host.name, _mt().describe(m) + (f" ({m.reason})" if m.reason else ""))
+    db.commit()
+    flash(request, f"Notifications of {host.name} muted for {_mt().describe(m)}. Events are still recorded here.")
+    return back(f"/ruddho/hosts/{hid}#mute")
+
+
+@router.post("/hosts/{hid}/unmute")
+async def host_unmute(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    from ...models import HostMute
+    m = db.get(HostMute, int(data.get("id", 0) or 0)) if str(data.get("id", "")).isdigit() else None
+    if m is None or m.host_id != host.id:
+        return back(f"/ruddho/hosts/{hid}#mute")
+    log(db, request, user, "host.unmute", host.name, f"{m.user_email or 'everyone'} (muted by {m.by})")
+    db.delete(m)
+    db.commit()
+    flash(request, f"Notifications of {host.name} are back on for {m.user_email or 'everyone'}.")
+    return back(f"/ruddho/hosts/{hid}#mute")
 
 
 def _remote_access(user: User, db: Session, host: Host) -> dict | None:

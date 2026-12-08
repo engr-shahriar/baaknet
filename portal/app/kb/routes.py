@@ -5,6 +5,7 @@ modules that are switched on. Guides and pictures live in kb/sops_*.py and stati
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -24,7 +25,9 @@ from .model import SOP
 router = APIRouter(prefix="/kb")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 
-MODULE_LABELS = {"admin": ("Getting started & Administration", "Sign in, your account, notifications, dashboard, users, roles, settings, backup")}
+MODULE_LABELS = {"start": ("Getting started", "For everyone: sign in, your account, notifications and dashboard"),
+                 "admin": ("Administration", "Users, roles, settings, email, backup and audit")}
+MODULE_ICONS = {"start": "rocket-takeoff"}
 
 
 def md(text: str) -> Markup:
@@ -40,7 +43,7 @@ templates.env.filters["kbmd"] = md
 
 
 def module_on(module: str) -> bool:
-    return module == "admin" or module in config.modules
+    return module in ("start", "admin") or module in config.modules
 
 
 def can_see(sop: SOP, perms: set[str]) -> bool:
@@ -98,18 +101,39 @@ def _groups(user) -> list[dict]:
         items = visible(user, m)
         if items:
             title, sub = module_title(m)
-            if m == "admin":
-                start = [s for s in items if s.slug in catalog.GETTING_STARTED]
-                rest = [s for s in items if s.slug not in catalog.GETTING_STARTED]
-                if start:
-                    out.append({"module": m, "title": "Getting started", "subtitle": "For everyone: sign in, your account, notifications and dashboard",
-                                "items": start, "icon": "rocket-takeoff"})
-                if rest:
-                    out.append({"module": m, "title": "Administration", "subtitle": MODULES["admin"]["subtitle"], "items": rest,
-                                "icon": MODULES["admin"]["icon"]})
-            else:
-                out.append({"module": m, "title": title, "subtitle": sub, "items": items, "icon": MODULES[m]["icon"]})
+            out.append({"module": m, "title": title, "subtitle": sub, "items": items,
+                        "icon": MODULE_ICONS.get(m) or MODULES[m]["icon"]})
     return out
+
+
+def load_meta(sop: SOP) -> list[dict]:
+    """Marks of each picture written by tools/kb-screens/capture.py (3.31.0); [] if the guide has none yet."""
+    try:
+        with open(os.path.join(STATIC, sop.meta_file()), encoding="utf-8") as f:
+            return json.load(f).get("shots", [])
+    except (OSError, ValueError):
+        return []
+
+
+def player_data(sop: SOP, version: str) -> dict:
+    """Everything the animated player needs: one entry per picture and one per step (text, picture, marks)."""
+    meta = load_meta(sop)
+    shots, steps = [], []
+    for sec in sop.sections():
+        i = sec["index"]
+        m = meta[i - 1] if 0 < i <= len(meta) else {}
+        if i and has_image(sop, i):
+            shots.append({"img": f"/static/{sop.image(i)}?v={version}", "w": m.get("w", 1280), "h": m.get("h", 760),
+                          "caption": str(md(sec["shot"].caption)) if sec["shot"].caption else ""})
+            shot_no = len(shots) - 1
+        else:
+            shot_no = len(shots) - 1 if shots else None
+        for n, text in sec["steps"]:
+            marks = (m.get("marks") or {}).get(str(n), []) if shot_no is not None and i else []
+            steps.append({"n": n, "html": str(md(text)), "shot": shot_no,
+                          "marks": [{k: r[k] for k in ("x", "y", "w", "h", "kind", "value", "bg", "fg", "fs", "pl", "multi") if k in r}
+                                    for r in marks]})
+    return {"shots": shots, "steps": steps, "result": str(md(sop.result)) if sop.result else ""}
 
 
 @router.get("")
@@ -150,6 +174,6 @@ def kb_sop(module: str, slug: str, request: Request, user: User = Depends(curren
         "open_url": next((p for p in sop.pages if not p.endswith("/") and p != "/login"), None), "has_image": has_image, "roles": roles,
         "perm_desc": [(p, PERMISSIONS[p][1]) for p in sop.perms if p in PERMISSIONS],
         "scoped": [p for p in sop.perms if p.endswith(".scoped")],
-        "related": related, "mod_title": module_title(module)[0] if module != "admin" else
-        ("Getting started" if sop.slug in catalog.GETTING_STARTED else "Administration"),
+        "related": related, "mod_title": module_title(module)[0],
+        "player": player_data(sop, config.version), "has_meta": bool(load_meta(sop)),
         "prev": same[i - 1] if i > 0 else None, "next": same[i + 1] if i + 1 < len(same) else None})

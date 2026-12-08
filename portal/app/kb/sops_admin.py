@@ -4,7 +4,7 @@ from .model import SOP, Shot, check, click, fill, goto, js, select, wait
 DEMO_PW = "DemoPass12345"   # password of the demo users the capture tool creates on a TEST portal
 
 SOPS = [
-    SOP("admin", "sign-in", "Sign in to the portal",
+    SOP("start", "sign-in", "Sign in to the portal",
         "Open Baak SHOILI in your browser and sign in with your company Google account or with a user name and password.",
         perms=[], pages=["/login"],
         need=["The portal address, e.g. `https://voicecloud.bol-online.com:14135` (ask your administrator).",
@@ -22,9 +22,9 @@ SOPS = [
         tips=["*Your email is not allowed to sign in*: ask an administrator to add your email to the **Login allowlist**.",
               "Three wrong passwords? Wait a minute and try again, or ask an administrator to set a new password for you.",
               "Always click **Sign out** (top right) on a shared computer."],
-        related=["admin/account"]),
+        related=["start/account"]),
 
-    SOP("admin", "account", "Change your password and colour theme",
+    SOP("start", "account", "Change your password and colour theme",
         "Set your own password and pick a light, dark or midnight look for the portal.",
         perms=[], pages=["/account"],
         steps=[
@@ -44,7 +44,7 @@ SOPS = [
         result="A green message says the password was changed. Use the new one next time you sign in.",
         tips=["Forgot your password? An administrator can set a new one under **Administration → Users**."]),
 
-    SOP("admin", "bell", "Read your notifications (the bell)",
+    SOP("start", "bell", "Read your notifications (the bell)",
         "The bell at the top right collects everything that concerns you: approvals waiting for you, alerts, task reminders.",
         perms=[], pages=["/notifications"],
         steps=[
@@ -57,7 +57,7 @@ SOPS = [
         ],
         tips=["The Baak SHOILI phone app shows the same notifications on your phone."]),
 
-    SOP("admin", "dashboard-widgets", "Add widgets to your own dashboard",
+    SOP("start", "dashboard-widgets", "Add widgets to your own dashboard",
         "Choose what your Dashboard shows: summary counters, hosts, host groups, firewall events or policies. "
         "Every user has their own dashboard; your changes do not affect anyone else.",
         perms=["ruddho.hosts.view", "ruddho.scoped"], pages=["/"],
@@ -130,7 +130,7 @@ SOPS = [
         result="The user is in the list and can sign in right away. Ask them to change the password under **Account**.",
         tips=["To change someone's roles later, use the role boxes in their row and click Save.",
               "Deactivate a user instead of deleting them: their history stays."],
-        related=["admin/create-role", "admin/user-groups", "admin/account"]),
+        related=["admin/create-role", "admin/user-groups", "start/account"]),
 
     SOP("admin", "create-role", "Create a role (what people may do)",
         "A role is a set of permissions, grouped by module. Users get roles directly or through a user group. "

@@ -29,7 +29,7 @@ class Shot:
 
 @dataclass
 class SOP:
-    module: str          # ruddho | sutra | boraddo | shutro | admin
+    module: str          # start (getting started) | admin | ruddho | sutra | boraddo | shutro
     slug: str
     title: str
     summary: str
@@ -66,6 +66,10 @@ class SOP:
 
     def image(self, index: int) -> str:
         return f"kb/{self.module}/{self.slug}-{index}.webp"
+
+    def meta_file(self) -> str:
+        """Marks of every picture (positions, kind, typed value) for the animated player (3.31.0)."""
+        return f"kb/{self.module}/{self.slug}.json"
 
     @property
     def key(self) -> str:

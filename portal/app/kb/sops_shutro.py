@@ -130,7 +130,7 @@ SOPS = [
             "Change the sort order from the widget's own drop-down; the pencil edits or removes the widget.",
         ],
         result="Your layout is saved for you only.",
-        related=["matrix", "admin/dashboard-widgets"]),
+        related=["matrix", "start/dashboard-widgets"]),
 
     SOP("shutro", "matrix", "Prioritise with the Eisenhower matrix",
         "See all tasks in four squares: Urgent & Important, Urgent & Less Important, Important & Less Urgent, Less Important & Less Urgent.",

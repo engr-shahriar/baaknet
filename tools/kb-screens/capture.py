@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Baak SHOILI knowledge base: take the annotated screenshots of every SOP (3.29.0).
+"""Baak SHOILI knowledge base: take the screenshots of every SOP (3.29.0; clean pictures + marks JSON since 3.31.0).
 
 Run it against a FRESH TEST portal (never production: it signs in, fills in the example values of every guide
 and presses Save, so it creates demo hosts, policies, users, numbers and tasks). It reads the guides from
-portal/app/kb/ and writes portal/app/static/kb/<module>/<slug>-<n>.webp.
+portal/app/kb/ and writes portal/app/static/kb/<module>/<slug>-<n>.webp (clean pictures) and
+<slug>.json (where each step's element is, what kind it is and the value typed), used by the animated player.
 
     pip install playwright pillow && python3 -m playwright install chromium
     python3 tools/kb-screens/capture.py --portal http://127.0.0.1:8000 --user admin --password '...'
@@ -30,37 +31,30 @@ sys.path.insert(0, APP)
 from kb import catalog  # noqa: E402
 from kb.model import Shot  # noqa: E402
 
-MARK_JS = r"""
-([marks, color]) => {
-  document.querySelectorAll('.kb-cap-layer').forEach(e => e.remove());
-  const layer = document.createElement('div');
-  layer.className = 'kb-cap-layer';
-  layer.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
-  document.body.appendChild(layer);
-  const missing = [];
-  const all = marks.flatMap(m => m[1]);
-  for (const [num, rects] of marks) {
-    if (!rects.length) { missing.push(num); continue; }
-    rects.forEach((r, i) => {
-      const pad = 4;
-      const box = document.createElement('div');
-      box.style.cssText = `position:absolute;left:${r.x - pad}px;top:${r.y - pad}px;width:${r.w + 2 * pad}px;height:${r.h + 2 * pad}px;` +
-        `border:3px solid ${color};border-radius:8px;box-shadow:0 0 0 3px rgba(255,255,255,.75),0 0 18px rgba(225,29,72,.45)`;
-      layer.appendChild(box);
-      if (i === 0) {
-        const b = document.createElement('div');
-        b.textContent = num;
-        // badge at the top-left corner; top-right if that would cover another marked box
-        let bx = Math.max(2, r.x - pad - 16), by = Math.max(2, r.y - pad - 16);
-        const hit = (x, y) => all.some(o => o !== r && x + 30 > o.x - pad && x < o.x + o.w + pad && y + 30 > o.y - pad && y < o.y + o.h + pad);
-        if (hit(bx, by)) { const rx = r.x + r.w + pad - 14; if (!hit(rx, by)) bx = rx; else by = Math.max(2, r.y + r.h + pad - 14); }
-        b.style.cssText = `position:absolute;left:${bx}px;top:${by}px;width:30px;height:30px;border-radius:50%;background:${color};` +
-          'color:#fff;font:700 17px/30px Inter,Arial,sans-serif;text-align:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.45)';
-        layer.appendChild(b);
-      }
-    });
+# Where a marked element is (page coordinates) and what the animated player does with it (3.31.0):
+# kind = type (text box: typed in), select (drop-down: value shown), check (tick box), click (button / link / menu),
+# look (anything else: highlighted only). value = the text typed / chosen; bg / fg / fs = colours and font size
+# so the player can blank a box and type the value into it.
+ELEM_JS = r"""
+e => {
+  const r = e.getBoundingClientRect(), cs = getComputedStyle(e), tag = e.tagName.toLowerCase();
+  const t = (e.getAttribute('type') || '').toLowerCase();
+  let kind = 'look', value = '';
+  if (tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'button', 'submit', 'file', 'hidden', 'range', 'color'].includes(t))) {
+    kind = 'type'; value = e.value || '';
+  } else if (tag === 'select') {
+    kind = 'select'; value = Array.from(e.selectedOptions).map(o => o.text.trim()).join(', ');
+  } else if (tag === 'input' && (t === 'checkbox' || t === 'radio')) {
+    kind = 'check'; value = e.checked ? 'on' : '';
+  } else if (['button', 'a', 'summary'].includes(tag) || t === 'submit' || t === 'button' || e.getAttribute('role') === 'button' ||
+             e.matches('[data-bs-toggle], .btn, .nav-link, .dropdown-item')) {
+    kind = 'click';
   }
-  return missing;
+  let bg = cs.backgroundColor;
+  if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') bg = '#ffffff';
+  return {x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, kind, value: value.slice(0, 400),
+          bg, fg: cs.color, fs: parseFloat(cs.fontSize) || 14, pl: parseFloat(cs.paddingLeft) || 8,
+          multi: tag === 'textarea'};
 }
 """
 
@@ -293,7 +287,7 @@ class Capture:
             try:
                 if not el.is_visible():
                     continue
-                b = el.evaluate("e => { const r = e.getBoundingClientRect(); return {x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height}; }")
+                b = el.evaluate(ELEM_JS)
                 out.append(b)
             except Exception:  # noqa: BLE001
                 continue
@@ -314,22 +308,46 @@ class Capture:
                     y = top - 90 if bottom - top < h - 110 else top - 90
                     pg.evaluate(f"window.scrollTo({{top: {max(0, int(y))}, behavior: 'instant'}})")
                     pg.wait_for_timeout(250)
-        missing = pg.evaluate(MARK_JS, [data, "#e11d48"])
+        missing = [n for n, rs in data if not rs]
         if missing:
             self.problems.append(f"{sop.key} picture {idx}: no visible element for step(s) {missing}")
         pg.wait_for_timeout(150)
+        # the picture is clean (no marks): the guide page draws the highlights, the moving pointer and the typing
+        data = [[n, self.rects(sel)] for n, sel in marks]   # again: positions after scrolling
         if shot.clip:
-            png = pg.locator(shot.clip).first.screenshot()
+            loc = pg.locator(shot.clip).first
+            ox, oy = loc.evaluate("e => { const r = e.getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY]; }")
+            png = loc.screenshot()
+        elif shot.full:
+            ox, oy = 0, 0
+            png = pg.screenshot(full_page=True)
         else:
-            png = pg.screenshot(full_page=shot.full)
-        pg.evaluate("() => document.querySelectorAll('.kb-cap-layer').forEach(e => e.remove())")
+            ox, oy = pg.evaluate("[scrollX, scrollY]")
+            png = pg.screenshot()
         from PIL import Image
         im = Image.open(io.BytesIO(png)).convert("RGB")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         im.save(path, "WEBP", quality=self.a.quality, method=6)
+        W, H = im.size
+        steps = {}
+        for n, rs in data:
+            out = []
+            for r in rs:
+                x, y = r["x"] - ox, r["y"] - oy
+                if x + r["w"] <= 0 or y + r["h"] <= 0 or x >= W or y >= H:
+                    continue
+                out.append({**r, "x": round(x, 1), "y": round(y, 1), "w": round(r["w"], 1), "h": round(r["h"], 1)})
+            steps[str(n)] = out
+        self.meta.append({"w": W, "h": H, "marks": steps})
+
+    def write_meta(self, sop):
+        path = os.path.join(self.a.out, sop.meta_file())
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "shots": self.meta}, f, separators=(",", ":"))
 
     # ------------------------------------------------------------------ main loop
     def sop(self, sop):
+        self.meta = []
         for idx, shot in enumerate(sop.shots(), 1):
             where = f"{sop.key} picture {idx}"
             if (shot.width, shot.height) != self.size:
@@ -346,6 +364,7 @@ class Capture:
                 self.page.unroute("**/shutro/api/reminders")   # a mocked reminder belongs to its own picture only
             except Exception:  # noqa: BLE001
                 pass
+        self.write_meta(sop)
         print(f"  {sop.key}: {len(sop.shots())} picture(s)")
 
 

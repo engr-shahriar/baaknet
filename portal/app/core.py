@@ -513,7 +513,7 @@ ACTION_HINTS = {
 
 def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str = "-", action: str = "",
                     events: str = "", to: list[str] | None = None, link: str = "", desired: dict | None = None,
-                    skip_bell=None) -> None:
+                    skip_bell=None, mutable: bool = True) -> None:
     """Every host-related email (alerts, changes, approvals) uses the same template and subject, so mail
     clients thread them per host: EVENT / WHO / ACTION / LINK on top, then details, then the change and
     the current vs requested managed rules."""
@@ -538,8 +538,12 @@ def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str 
     except Exception:  # noqa: BLE001 - never lose the main email because of a rule
         r_bell, r_mail = set(), set()
     mail = sorted({e.lower() for e in (to if to is not None else alert_recipients(db))} | r_mail)
-    queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False, module="ruddho")
     bell = r_bell - {e.lower() for e in (skip_bell or [])} - {e.lower() for e in (to or [])}
+    if mutable:   # 3.34.0: host muted for some people / everyone (modules/ruddho/mutes.py)
+        from .modules.ruddho.mutes import keep
+        mail, bell = keep(db, host, mail), set(keep(db, host, bell))
+    if mail:
+        queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False, module="ruddho")
     if bell:
         notify(db, bell, severity, f"{host.name}: {title}", events[:1000], f"/ruddho/hosts/{host.id}", module="ruddho")
 
@@ -578,7 +582,9 @@ def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
     action = next((ACTION_HINTS[e.type] for e in sorted(events, key=lambda e: -sev_rank.get(e.severity, 0))
                    if e.type in ACTION_HINTS), "")
     holders = users_with(db, "alerts.receive") if get_bool(db, "notify_admins_bell") else []
+    from .modules.ruddho.mutes import keep
+    skip, holders = holders, keep(db, host, holders)   # 3.34.0: muted people get no bell either
     queue_host_mail(db, host, worst, title, actor=actors[-1] if actors else "-", action=action,
-                    events="\n".join(blocks), skip_bell=holders)
+                    events="\n".join(blocks), skip_bell=skip)
     notify(db, holders, worst, f"{host.name}: {title}", "\n".join(blocks)[:1000],
            f"/ruddho/hosts/{host.id}", module="ruddho")

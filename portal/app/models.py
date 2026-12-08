@@ -398,6 +398,19 @@ class ProfileEditor(Base):
     value: Mapped[str] = mapped_column(String(255))
 
 
+class HostMute(Base):
+    """3.34.0: host notifications (email + bell) muted for one person (user_email) or everyone (user_email None),
+    until a time (UTC) or until someone switches it off (until None). Host events are still recorded."""
+    __tablename__ = "br_host_mutes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[int] = mapped_column(ForeignKey("br_hosts.id", ondelete="CASCADE"), index=True)
+    user_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class HostProfile(Base):
     """A profile applied to a host. `snapshot` freezes the rules as they were when applied/pushed."""
     __tablename__ = "br_host_profiles"

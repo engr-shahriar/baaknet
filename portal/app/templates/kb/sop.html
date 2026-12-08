@@ -24,15 +24,69 @@
   </div></div></div>
 </div>
 
+{% if has_meta and player.shots %}
+{# 3.31.0: interactive animated walk-through. The pointer moves to each control, clicks it, types the example
+   values, and the text of the step is shown underneath. Play / pause, step back and forth, speed, zoom. #}
+<div class="card mb-3 kbp d-print-none" id="kbPlayer" tabindex="0" aria-label="Animated guide: {{ sop.title }}">
+  <div class="kbp-stage" id="kbpStage">
+    <div class="kbp-cam" id="kbpCam">
+      <img class="kbp-img" id="kbpImg" alt="Picture of the page for this step" draggable="false">
+      <img class="kbp-img kbp-img-next" id="kbpImg2" alt="" draggable="false">
+      <div class="kbp-layer" id="kbpLayer"></div>
+      <div class="kbp-spot" id="kbpSpot"><span class="kbp-badge" id="kbpBadge"></span></div>
+      <div class="kbp-cursor" id="kbpCursor"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+        <path d="M4 2 L4 20 L9 15.5 L12.5 22.5 L15.5 21 L12 14 L19 14 Z" fill="#111827" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <span class="kbp-ripple" id="kbpRipple"></span></div>
+    </div>
+    <div class="kbp-start" id="kbpStart"><button type="button" class="btn btn-lg btn-baak shadow" id="kbpBig"><i class="bi bi-play-fill"></i> Show me how</button>
+      <div class="small text-white mt-2">{{ player.steps|length }} steps · about {{ ((player.steps|length) * 5 / 60)|round(0, 'ceil')|int }} min</div></div>
+    <div class="kbp-done d-none" id="kbpDone"><div class="kbp-done-box">
+      <div class="fs-3 text-success"><i class="bi bi-check-circle-fill"></i></div>
+      <div class="fw-semibold mb-1">That's it!</div>
+      {% if player.result %}<div class="small mb-3">{{ player.result|safe }}</div>{% endif %}
+      <div class="d-flex gap-2 justify-content-center flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-kbp="restart"><i class="bi bi-arrow-counterclockwise"></i> Watch again</button>
+        {% if open_url %}<a class="btn btn-sm btn-baak" href="{{ open_url }}"><i class="bi bi-box-arrow-up-right"></i> Try it now</a>{% endif %}</div>
+    </div></div>
+  </div>
+  <div class="kbp-caption">
+    <div class="d-flex align-items-start gap-3">
+      <span class="kb-num kbp-num" id="kbpNum">1</span>
+      <div class="flex-grow-1"><div class="small text-secondary" id="kbpCount"></div><div class="kbp-text" id="kbpText" aria-live="polite"></div></div>
+    </div>
+    <div class="kbp-progress mt-2" id="kbpDots" role="tablist" aria-label="Steps"></div>
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+      <div class="btn-group">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-kbp="prev" title="Previous step (←)"><i class="bi bi-skip-start-fill"></i></button>
+        <button type="button" class="btn btn-sm btn-baak kbp-play" data-kbp="play" title="Play / pause (space)"><i class="bi bi-play-fill"></i> <span>Play</span></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-kbp="next" title="Next step (→)"><i class="bi bi-skip-end-fill"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-kbp="restart" title="From the start"><i class="bi bi-arrow-counterclockwise"></i></button>
+      </div>
+      <select class="form-select form-select-sm w-auto" id="kbpSpeed" title="Speed">
+        <option value="0.6">Slow</option><option value="1" selected>Normal</option><option value="1.6">Fast</option></select>
+      <div class="form-check form-switch mb-0 small"><input class="form-check-input" type="checkbox" id="kbpZoom" checked><label class="form-check-label" for="kbpZoom">Zoom in</label></div>
+      <span class="ms-auto small text-secondary d-none d-md-inline">Keys: space = play / pause, ← → = steps. Click a step dot to jump.</span>
+    </div>
+  </div>
+</div>
+<script type="application/json" id="kbpData">{{ player|tojson }}</script>
+{% endif %}
+
+<h2 class="h5 mt-4 mb-2 kb-all-title"><i class="bi bi-list-ol"></i> All steps at a glance</h2>
+{% set ns = namespace(shot=-1) %}
 {% for sec in sections %}
 <div class="card mb-3 kb-section">
-  {% if sec.shot and has_image(sop, sec.index) %}
-  <a href="/static/{{ sop.image(sec.index) }}?v={{ version }}" target="_blank" class="kb-shot" title="Open the picture in full size">
-    <img src="/static/{{ sop.image(sec.index) }}?v={{ version }}" alt="Picture {{ sec.index }} of {{ sop.title }}" class="img-fluid" loading="lazy"></a>
+  {% if sec.shot and has_image(sop, sec.index) %}{% set ns.shot = ns.shot + 1 %}{% set sh = player.shots[ns.shot] %}
+  <div class="kb-shot"><div class="kb-shot-in">
+    <a href="{{ sh.img }}" target="_blank" title="Open the picture in full size"><img src="{{ sh.img }}" alt="Picture {{ sec.index }} of {{ sop.title }}" class="img-fluid" loading="lazy"></a>
+    {% for st in player.steps if st.shot == ns.shot %}{% for r in st.marks %}
+    <span class="kb-mark" style="left:{{ (r.x - 4) / sh.w * 100 }}%;top:{{ (r.y - 4) / sh.h * 100 }}%;width:{{ (r.w + 8) / sh.w * 100 }}%;height:{{ (r.h + 8) / sh.h * 100 }}%">{% if loop.first %}<b>{{ st.n }}</b>{% endif %}</span>
+    {% endfor %}{% endfor %}
+  </div></div>
   {% if sec.shot.caption %}<div class="small text-secondary px-3 pt-2">{{ sec.shot.caption|kbmd }}</div>{% endif %}
   {% endif %}
   <ol class="kb-steps list-unstyled mb-0">
-  {% for n, text in sec.steps %}<li><span class="kb-num">{{ n }}</span><span class="kb-text">{{ text|kbmd }}</span></li>{% endfor %}
+  {% for n, text in sec.steps %}<li><span class="kb-num">{{ n }}</span><span class="kb-text">{{ text|kbmd }}</span>{% if has_meta %} <button type="button" class="btn btn-link btn-sm p-0 ms-auto d-print-none kbp-jump" data-kbp-jump="{{ n }}" title="Show this step in the animation"><i class="bi bi-play-circle"></i></button>{% endif %}</li>{% endfor %}
   </ol>
 </div>
 {% endfor %}
@@ -49,3 +103,4 @@
 <div class="small text-secondary mt-2">Pictures show demo data from Baak SHOILI {{ version }}; your pages may show more or fewer options depending on your role.</div>
 </div>
 {% endblock %}
+{% block scripts %}<script src="/static/kb-player.js?v={{ version }}"></script>{% endblock %}

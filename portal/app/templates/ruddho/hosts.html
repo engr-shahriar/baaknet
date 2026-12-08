@@ -43,7 +43,7 @@
   <td data-sort="{{ h.name }}"><a class="fw-semibold" href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}" data-facet="{{ h.groups|map(attribute='name')|join('|') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
   <td><code>{{ h.ip }}</code></td>
-  <td data-facet="{{ 'awaiting agent' if h.status == 'pending' else h.status }}">{{ host_badge(h) }}</td>
+  <td data-facet="{{ 'awaiting agent' if h.status == 'pending' else h.status }}">{{ host_badge(h) }}{% set hm = mutes.get(h.id, []) %}{% if hm %} <span class="badge text-bg-warning" title="Notifications muted for {{ hm|map(attribute='user_email')|map('default', 'everyone', true)|join(', ') }}"><i class="bi bi-bell-slash"></i>{{ ' all' if hm|selectattr('user_email', 'none')|list else (' you' if hm|selectattr('user_email', 'equalto', me)|list else '') }}</span>{% endif %}</td>
   <td data-facet="{{ '' if h.status == 'pending' else ('in sync' if h.applied_revision == h.desired_revision else 'pending change') }}">{{ sync_badge(h) }}</td>
   <td data-facet="{{ ('yes' if st.has_input_drop else 'no') if st else '' }}">{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
   {% set ifs = st.interfaces if st and st.interfaces is defined else none %}

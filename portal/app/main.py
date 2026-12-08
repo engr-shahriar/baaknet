@@ -134,7 +134,7 @@ NAV.extend([
     {"section": "admin", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
     {"section": "admin", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
     {"section": "admin", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
-    {"section": "admin", "label": "Knowledge base", "url": "/kb/admin", "icon": "life-preserver"},
+    {"section": "admin", "label": "Knowledge base", "url": "/kb/admin", "perm_any": kb_routes.module_perms("admin"), "icon": "life-preserver"},
 ])
 
 
