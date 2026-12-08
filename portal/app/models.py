@@ -644,6 +644,7 @@ class BoraddoRequest(Base):
     decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     decision_note: Mapped[str] = mapped_column(Text, default="")
+    awaiting: Mapped[str] = mapped_column(String(16), default="")   # 3.31.0: "" | requester (approver asked a question)
     items = relationship("BoraddoRequestItem", back_populates="request", cascade="all, delete-orphan",
                          order_by="BoraddoRequestItem.number")
 
@@ -660,6 +661,17 @@ class BoraddoRequest(Base):
             return json.loads(self.requested_fields_json or "{}")
         except ValueError:
             return {}
+
+
+class BoraddoRequestMessage(Base):
+    """3.31.0: conversation on a pending request: approver query, requester reply, requester edit (with what changed)."""
+    __tablename__ = "boraddo_request_msgs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("boraddo_requests.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    by: Mapped[str] = mapped_column(String(255), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="query")   # query | reply | edit
+    body: Mapped[str] = mapped_column(Text, default="")
 
 
 class BoraddoRequestItem(Base):

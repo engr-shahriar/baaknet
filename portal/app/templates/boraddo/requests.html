@@ -20,7 +20,7 @@
   <td class="small">{{ r.requested_by }}</td>
   <td class="small font-monospace">{{ r.count }} · {{ r.first_number }}{% if r.count > 1 %} … {{ r.last_number }}{% endif %}</td>
   <td class="small">{{ fields_text(r.fields) if r.fields else ('per number (CSV)' if r.source == 'import' else '') }}{% if r.note %}<div class="text-secondary">{{ r.note }}</div>{% endif %}</td>
-  <td><span class="badge {{ req_badge.get(r.status, 'text-bg-light') }}">{{ r.status }}</span>{% if r.decided_by %}<div class="small text-secondary">{{ r.decided_by }}</div>{% endif %}</td>
+  <td><span class="badge {{ req_badge.get(r.status, 'text-bg-light') }}">{{ r.status }}</span>{% if r.status == 'pending' and r.awaiting == 'requester' %} <span class="badge text-bg-warning" title="An approver asked the requester a question">question</span>{% endif %}{% if r.decided_by %}<div class="small text-secondary">{{ r.decided_by }}</div>{% endif %}</td>
   <td class="text-end">{% if can_decide(r) %}<a class="btn btn-sm btn-danger" href="/boraddo/requests/{{ r.id }}">Review</a>{% endif %}</td>
 </tr>
 {% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No requests here.</td></tr>{% endfor %}

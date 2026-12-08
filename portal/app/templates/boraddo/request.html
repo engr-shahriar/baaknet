@@ -1,9 +1,30 @@
 {% extends "base.html" %}
+{% macro field_grid(px, f, sts) %}
+    <div class="row g-1 align-items-center">
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="{{ px }}_status" {% if 'status' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_status">Status</label></div></div>
+      <div class="col-8"><select name="status" class="form-select form-select-sm" data-set="{{ px }}_status">{% for st in sts %}<option value="{{ st }}" {% if f.status == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_channel" id="{{ px }}_ch" {% if 'channel' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_ch">Channel</label></div></div>
+      <div class="col-8"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.channel or '' }}" data-set="{{ px }}_ch"></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="{{ px }}_client" {% if 'client' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_client">Client name</label></div></div>
+      <div class="col-8"><input name="client" class="form-control form-control-sm" value="{{ f.client or '' }}" data-set="{{ px }}_client"></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="{{ px }}_by" {% if 'status_by' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_by">By</label></div></div>
+      <div class="col-8"><input name="status_by" class="form-control form-control-sm" value="{{ f.status_by or '' }}" data-set="{{ px }}_by" placeholder="automatic: {{ req.requested_by.split('@')[0] }}"></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="{{ px }}_on" {% if 'status_on' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_on">Updated On</label></div></div>
+      <div class="col-8"><input name="status_on" type="date" class="form-control form-control-sm" value="{{ f.status_on or '' }}" data-set="{{ px }}_on"></div>
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_shortcode" id="{{ px }}_sc" {% if 'shortcode' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_sc">Shortcode</label></div></div>
+      <div class="col-8"><input name="shortcode" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.shortcode or '' }}" data-set="{{ px }}_sc"></div>
+      {% for k, label, kind, mx, fk, names in extra %}
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_{{ k }}" id="{{ px }}_{{ k }}" {% if k in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_{{ k }}">{{ label }}</label></div></div>
+      <div class="col-8">{% if k == 'history' %}<textarea name="{{ k }}" rows="2" class="form-control form-control-sm" data-set="{{ px }}_{{ k }}">{{ f[k] or '' }}</textarea>{% else %}<input name="{{ k }}" {% if kind == 'date' %}type="date"{% elif kind == 'decimal' %}inputmode="decimal"{% endif %} class="form-control form-control-sm{{ ' font-monospace' if kind == 'decimal' }}" value="{{ f[k] or '' }}" data-set="{{ px }}_{{ k }}">{% endif %}</div>
+      {% endfor %}
+      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_remarks" id="{{ px }}_rem" {% if 'remarks' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_rem">Remarks</label></div></div>
+      <div class="col-8"><input name="remarks" class="form-control form-control-sm" value="{{ f.remarks or '' }}" data-set="{{ px }}_rem"></div>
+{% endmacro %}
 {% block content %}
 {% set req_badge = {'pending': 'text-bg-danger', 'approved': 'text-bg-success', 'rejected': 'text-bg-secondary', 'cancelled': 'bg-body-secondary text-body border'} %}
 {% set f = req.fields %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-  <h1 class="h4 mb-0"><i class="bi bi-check2-square"></i> Request #{{ req.id }} <span class="badge {{ req_badge.get(req.status) }}">{{ req.status }}</span></h1>
+  <h1 class="h4 mb-0"><i class="bi bi-check2-square"></i> Request #{{ req.id }} <span class="badge {{ req_badge.get(req.status) }}">{{ req.status }}</span>{% if req.status == 'pending' and req.awaiting == 'requester' %} <span class="badge text-bg-warning">question to the requester</span>{% endif %}</h1>
   <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="/boraddo/requests/{{ req.id }}/items.csv"><i class="bi bi-download"></i> Numbers (CSV)</a>
   <a class="btn btn-outline-secondary btn-sm" href="/boraddo/requests">All requests</a></div>
 </div>
@@ -25,32 +46,30 @@
   <div class="card-header text-danger fw-semibold"><i class="bi bi-person-check"></i> Your decision{% if req.requested_by == user.email %} (your own request: self-approval is on){% endif %}</div>
   <div class="card-body">
     <div class="small text-secondary mb-2">You may change the values before approving{% if req.source == 'import' %}; a ticked field here overrides that field for every number of the import{% endif %}.</div>
-    <div class="row g-1 align-items-center">
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="a_status" {% if 'status' in f %}checked{% endif %}><label class="form-check-label small" for="a_status">Status</label></div></div>
-      <div class="col-8"><select name="status" class="form-select form-select-sm" data-set="a_status">{% for st in statuses %}<option value="{{ st }}" {% if f.status == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_channel" id="a_ch" {% if 'channel' in f %}checked{% endif %}><label class="form-check-label small" for="a_ch">Channel</label></div></div>
-      <div class="col-8"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.channel or '' }}" data-set="a_ch"></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="a_client" {% if 'client' in f %}checked{% endif %}><label class="form-check-label small" for="a_client">Client name</label></div></div>
-      <div class="col-8"><input name="client" class="form-control form-control-sm" value="{{ f.client or '' }}" data-set="a_client"></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="a_by" {% if 'status_by' in f %}checked{% endif %}><label class="form-check-label small" for="a_by">By</label></div></div>
-      <div class="col-8"><input name="status_by" class="form-control form-control-sm" value="{{ f.status_by or '' }}" data-set="a_by" placeholder="automatic: {{ req.requested_by.split('@')[0] }}"></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="a_on" {% if 'status_on' in f %}checked{% endif %}><label class="form-check-label small" for="a_on">Updated On</label></div></div>
-      <div class="col-8"><input name="status_on" type="date" class="form-control form-control-sm" value="{{ f.status_on or '' }}" data-set="a_on"></div>
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_shortcode" id="a_sc" {% if 'shortcode' in f %}checked{% endif %}><label class="form-check-label small" for="a_sc">Shortcode</label></div></div>
-      <div class="col-8"><input name="shortcode" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.shortcode or '' }}" data-set="a_sc"></div>
-      {% for k, label, kind, mx, fk, names in extra %}
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_{{ k }}" id="a_{{ k }}" {% if k in f %}checked{% endif %}><label class="form-check-label small" for="a_{{ k }}">{{ label }}</label></div></div>
-      <div class="col-8">{% if k == 'history' %}<textarea name="{{ k }}" rows="2" class="form-control form-control-sm" data-set="a_{{ k }}">{{ f[k] or '' }}</textarea>{% else %}<input name="{{ k }}" {% if kind == 'date' %}type="date"{% elif kind == 'decimal' %}inputmode="decimal"{% endif %} class="form-control form-control-sm{{ ' font-monospace' if kind == 'decimal' }}" value="{{ f[k] or '' }}" data-set="a_{{ k }}">{% endif %}</div>
-      {% endfor %}
-      <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_remarks" id="a_rem" {% if 'remarks' in f %}checked{% endif %}><label class="form-check-label small" for="a_rem">Remarks</label></div></div>
-      <div class="col-8"><input name="remarks" class="form-control form-control-sm" value="{{ f.remarks or '' }}" data-set="a_rem"></div>
+    {{ field_grid("a", f, statuses) }}
       <div class="col-4 small text-secondary">Note</div>
       <div class="col-8"><input name="note" class="form-control form-control-sm" placeholder="optional, sent to the requester"></div>
     </div>
   </div>
   <div class="card-footer d-flex gap-2 justify-content-end">
+    <button type="button" class="btn btn-outline-primary btn-sm me-auto" data-bs-toggle="collapse" data-bs-target="#askBox"><i class="bi bi-chat-left-dots"></i> Ask the requester</button>
     <button name="action" value="reject" class="btn btn-outline-danger btn-sm"><i class="bi bi-x-lg"></i> Reject</button>
     <button name="action" value="approve" class="btn btn-success btn-sm"><i class="bi bi-check-lg"></i> Approve</button>
+  </div>
+</form>
+{% elif req.status == 'pending' and is_requester %}
+<form method="post" action="/boraddo/requests/{{ req.id }}/decide" class="card border-primary h-100" id="editForm">{{ csrf_field() }}
+  <div class="card-header text-primary fw-semibold"><i class="bi bi-pencil-square"></i> Your request is waiting for approval: you can still change it</div>
+  <div class="card-body">
+    {% if req.source == 'change' %}<input type="hidden" name="edit_fields" value="1">
+    <div class="small text-secondary mb-2">Change the values for all numbers, the note, or tick numbers below to take them out. The approvers are told what changed.</div>
+    {{ field_grid("e", f, my_statuses) }}
+    {% else %}<div class="small text-secondary mb-2">A CSV import keeps its per-number values; you can change the note or tick numbers below to take them out.</div>{% endif %}
+    <div class="row g-1 mt-1"><div class="col-4 small text-secondary">Note</div><div class="col-8"><input name="note" class="form-control form-control-sm" value="{{ req.note or '' }}" maxlength="2000"></div></div>
+  </div>
+  <div class="card-footer d-flex gap-2 justify-content-end">
+    <button name="action" value="cancel" class="btn btn-outline-secondary btn-sm me-auto" formnovalidate onclick="return confirm('Cancel request #{{ req.id }}?')">Cancel request</button>
+    <button name="action" value="edit" class="btn btn-primary btn-sm"><i class="bi bi-check-lg"></i> Save changes</button>
   </div>
 </form>
 {% elif req.status == 'pending' %}
@@ -65,11 +84,27 @@
 {% endif %}
 </div></div>
 
+{% if messages or can_query or (req.status == 'pending' and is_requester) %}
+<div class="card mb-3" id="talk"><div class="card-header"><i class="bi bi-chat-left-text"></i> Questions and changes before the decision</div>
+<div class="list-group list-group-flush">
+{% for m in messages %}<div class="list-group-item small">
+  <div class="text-secondary mb-1"><b>{{ m.by }}</b> · {{ m.created_at|ts }} · {{ {'query': 'question', 'reply': 'reply', 'edit': 'changed the request'}[m.kind] }}</div>
+  <div style="white-space:pre-wrap">{{ m.body }}</div></div>
+{% else %}<div class="list-group-item small text-secondary">No question yet.</div>{% endfor %}
+{% if can_query %}<div class="list-group-item collapse {{ 'show' if messages }}" id="askBox"><form method="post" action="/boraddo/requests/{{ req.id }}/decide">{{ csrf_field() }}
+  <textarea name="message" rows="2" class="form-control form-control-sm mb-2" required placeholder="Question or remark for {{ req.requested_by }} (email + bell). The request stays pending."></textarea>
+  <div class="text-end"><button name="action" value="ask" class="btn btn-sm btn-outline-primary"><i class="bi bi-send"></i> Send question</button></div></form></div>{% endif %}
+{% if req.status == 'pending' and is_requester %}<div class="list-group-item"><form method="post" action="/boraddo/requests/{{ req.id }}/decide">{{ csrf_field() }}
+  <textarea name="message" rows="2" class="form-control form-control-sm mb-2" required placeholder="Reply to the approvers (email + bell)"></textarea>
+  <div class="text-end"><button name="action" value="reply" class="btn btn-sm btn-outline-primary"><i class="bi bi-reply"></i> Reply</button></div></form></div>{% endif %}
+</div></div>
+{% endif %}
+
 <h2 class="h6">Numbers {% if req.status == 'pending' %}<span class="small text-secondary fw-normal">(now → after approval; changed values in bold)</span>{% elif req.status == 'approved' %}<span class="small text-secondary fw-normal">(before → after)</span>{% endif %}</h2>
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-<thead><tr><th>Number</th>{% for k in fields %}<th>{{ field_labels[k] }}</th>{% endfor %}</tr></thead><tbody>
+<thead><tr>{% if req.status == 'pending' and is_requester %}<th title="Tick to take the number out, then Save changes">Remove</th>{% endif %}<th>Number</th>{% for k in fields %}<th>{{ field_labels[k] }}</th>{% endfor %}</tr></thead><tbody>
 {% for num, b, a, ch in rows %}
-<tr><td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a></td>
+<tr>{% if req.status == 'pending' and is_requester %}<td><input type="checkbox" class="form-check-input" form="editForm" name="remove" value="{{ num }}"></td>{% endif %}<td class="font-monospace"><a href="/boraddo/numbers/{{ num }}">{{ num }}</a></td>
 {% for k in fields %}<td class="small">
   {% if k in ch %}{% if k == 'status' %}<span class="badge {{ status_badges.get(b[k]) }} opacity-50">{{ status_labels.get(b[k]) }}</span> → <span class="badge {{ status_badges.get(a[k]) }}">{{ status_labels.get(a[k]) }}</span>
   {% else %}<span class="text-secondary text-decoration-line-through">{{ b[k] }}</span> <b>{{ a[k] or '(empty)' }}</b>{% endif %}
@@ -81,6 +116,6 @@
 {% endblock %}
 {% block scripts %}
 <script>
-document.querySelectorAll('#decideForm [data-set]').forEach(el => el.addEventListener('input', () => { document.getElementById(el.dataset.set).checked = true; }));
+document.querySelectorAll('[data-set]').forEach(el => el.addEventListener('input', () => { document.getElementById(el.dataset.set).checked = true; }));
 </script>
 {% endblock %}

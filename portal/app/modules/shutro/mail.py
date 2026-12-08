@@ -142,6 +142,12 @@ def field_rows(task: ShTask, html: bool) -> list[tuple[str, str]]:
         v = value_text(task, f)
         if v:
             rows.append((FIELD_LABELS[f], _cell(v) if html else v))
+    extra = []   # 3.31.0: also when it was last changed / completed
+    if task.updated_by:
+        extra.append(("Last changed", f"{fmt_ts(task.updated_at, short=True)} by {task.updated_by}"))
+    if task.completed_at:
+        extra.append(("Completed", fmt_ts(task.completed_at, short=True)))
+    rows += [(k, _cell(v) if html else v) for k, v in extra]
     return rows
 
 
@@ -184,12 +190,27 @@ def _people(task: ShTask) -> list[str]:
 
 
 # ------------------------------------------------------------------ events
+def update_tables(db: Session, task: ShTask) -> tuple[list, list]:
+    """Every update of the task so far, oldest first, as (text tables, html tables); empty when there is none."""
+    ups = db.scalars(select(ShUpdate).where(ShUpdate.task_id == task.id).order_by(ShUpdate.created_at)).all()
+    if not ups:
+        return [], []
+    def when(u):
+        w = f"At {fmt_ts(u.created_at, short=True)}\nby {u.created_by}"
+        return w + (f"\n(edited {fmt_ts(u.edited_at, short=True)} by {u.edited_by})" if u.edited_at else "")
+    up_t = [(when(u), u.body) for u in ups]
+    up_h = [(_cell(when(u)), _cell(u.body)) for u in ups]
+    return [((f"Updates ({len(ups)})", "Value"), up_t)], [((f"Updates ({len(ups)})", "Value"), up_h)]
+
+
 def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False) -> None:
+    """New task or a new Lead: every field that has a value plus every update so far (3.31.0)."""
     to = _mailable(task.lead.email if task.lead else "")
     title = f"{task.taskid}: {'task assigned to you' if reassigned else 'new task'}"
     intro = f"{'Assigned' if reassigned else 'Added'} by {by}."
+    ut, uh = update_tables(db, task)
     _send(db, "new_task", task, to, title, intro,
-          [(("Field", "Value"), field_rows(task, False))], [(("Field", "Value"), field_rows(task, True))],
+          [(("Field", "Value"), field_rows(task, False))] + ut, [(("Field", "Value"), field_rows(task, True))] + uh,
           by=by, bell_people=[task.lead.email] if task.lead else [])
 
 
@@ -233,12 +254,9 @@ def changes(db: Session, task: ShTask, by: str, diff: list[tuple[str, str, str]]
 
 
 def completed(db: Session, task: ShTask, by: str) -> None:
-    ups = db.scalars(select(ShUpdate).where(ShUpdate.task_id == task.id).order_by(ShUpdate.created_at)).all()
-    up_t = [(f"At {fmt_ts(u.created_at, short=True)}\nby {u.created_by}", u.body) for u in ups]
-    up_h = [(f"At {_h.escape(fmt_ts(u.created_at, short=True))}<br>by {_h.escape(u.created_by)}", _cell(u.body))
-            for u in ups]
-    tt = [(("Field", "Value"), field_rows(task, False))] + ([(("Update", "Value"), up_t)] if up_t else [])
-    th = [(("Field", "Value"), field_rows(task, True))] + ([(("Update", "Value"), up_h)] if up_h else [])
+    ut, uh = update_tables(db, task)
+    tt = [(("Field", "Value"), field_rows(task, False))] + ut
+    th = [(("Field", "Value"), field_rows(task, True))] + uh
     _send(db, "completed", task, _people(task), f"{task.taskid}: completed", f"Marked completed by {by}.", tt, th, by=by)
 
 

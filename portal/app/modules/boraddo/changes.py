@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ...config import config
 from ...core import audit, get_bool, get_int, get_setting, notify, queue_email, subject_matches_user
-from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, User, utcnow
+from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, BoraddoRequestMessage, User, utcnow
 from ...rbac import user_permissions
 from .pool import (FIELD_LABELS, FIELDS, STATUS_LABELS, PoolError, set_extra, locked, parse_date, prefix_of, prefixes, rows_for,
                    today, username, values_of)
@@ -109,6 +109,29 @@ def _mail(db: Session, to: list[str], severity: str, subject: str, event: str, w
         queue_email(db, subject, body, to=[addr], module="boraddo")
 
 
+# ------------------------------------------------------------------ status limit (3.31.0)
+REQUESTER_STATUSES = ("free", "prebooked")
+
+
+def allowed_statuses(user) -> tuple[str, ...]:
+    """Statuses this user may request: all with boraddo.status_all (or as an approver), else Free / Prebooked."""
+    from .pool import STATUSES
+    if not isinstance(user, User):   # API sources and other system actors
+        return STATUSES
+    return STATUSES if "boraddo.status_all" in user_permissions(user) else REQUESTER_STATUSES
+
+
+def check_statuses(user, fields: dict, per_number: dict[str, dict] | None = None) -> None:
+    ok = allowed_statuses(user)
+    wanted = {fields["status"]} if fields.get("status") else set()
+    wanted |= {v["status"] for v in (per_number or {}).values() if v.get("status")}
+    bad = sorted(wanted - set(ok))
+    if bad:
+        raise RequestError("You may only request the status " + " or ".join(STATUS_LABELS[s] for s in ok)
+                           + f" (not {', '.join(STATUS_LABELS.get(s, s) for s in bad)}). An approver sets Allotted / "
+                           "Discontinued, or ask an administrator for the permission boraddo.status_all.")
+
+
 # ------------------------------------------------------------------ create
 def create(db: Session, user: User, numbers: list[str], fields: dict, note: str = "", source: str = "change",
            per_number: dict[str, dict] | None = None) -> BoraddoRequest:
@@ -129,6 +152,7 @@ def create(db: Session, user: User, numbers: list[str], fields: dict, note: str 
         raise RequestError(f"{len(clean):,} numbers: at most {limit:,} per request (Baak Boraddo settings).")
     if not fields and not any(per_number.values() if per_number else []):
         raise RequestError("Nothing to change: tick at least one field.")
+    check_statuses(user, fields, per_number)
     held = locked(db, clean)
     if held:
         sample = ", ".join(f"{n} (#{r})" for n, r in list(held.items())[:5])
@@ -272,3 +296,92 @@ def reject(db: Session, req: BoraddoRequest, user: User, note: str, status: str 
               f"REJECTED: number request #{req.id}", f"Rejected: {summary(req)}", user.email,
               "None. The numbers keep their status; they can be requested again.", req,
               f"Approver's note: {req.decision_note}" if req.decision_note else "")
+
+
+# ------------------------------------------------------------------ conversation before the decision (3.31.0)
+def messages(db: Session, req: BoraddoRequest) -> list[BoraddoRequestMessage]:
+    return list(db.scalars(select(BoraddoRequestMessage).where(BoraddoRequestMessage.request_id == req.id)
+                           .order_by(BoraddoRequestMessage.created_at, BoraddoRequestMessage.id)))
+
+
+def is_requester(user: User, req: BoraddoRequest) -> bool:
+    return req.requested_by.lower() == user.email.lower()
+
+
+def ask(db: Session, req: BoraddoRequest, user: User, text: str) -> None:
+    """An approver asks the requester a question; the request waits for the reply (it stays pending)."""
+    text = (text or "").strip()[:4000]
+    if req.status != "pending":
+        raise RequestError(f"Request #{req.id} is already {req.status}.")
+    if not text:
+        raise RequestError("Write your question first.")
+    db.add(BoraddoRequestMessage(request_id=req.id, by=user.email, kind="query", body=text))
+    req.awaiting = "requester"
+    audit(db, user.email, "boraddo.query", f"#{req.id}", text[:500], module="boraddo")
+    title = f"Question on your request #{req.id} from {username(user.email)}"
+    notify(db, [req.requested_by], "approval", title, text, f"/boraddo/requests/{req.id}", module="boraddo")
+    _mail(db, [req.requested_by], "WARNING", f"QUESTION: number request #{req.id}", title, user.email,
+          f"Open the link (sign in first) and Reply, or Edit the request, before it can be approved.", req,
+          f"Question from {user.email}:\n{text}")
+
+
+def reply(db: Session, req: BoraddoRequest, user: User, text: str) -> None:
+    text = (text or "").strip()[:4000]
+    if req.status != "pending":
+        raise RequestError(f"Request #{req.id} is already {req.status}.")
+    if not text:
+        raise RequestError("Write your reply first.")
+    db.add(BoraddoRequestMessage(request_id=req.id, by=user.email, kind="reply", body=text))
+    req.awaiting = ""
+    audit(db, user.email, "boraddo.reply", f"#{req.id}", text[:500], module="boraddo")
+    _tell_approvers(db, req, user, f"Reply on request #{req.id} from {username(user.email)}", text,
+                    f"REPLY: number request #{req.id}", f"Reply from {user.email}:\n{text}")
+
+
+def _tell_approvers(db: Session, req: BoraddoRequest, user: User, title: str, text: str, subject: str, extra: str) -> None:
+    asked = {m.by for m in messages(db, req) if m.kind == "query"}
+    to = [e for e in dict.fromkeys(list(asked) + approver_emails(db, req)) if e.lower() != user.email.lower()]
+    notify(db, to, "approval", title, text, f"/boraddo/requests/{req.id}", module="boraddo")
+    _mail(db, to, "WARNING", subject, title, user.email,
+          f"Open the link (sign in first), check the request, then Approve, Reject or ask again (#{req.id}).", req, extra)
+
+
+def edit(db: Session, req: BoraddoRequest, user: User, fields: dict | None, note: str, remove: list[str]) -> str:
+    """The requester changes a pending request: values for all numbers (change requests), note, numbers to drop.
+    Returns what changed (also stored as an "edit" message)."""
+    if req.status != "pending":
+        raise RequestError(f"Request #{req.id} is already {req.status}: it can no longer be edited.")
+    if not is_requester(user, req):
+        raise RequestError("Only the requester can edit the request.")
+    done = []
+    if fields is not None and fields != req.fields:
+        if not fields and not any(json.loads(it.values_json or "{}") for it in req.items):
+            raise RequestError("Nothing to change: tick at least one field (or cancel the request).")
+        check_statuses(user, fields)
+        done.append(f"values: {fields_text(req.fields) or '-'} -> {fields_text(fields) or '-'}")
+        req.fields_json = req.requested_fields_json = json.dumps(fields)
+    note = (note or "").strip()[:2000]
+    if note != (req.note or ""):
+        done.append(f"note: \"{req.note or ''}\" -> \"{note}\"")
+        req.note = note
+    drop = {n for n in remove if n}
+    if drop:
+        keep = [it for it in req.items if it.number not in drop]
+        gone = len(req.items) - len(keep)
+        if gone:
+            if not keep:
+                raise RequestError("A request needs at least one number: cancel it instead.")
+            for it in [it for it in req.items if it.number in drop]:
+                req.items.remove(it)
+            req.count = len(keep)
+            req.first_number, req.last_number = keep[0].number, keep[-1].number
+            done.append(f"{gone} number(s) removed: " + ", ".join(sorted(drop)[:20]) + (" …" if len(drop) > 20 else ""))
+    if not done:
+        raise RequestError("Nothing was changed.")
+    text = "; ".join(done)
+    db.add(BoraddoRequestMessage(request_id=req.id, by=user.email, kind="edit", body=text))
+    req.awaiting = ""
+    audit(db, user.email, "boraddo.request_edit", f"#{req.id}", text[:1000], module="boraddo")
+    _tell_approvers(db, req, user, f"Request #{req.id} edited by {username(user.email)}", text,
+                    f"EDITED: number request #{req.id}", f"Changed by {user.email}:\n{text}")
+    return text

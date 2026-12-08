@@ -60,6 +60,8 @@ PERMISSIONS.update({
     "boraddo.import": ("boraddo", "Import numbers from CSV (creates a change request)"),
     "boraddo.approve": ("boraddo", "Approve / reject any number change request (besides the approvers set in Baak Boraddo settings)"),
     "boraddo.settings": ("boraddo", "Manage number prefixes, approvers and Baak Boraddo settings"),
+    "boraddo.status_all": ("boraddo", "Request any status (Allotted, Discontinued); without it a requester may only "
+                                      "request Free or Prebooked (3.31.0)"),
 })
 
 # Module 4: Baak Shutro (3.23.0)
@@ -98,7 +100,7 @@ DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
     "Number Booking User": ("Baak Boraddo: search numbers and request bookings / allotments",
                             ["boraddo.view", "boraddo.request", "boraddo.import"]),
     "Number Approver": ("Baak Boraddo: approve or reject number change requests (default approver role)",
-                        ["boraddo.view", "boraddo.approve"]),
+                        ["boraddo.view", "boraddo.approve", "boraddo.status_all"]),
     "Task User": ("Baak Shutro: see all tasks, add tasks, edit own tasks, add updates",
                   ["shutro.view", "shutro.create", "shutro.update"]),
     "Task Manager": ("Baak Shutro: everything on tasks and stakeholders",
@@ -154,6 +156,12 @@ def seed_roles(db: Session) -> None:
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {"ruddho.baseline.global", "ruddho.baseline.override"})
         set_setting(db, "roles_upgraded_v330", "true")
+    if get_setting(db, "roles_upgraded_v331") != "true":  # v3.31: boraddo.status_all for Admin and Number Approver, once
+        for name in ("Admin", "Number Approver"):
+            r = db.scalar(select(Role).where(Role.name == name, Role.is_system.is_(True)))
+            if r is not None:
+                r.permissions = sorted(set(r.permissions) | {"boraddo.status_all"})
+        set_setting(db, "roles_upgraded_v331", "true")
     if get_setting(db, "roles_upgraded_v323") != "true":  # v3.23: the built-in Admin role also gets Baak Shutro, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:

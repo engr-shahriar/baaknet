@@ -129,7 +129,7 @@ def search_page(request: Request, user: User = Depends(_view), db: Session = Dep
         "qs": (lambda **o: _query_string(s, **o)) if s else None, "clear_filters": {k: "" for k in FILTER_KEYS},
         "gen": (stored_count(db, s.prefix), s.prefix.size) if s and not is_generated(db, s.prefix) else None,
         "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
-        "today": today().isoformat(), "columns": user_columns(user),
+        "today": today().isoformat(), "columns": user_columns(user), "my_statuses": changes.allowed_statuses(user),
     }))
 
 
@@ -202,6 +202,9 @@ def request_page(rid: int, request: Request, user: User = Depends(_view), db: Se
         "approvers": changes.approver_emails(db, req) if req.status == "pending" else [],
         "fields_text": changes.fields_text, "import_vals": import_vals,
         "edited": req.fields != req.requested_fields,
+        "messages": changes.messages(db, req), "is_requester": changes.is_requester(user, req),
+        "can_query": req.status == "pending" and changes.is_approver(db, user) and not changes.is_requester(user, req),
+        "my_statuses": changes.allowed_statuses(user),
     }))
 
 
@@ -225,7 +228,24 @@ async def request_decide(rid: int, request: Request, user: User = Depends(curren
     req = _req(db, rid)
     action = data.get("action", "")
     try:
-        if action == "cancel":
+        if action in ("ask", "reply", "edit"):   # 3.31.0: conversation and requester edit before the decision
+            if action == "ask":
+                if not changes.is_approver(db, user) or changes.is_requester(user, req):
+                    raise PermissionDenied("Only an approver (not the requester) can ask about a request.")
+                changes.ask(db, req, user, str(data.get("message", "")))
+                msg = f"Question sent to {req.requested_by}. The request waits for the reply."
+            elif action == "reply":
+                if not changes.is_requester(user, req) and not changes.is_approver(db, user):
+                    raise PermissionDenied("Only the requester can reply.")
+                changes.reply(db, req, user, str(data.get("message", "")))
+                msg = "Reply sent to the approvers."
+            else:
+                remove = data.get("remove", [])
+                remove = remove if isinstance(remove, list) else [remove]
+                fields = read_fields(data) if data.get("edit_fields") == "1" else None
+                changes.edit(db, req, user, fields, str(data.get("note", "")), [str(x) for x in remove])
+                msg = f"Request #{req.id} changed. The approvers were notified."
+        elif action == "cancel":
             if req.requested_by.lower() != user.email.lower() and not changes.is_approver(db, user):
                 raise PermissionDenied("Only the requester (or an approver) can cancel a request.")
             changes.reject(db, req, user, str(data.get("note", "")), status="cancelled")

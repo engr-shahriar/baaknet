@@ -68,6 +68,9 @@ ADDED_COLUMNS = {
         "diag_json": "MEDIUMTEXT NULL",
         "diag_wanted_json": "TEXT NULL",
     },
+    "boraddo_requests": {
+        "awaiting": "VARCHAR(16) NOT NULL DEFAULT ''",        # 3.31.0
+    },
     "sh_stakeholders": {
         "description2": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
         "description3": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
