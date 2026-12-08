@@ -49,6 +49,7 @@ ADDED_COLUMNS = {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
     "sutra_hosts": {
+        "telnet_port": "INTEGER NOT NULL DEFAULT 23",   # 3.35.0: telnet
         "winbox_port": "INTEGER NOT NULL DEFAULT 0",
     },
     "br_hosts": {

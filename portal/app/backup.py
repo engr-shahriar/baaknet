@@ -156,8 +156,8 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         hname, gname = {h.id: h.name for h in shosts}, {g.id: g.name for g in sgroups}
         out["sutra"] = {
             "hosts": [{k: getattr(h, k) for k in ("name", "address", "protocol", "ssh_port", "rdp_port", "vnc_port",
-                                                   "winbox_port", "rdp_security", "rdp_ignore_cert", "description", "ssh_host_key",
-                                                   "created_by")} for h in shosts],
+                                                   "winbox_port", "telnet_port", "rdp_security", "rdp_ignore_cert", "description",
+                                                   "ssh_host_key", "created_by")} for h in shosts],
             "groups": [{"name": g.name, "description": g.description, "hosts": [h.name for h in g.hosts]} for g in sgroups],
             "grants": [{"subject_kind": g.subject_kind, "subject_value": g.subject_value, "host_scope": g.host_scope,
                         "ref": (gname if g.host_scope == "group" else hname).get(g.host_ref) if g.host_ref else None,
@@ -663,7 +663,7 @@ def _restore_sutra(db: Session, data: dict, replace: bool, actor: User, rep: Rep
             c += 1
         else:
             u += 1
-        for k in ("address", "protocol", "ssh_port", "rdp_port", "vnc_port", "winbox_port", "rdp_security", "rdp_ignore_cert",
+        for k in ("address", "protocol", "ssh_port", "rdp_port", "vnc_port", "winbox_port", "telnet_port", "rdp_security", "rdp_ignore_cert",
                   "description", "ssh_host_key"):
             if k in r:
                 setattr(h, k, r[k])

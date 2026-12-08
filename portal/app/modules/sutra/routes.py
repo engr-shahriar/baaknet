@@ -92,12 +92,12 @@ def _host_values(data: dict) -> dict:
         raise ValueError("Address: an IP address or a DNS name.")
     proto = str(data.get("protocol", "ssh"))
     if proto not in PROTOCOLS:
-        raise ValueError("Protocol: ssh, rdp, vnc or winbox.")
+        raise ValueError("Protocol: ssh, telnet, rdp, vnc or winbox.")
     out = {"name": name, "address": addr, "protocol": proto,
            "description": str(data.get("description", "")).strip()[:255],
            "rdp_security": data.get("rdp_security", "any") if data.get("rdp_security") in SECURITY else "any",
            "rdp_ignore_cert": data.get("rdp_ignore_cert") == "on"}
-    for k, d in (("ssh_port", 22), ("rdp_port", 3389), ("vnc_port", 5900), ("winbox_port", 0)):
+    for k, d in (("ssh_port", 22), ("telnet_port", 23), ("rdp_port", 3389), ("vnc_port", 5900), ("winbox_port", 0)):
         v = str(data.get(k, "") or d)
         if not v.isdigit() or not (1 if d else 0) <= int(v) <= 65535:
             raise ValueError(f"{k.replace('_', ' ')}: 1-65535" + (" (0 = not a MikroTik)" if not d else ""))
@@ -273,7 +273,7 @@ async def hosts_bulk(request: Request, user: User = Depends(current_user), db: S
         flash(request, f"{n} host(s) {'added to' if action == 'group_add' else 'removed from'} group {g.name}.")
     elif action == "protocol":
         proto = data.get("protocol", "")
-        if proto not in ("ssh", "rdp", "vnc", "winbox"):
+        if proto not in PROTOCOLS:
             flash(request, "Choose a protocol.", "warning")
             return back("/sutra/hosts")
         ok = [h for h in hosts if proto != "winbox" or h.winbox_port]
@@ -587,8 +587,10 @@ def _ws_ip(ws: WebSocket) -> str:
 
 
 @router.websocket("/ws/ssh")
-async def ws_ssh(ws: WebSocket, host: int = 0, attach: str = ""):
+async def ws_ssh(ws: WebSocket, host: int = 0, attach: str = "", proto: str = "ssh"):
+    """SSH and (3.35.0) telnet terminals; attach = a running session of either."""
     from .ssh_ws import attach_ssh, run_ssh
+    proto = "telnet" if proto == "telnet" else "ssh"
     user = _ws_user(ws)
     await ws.accept()
     if user is None:
@@ -600,13 +602,17 @@ async def ws_ssh(ws: WebSocket, host: int = 0, attach: str = ""):
     with SessionLocal() as db:
         u = db.get(User, user.id)
         h = db.get(SutraHost, host)
-        ok = h is not None and SutraAccess(u, db).can_connect(h, "ssh")
+        ok = h is not None and proto in SutraAccess(u, db).protocols(h)
         if h is not None:
             db.expunge(h)
         db.expunge(u)
     if not ok:
-        await ws.send_text('{"t": "error", "msg": "You may not open SSH sessions to this host."}')
+        await ws.send_text('{"t": "error", "msg": "You may not open %s sessions to this host."}' % proto.upper())
         await ws.close(4403)
+        return
+    if proto == "telnet":
+        from .telnet_ws import run_telnet
+        await run_telnet(ws, u, h, _ws_ip(ws))
         return
     await run_ssh(ws, u, h, _ws_ip(ws))
 
@@ -688,9 +694,9 @@ def _many(live: list, limit: int) -> list[tuple[str, int]]:
 def _session_mem(x) -> dict:
     """Server memory of one live session for its console tab: {"mem": bytes, "mem_note": how it was measured}."""
     from . import procmem
-    if x.protocol == "ssh":
+    if x.protocol in ("ssh", "telnet"):
         ring = len(getattr(x.handler, "ring", b"") or b"")
-        return {"mem": procmem.SSH_BASE + ring, "mem_note": "estimate: SSH runs inside the portal process"}
+        return {"mem": procmem.SSH_BASE + ring, "mem_note": f"estimate: {x.protocol.upper()} runs inside the portal process"}
     b = procmem.rss(x.mem_pid)
     note = "guacd connection process" if b else "guacd process not visible to the portal"
     if x.protocol == "winbox":

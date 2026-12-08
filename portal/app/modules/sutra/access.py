@@ -14,7 +14,8 @@ from ...models import SutraGrant, SutraHost, SutraHostGroup, User
 from ...rbac import user_permissions
 
 LEVELS = {"view": 1, "connect": 2, "manage": 3}
-PROTOCOLS = ("ssh", "rdp", "vnc", "winbox")
+PROTOCOLS = ("ssh", "telnet", "rdp", "vnc", "winbox")
+TERMINAL = ("ssh", "telnet")   # xterm.js console (ssh_ws / telnet_ws); the rest go through guacd
 
 
 def offers(host: SutraHost, protocol: str) -> bool:

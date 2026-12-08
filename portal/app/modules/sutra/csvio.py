@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ...models import SutraHost, SutraHostGroup, User
 
 COLUMNS = {
-    "hosts": ["name", "address", "protocol", "ssh_port", "rdp_port", "vnc_port", "winbox_port", "rdp_security", "description",
+    "hosts": ["name", "address", "protocol", "ssh_port", "rdp_port", "vnc_port", "winbox_port", "telnet_port", "rdp_security", "description",
               "groups"],
     "groups": ["name", "description", "hosts"],
 }
@@ -45,7 +45,7 @@ def _csv(rows: list[list], header: list[str]) -> str:
 def export_csv(kind: str, hosts: list[SutraHost], groups: list[SutraHostGroup]) -> str:
     if kind == "groups":
         return _csv([[g.name, g.description, ";".join(h.name for h in g.hosts)] for g in groups], COLUMNS["groups"])
-    return _csv([[h.name, h.address, h.protocol, h.ssh_port, h.rdp_port, h.vnc_port, h.winbox_port, h.rdp_security, h.description,
+    return _csv([[h.name, h.address, h.protocol, h.ssh_port, h.rdp_port, h.vnc_port, h.winbox_port, h.telnet_port, h.rdp_security, h.description,
                   ";".join(g.name for g in h.groups)] for h in hosts], COLUMNS["hosts"])
 
 
@@ -124,8 +124,8 @@ def import_csv(text: str, mode: str, user: User, db: Session, can_groups: bool) 
         try:
             if not valid_address(addr):
                 raise ValueError(f"invalid address '{addr}'")
-            if proto not in ("ssh", "rdp", "vnc", "winbox"):
-                raise ValueError(f"protocol must be ssh, rdp, vnc or winbox (got '{proto}')")
+            if proto not in ("ssh", "telnet", "rdp", "vnc", "winbox"):
+                raise ValueError(f"protocol must be ssh, telnet, rdp, vnc or winbox (got '{proto}')")
             sec = (r.get("rdp_security") or "any").lower()
             if sec not in SECURITY:
                 raise ValueError(f"rdp_security must be one of {', '.join(SECURITY)}")
@@ -151,6 +151,8 @@ def import_csv(text: str, mode: str, user: User, db: Session, can_groups: bool) 
         h.address, h.protocol, (h.ssh_port, h.rdp_port, h.vnc_port), h.rdp_security = addr, proto, ports[:3], sec
         if "winbox_port" in r or h.winbox_port is None or (proto == "winbox" and not h.winbox_port):  # older CSVs have no winbox_port: keep it
             h.winbox_port = ports[3]
+        if r.get("telnet_port", ""):   # 3.35.0, optional column (older CSVs: keep / default 23)
+            h.telnet_port = _port(r["telnet_port"], 23)
         h.description = r.get("description", "")[:255]
         if r.get("groups") and can_groups:
             for gn in _list(r["groups"]):

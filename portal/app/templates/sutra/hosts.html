@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% set proto_badge = {'ssh': 'text-bg-dark', 'rdp': 'text-bg-primary', 'vnc': 'text-bg-success', 'winbox': 'text-bg-danger'} %}
+{% set proto_badge = {'ssh': 'text-bg-dark', 'telnet': 'text-bg-secondary', 'rdp': 'text-bg-primary', 'vnc': 'text-bg-success', 'winbox': 'text-bg-danger'} %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-pc-display-horizontal"></i> Remote hosts</h1>
   <div class="d-flex flex-wrap gap-2">
@@ -21,15 +21,16 @@
   <div class="col-md-3"><label class="form-label small">Existing names</label><select name="mode" class="form-select form-select-sm"><option value="add">Skip (add new only)</option><option value="update">Update them</option></select></div>
   <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run</label></div></div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Import</button></div>
-  <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, winbox_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
+  <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, winbox_port, telnet_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
 </form></div></div>
 <div class="collapse {% if not hosts or prefill %}show{% endif %} mb-3" id="addHost"><div class="card card-body">
 <form method="post" action="/sutra/hosts" class="row g-2 align-items-end">{{ csrf_field() }}
   <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" placeholder="web-01" required maxlength="64" value="{{ prefill.name if prefill else '' }}"></div>
   <div class="col-md-3"><label class="form-label small">Address (IP or DNS)</label><input name="address" class="form-control form-control-sm" placeholder="10.0.0.11" required value="{{ prefill.address if prefill else '' }}"></div>
-  <div class="col-md-2"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm" id="addProto"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox (MikroTik)</option>{% endif %}</select></div>
+  <div class="col-md-2"><label class="form-label small">Default protocol</label><select name="protocol" class="form-select form-select-sm" id="addProto"><option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox (MikroTik)</option>{% endif %}</select></div>
   <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control form-control-sm" maxlength="255"></div>
   <div class="col-md-2"><label class="form-label small">SSH port</label><input name="ssh_port" type="number" min="1" max="65535" value="22" class="form-control form-control-sm"></div>
+  <div class="col-md-2"><label class="form-label small">Telnet port</label><input name="telnet_port" type="number" min="1" max="65535" value="23" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">RDP port</label><input name="rdp_port" type="number" min="1" max="65535" value="3389" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small">VNC port</label><input name="vnc_port" type="number" min="1" max="65535" value="5900" class="form-control form-control-sm"></div>
   <div class="col-md-2"><label class="form-label small" title="MikroTik routers: WinBox port (usually 8291). 0 = not a MikroTik, no WinBox button">WinBox port <span class="text-secondary">(0 = none)</span></label><input name="winbox_port" type="number" min="0" max="65535" value="0" class="form-control form-control-sm" id="addWinbox"></div>
@@ -55,7 +56,7 @@
     <option value="delete" data-confirm="Delete {n} host(s)? Their session history is kept.">Delete</option>{% endif %}
   </select>
   {% if can_groups and groups %}<select name="group_id" class="form-select form-select-sm w-auto" data-bulk-for="group_add group_remove">{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>{% endif %}
-  {% if can_add %}<select name="protocol" class="form-select form-select-sm w-auto" data-bulk-for="protocol"><option value="ssh">SSH</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox</option>{% endif %}</select>{% endif %}
+  {% if can_add %}<select name="protocol" class="form-select form-select-sm w-auto" data-bulk-for="protocol"><option value="ssh">SSH</option><option value="telnet">Telnet</option><option value="rdp">RDP</option><option value="vnc">VNC</option>{% if config.winbox_gateway %}<option value="winbox">WinBox</option>{% endif %}</select>{% endif %}
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>
 </form>{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="sutra-hosts" class="table mb-0 align-middle" id="sutraHosts" data-sortable{% if bulk_ok %} data-bulk="#sutraBulk"{% endif %}>
@@ -65,10 +66,10 @@
   {% if bulk_ok %}<td><input class="form-check-input bulk-sel" type="checkbox" value="{{ h.id }}" aria-label="Select {{ h.name }}"></td>{% endif %}
   <td data-sort="{{ h.name }}"><a class="fw-semibold" href="/sutra/hosts/{{ h.id }}">{{ h.name }}</a><div class="small text-secondary">{{ h.description }}</div></td>
   <td><code>{{ h.address }}</code></td>
-  <td data-sort="{{ h.protocol }}" data-facet="{{ prs|map('upper')|join('|') }}">{% for p in ['ssh','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
+  <td data-sort="{{ h.protocol }}" data-facet="{{ prs|map('upper')|join('|') }}">{% for p in ['ssh','telnet','rdp','vnc','winbox'] %}{% if p == h.protocol or p in prs %}<span class="badge {{ proto_badge[p] if p in prs else 'bg-body-secondary text-body border' }}" title="{{ 'port %s' % h.port_for(p) }}{{ ' (default)' if p == h.protocol else '' }}">{{ p|upper }}{% if p == h.protocol %} ★{% endif %}</span> {% endif %}{% endfor %}</td>
   <td data-sort="{{ h.groups|map(attribute='name')|sort|join(', ') }}" data-facet="{{ h.groups|map(attribute='name')|join('|') }}">{% for g in h.groups %}<span class="badge bg-body-secondary text-body border">{{ g.name }}</span> {% endfor %}</td>
   <td data-sort="{{ '%05d' % active.get(h.id, 0) }}" data-facet="{{ 'live session' if active.get(h.id) else 'no session' }}">{% if active.get(h.id) %}<span class="badge text-bg-success">{{ active[h.id] }} live</span>{% endif %}</td>
-  <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ {'ssh':'terminal','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> {{ p|upper }}</a> {% endfor %}</td>
+  <td class="text-end text-nowrap">{% for p in prs %}<a class="btn btn-sm {{ 'btn-baak' if p == h.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ h.id }}&protocol={{ p }}" title="Open a {{ p|upper }} session"><i class="bi bi-{{ {'ssh':'terminal','telnet':'terminal-dash','rdp':'windows','vnc':'display','winbox':'router'}[p] }}"></i> {{ p|upper }}</a> {% endfor %}</td>
 </tr>
 {% else %}<tr><td colspan="7" class="text-center text-secondary py-4">No hosts you can see yet.</td></tr>{% endfor %}
 </tbody></table></div></div>

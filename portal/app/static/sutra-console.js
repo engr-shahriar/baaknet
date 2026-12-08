@@ -13,7 +13,8 @@
   const wsBase = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
   const hostById = id => D.hosts.find(h => h.id === Number(id));
   const credById = id => D.creds.find(c => c.id === Number(id));
-  const PROTO_ICON = { ssh: 'terminal', rdp: 'windows', vnc: 'display', winbox: 'router' };
+  const TERMINAL = ['ssh', 'telnet'];  // xterm.js tabs (3.35.0 telnet); the rest are guacd displays
+  const PROTO_ICON = { ssh: 'terminal', telnet: 'terminal-dash', rdp: 'windows', vnc: 'display', winbox: 'router' };
   const GUAC_CODES = { 519: 'the remote-desktop gateway (guacd) is not reachable', 512: 'the remote-desktop gateway could not start the session',
     769: 'not signed in, or the one-time ticket expired: open the session again', 771: 'you may not open this session', 521: 'session closed',
     514: 'the host did not answer (timeout)', 515: 'the remote desktop closed the connection', 516: 'the remote desktop is busy or refused the login' };
@@ -68,7 +69,7 @@
     if (!h) { sf.protos.innerHTML = '<span class="small text-secondary">Choose a host</span>'; syncFields(); return; }
     h.protocols.forEach(p => sf.protos.insertAdjacentHTML('beforeend',
       `<label class="btn btn-sm btn-outline-secondary text-start sf-proto"><input type="radio" name="sfProto" value="${p}" class="form-check-input me-1">` +
-      `<i class="bi bi-${PROTO_ICON[p]}"></i> ${p === 'winbox' ? 'WinBox' : p.toUpperCase()}${p === h.protocol ? ' <span class="small opacity-75">(default)</span>' : ''}</label>`));
+      `<i class="bi bi-${PROTO_ICON[p]}"></i> ${p === 'winbox' ? 'WinBox' : p === 'telnet' ? 'Telnet' : p.toUpperCase()}${p === h.protocol ? ' <span class="small opacity-75">(default)</span>' : ''}</label>`));
     const pick = h.protocols.includes(was) ? was : (h.protocols.includes(h.protocol) ? h.protocol : h.protocols[0]);
     const r = sf.protos.querySelector(`input[value="${pick}"]`);
     if (r) r.checked = true;
@@ -78,6 +79,8 @@
   function syncFields() {
     const p = protocol(), c = credById(sf.cred.value);
     modalEl.querySelectorAll('.sf-ssh').forEach(e => e.classList.toggle('d-none', p !== 'ssh'));
+    modalEl.querySelectorAll('.sf-telnet').forEach(e => e.classList.toggle('d-none', p !== 'telnet'));
+    modalEl.querySelectorAll('.sf-term').forEach(e => e.classList.toggle('d-none', !TERMINAL.includes(p)));
     modalEl.querySelectorAll('.sf-rdp').forEach(e => e.classList.toggle('d-none', p !== 'rdp'));
     modalEl.querySelectorAll('.sf-typed').forEach(e => { if (c) e.classList.add('d-none'); });
     sf.protos.querySelectorAll('.sf-proto').forEach(l => l.classList.toggle('active', l.querySelector('input').checked));
@@ -131,7 +134,7 @@
       port: port && h.ports && +port !== h.ports[p] ? +port : 0 };
     sf.pass.value = sf.key.value = sf.passphrase.value = '';
     modal.hide();
-    (p === 'ssh' ? openSsh : openGuac)(opts);
+    (TERMINAL.includes(p) ? openSsh : openGuac)(opts);
   });
 
   // ------------------------------------------------------------------ tabs
@@ -229,7 +232,7 @@
       } catch (e) { sel.value = String(s.opts.idle || D.idle); alert(`Could not change the idle timeout: ${e.message}`); }
     });
   }
-  const reattach = o => (o.protocol === 'ssh' ? openSsh : openGuac)(o);
+  const reattach = o => (TERMINAL.includes(o.protocol) ? openSsh : openGuac)(o);
 
   // ------------------------------------------------------------------ SSH
   function openSsh(o) {
@@ -257,7 +260,7 @@
     s.onShow = () => { doFit(); term.focus(); };
     new ResizeObserver(() => doFit()).observe($('.sutra-term', s.pane));
 
-    const ws = new WebSocket(o.attach ? `${wsBase}/sutra/ws/ssh?attach=${encodeURIComponent(o.attach)}` : `${wsBase}/sutra/ws/ssh?host=${o.host.id}`);
+    const ws = new WebSocket(o.attach ? `${wsBase}/sutra/ws/ssh?attach=${encodeURIComponent(o.attach)}` : `${wsBase}/sutra/ws/ssh?host=${o.host.id}&proto=${o.protocol === 'telnet' ? 'telnet' : 'ssh'}`);
     ws.binaryType = 'arraybuffer';
     const send = m => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
     let ping = null, closedMsg = null;
@@ -277,7 +280,7 @@
           setState(s, 'live', 'connected'); s.prompting = false;
           o.sid = m.session;
           if (m.address) o.host = { ...o.host, address: m.address, name: m.host || o.host.name };
-          sb.textContent = `${m.login || o.username || (credById(o.cred) || {}).username || ''}@${o.host.address} · SSH · xterm-256color`;
+          sb.textContent = `${m.login || o.username || (credById(o.cred) || {}).username || ''}@${o.host.address} · ${o.protocol === 'telnet' ? 'Telnet (not encrypted)' : 'SSH'} · xterm-256color`;
           $('.sb-log', s.pane).innerHTML = m.log ? `<i class="bi bi-journal-text"></i> logging to ${esc(m.log)}` : '<span class="text-secondary">no session log</span>';
           idlePicker(s, $('.sb-idle-slot', s.pane));
           o.sftp = !!m.sftp;

@@ -33,8 +33,9 @@
     <div class="col-md-6"><label class="form-label small">Login</label>
       <select class="form-select form-select-sm" id="sfCred"><option value="0">Type user name and password…</option></select>
       <div class="form-text"><a href="/sutra/credentials" target="_blank">Manage my saved credentials</a> (private to you)</div></div>
-    <div class="col-md-6"><label class="form-label small">User name <span class="text-secondary sf-ssh">(optional for SSH)</span></label><input class="form-control form-control-sm" id="sfUser" autocomplete="off"></div>
+    <div class="col-md-6"><label class="form-label small">User name <span class="text-secondary sf-term">(optional for SSH / Telnet)</span></label><input class="form-control form-control-sm" id="sfUser" autocomplete="off"></div>
     <div class="col-12 small text-secondary sf-ssh sf-typed">SSH: leave user name and / or password empty and the terminal asks for them (<i>login as:</i>, <i>password:</i>), like PuTTY.</div>
+    <div class="col-12 small sf-telnet"><span class="text-warning-emphasis"><i class="bi bi-unlock"></i> Telnet is not encrypted</span>: everything, the password too, crosses the network in clear text. User name and password are optional: given (or from a saved login), the portal answers the host's <i>login:</i> / <i>Password:</i> prompts once; empty, you type them in the terminal.</div>
     <div class="col-md-6 sf-typed"><label class="form-label small">Password</label><input type="password" class="form-control form-control-sm" id="sfPass" autocomplete="new-password"></div>
     <div class="col-md-6 sf-typed sf-rdp"><label class="form-label small">Domain (RDP, optional)</label><input class="form-control form-control-sm" id="sfDomain"></div>
     <div class="col-md-12 sf-typed sf-ssh"><details><summary class="small">Use an SSH private key instead</summary>
@@ -43,7 +44,7 @@
     <div class="col-12 sf-ssh d-flex flex-wrap gap-3">
       <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="sfSftp" checked><label class="form-check-label small" for="sfSftp"><i class="bi bi-folder2-open"></i> SFTP file browser <span class="text-secondary">(opens collapsed at the right edge)</span></label></div>
     </div>
-    <div class="col-12 sf-ssh"><div class="border rounded px-2 py-1 d-flex align-items-center gap-2">
+    <div class="col-12 sf-term"><div class="border rounded px-2 py-1 d-flex align-items-center gap-2">
       <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" id="sfLog" {{ 'checked' if log_default }} {{ 'disabled' if log_force }}>
         <label class="form-check-label small fw-semibold" for="sfLog"><i class="bi bi-journal-text"></i> Record a session log for this session</label></div>
       <span class="small text-secondary ms-auto">{% if log_force %}Required by the administrator{% else %}Your choice, for this session only{% endif %}</span></div></div>

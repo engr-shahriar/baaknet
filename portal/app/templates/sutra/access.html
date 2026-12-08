@@ -45,7 +45,7 @@ Saved logins are never shared: each user's credentials stay private to that user
   <div class="col-md-6">{{ subject_picker() }}</div>
   <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm"><option value="all">on all remote hosts</option>{% for g in groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
   <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="connect">Connect</option><option value="view">View only</option><option value="manage">Connect + edit host</option></select></div>
-  <div class="col-md-6">{% for p in ['ssh','rdp','vnc','winbox'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="ap{{ p }}" checked><label class="form-check-label small" for="ap{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
+  <div class="col-md-6">{% for p in ['ssh','telnet','rdp','vnc','winbox'] %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="protocols[]" value="{{ p }}" id="ap{{ p }}" checked><label class="form-check-label small" for="ap{{ p }}">{{ p|upper }}</label></div>{% endfor %}</div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Add</button></div>
   <div class="col-12 form-text">Example: user group <i>NOC</i> → <b>connect</b>, SSH only, on group <i>Core routers</i>. User <i>vendor@partner.com</i> → <b>connect</b>, RDP only, on host <i>billing-win</i>.</div>
 </form></div>
