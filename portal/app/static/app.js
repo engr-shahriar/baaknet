@@ -164,20 +164,10 @@ document.querySelectorAll('[data-sp-append]').forEach(btn => btn.addEventListene
   ta.value = lines.join('\n'); sel.value = ''; sel.dispatchEvent(new Event('change'));
 }));
 
-// Sidebar module sections: folded by default when the user has several (the server renders that, with the
-// section of the current page open). Sections the user opens stay open until the next login (sessionStorage).
-(function () {
-  let opened = [];
-  try { opened = JSON.parse(sessionStorage.getItem('navOpen') || '[]'); } catch (e) { opened = []; }
-  document.querySelectorAll('.sidebar-section').forEach(btn => {
-    const id = btn.getAttribute('aria-controls'), box = document.getElementById(id);
-    if (!box) return;
-    if (opened.includes(id) && !box.classList.contains('show')) { box.classList.add('show'); btn.classList.remove('collapsed'); btn.setAttribute('aria-expanded', 'true'); }
-    box.addEventListener('shown.bs.collapse', () => { if (!opened.includes(id)) opened.push(id); save(); });
-    box.addEventListener('hidden.bs.collapse', () => { opened = opened.filter(x => x !== id); save(); });
-  });
-  function save() { try { sessionStorage.setItem('navOpen', JSON.stringify(opened)); } catch (e) { /* private mode */ } }
-})();
+// Sidebar module sections (3.36.0): every page opens only the section of the current page (the server renders
+// that); sections opened by hand on the previous page fold again when the user moves to another page.
+// A user with a single module keeps it open (server side).
+try { sessionStorage.removeItem('navOpen'); } catch (e) { /* private mode / older versions' key */ }
 
 // Table search (3.16.0): <input data-table-filter="#tableId">.
 //  - several values: separate them with a comma, e.g. "web-01, web-02, 10.5.0." shows rows matching ANY of them;
