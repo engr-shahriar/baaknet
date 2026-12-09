@@ -70,6 +70,19 @@ def can_approve(user: User, req: ChangeRequest) -> bool:
     return any(subject_matches(s, user) for s in req.approvers)
 
 
+def is_approver(user: User | None) -> bool:
+    """3.37.0: may approve something in Baak Songjom: superadmin, ruddho.approvals.manage, or named as approver
+    (role, user group, email or domain) on any role."""
+    if user is None:
+        return False
+    if user.is_superadmin or "ruddho.approvals.manage" in user_permissions(user):
+        return True
+    from ...db import SessionLocal
+    from ...models import Role
+    with SessionLocal() as db:
+        return any(subject_matches(s, user) for r in db.scalars(select(Role)) for s in r.approvers)
+
+
 def approver_emails(db: Session, req: ChangeRequest) -> list[str]:
     out: set[str] = set()
     users = [u for u in db.scalars(select(User).where(User.is_active.is_(True)))]
@@ -218,6 +231,12 @@ def diff_text(host: Host) -> str:
     return "\n".join(d) if d else "(no difference in the iptables rules)"
 
 
+def _who_block(req: ChangeRequest, word: str, by: str, note: str = "") -> str:
+    """3.37.0: who requested and who decided, on top of every decision email."""
+    return (f"Requested by : {req.requested_by}  ({fmt_ts(req.submitted_at or req.created_at)})\n"
+            f"{word + ' by':13}: {by}  ({fmt_ts(req.decided_at)})\n" + (f"Note         : {note}\n" if note else "") + "\n")
+
+
 def submit(db: Session, req: ChangeRequest, by: str) -> list[str]:
     host = req.host
     req.status, req.submitted_at, req.updated_at = "pending", utcnow(), utcnow()
@@ -231,7 +250,7 @@ def submit(db: Session, req: ChangeRequest, by: str) -> list[str]:
             action=f"Approve or reject request #{req.id} with the button / link below (sign in first). "
                    f"Until then {host.name} keeps its current rules.",
             link=url, to=_people(db, req), desired=build_desired(host), mutable=False,   # 3.34.0: never muted
-            events=changes_block(req) + f"\n\nSubmitted by {by}. Approvers: "
+            events=f"Requested by : {req.requested_by}\nSubmitted by : {by}\n\n" + changes_block(req) + "\n\nApprovers: "
                    + ", ".join(f"{a['kind']}:{a['value']}" for a in req.approvers))
     audit(db, by, "approval.submit", host.name, f"request #{req.id} to {', '.join(to) or 'nobody'}",
           module="ruddho")
@@ -246,13 +265,13 @@ def approve(db: Session, req: ChangeRequest, user: User, note: str) -> None:
     host.held_desired_json = None
     host.desired_revision += 1
     host.last_change_by = f"{req.requested_by} (approved by {user.email})"
-    queue_host_mail(db, host, "info", f"APPROVED #{req.id}: {summary(req)} on {host.name}", actor=user.email,
+    queue_host_mail(db, host, "info", f"APPROVED #{req.id}: {summary(req)} on {host.name} (requested by {req.requested_by}, "
+                    f"approved by {user.email})", actor=f"requested by {req.requested_by}, approved by {user.email}",
                     action="None. The agent applies the approved rules on its next poll (about 15 s).",
                     link=f"{config.public_url}/ruddho/approvals/{req.id}", to=_people(db, req, alerts=True),
                     desired=build_desired(host),
-                    events=changes_block(req) + f"\n\nRequested by {req.requested_by}, approved by {user.email}"
-                           + (f"\nNote: {note}" if note else ""))
-    notify(db, [req.requested_by, user.email], "success", f"Approved #{req.id}: {summary(req)} on {host.name}",
+                    events=_who_block(req, "Approved", user.email, note) + changes_block(req))
+    notify(db, [req.requested_by, user.email], "success", f"Approved #{req.id}: {summary(req)} on {host.name} (requested by {req.requested_by}, approved by {user.email})",
            note, f"/ruddho/approvals/{req.id}", module="ruddho")
 
 
@@ -268,12 +287,12 @@ def reject(db: Session, req: ChangeRequest, user: User, note: str, status: str =
     host.last_change_by = f"{req.requested_by} ({status} by {user.email})"
     if req.actions and user.email != "worker (automatic)":
         word = "REJECTED" if status == "rejected" else "DISCARDED"
-        queue_host_mail(db, host, "info", f"{word} #{req.id}: {summary(req)} on {host.name}", actor=user.email,
+        queue_host_mail(db, host, "info", f"{word} #{req.id}: {summary(req)} on {host.name} (requested by {req.requested_by}, "
+                        f"{status} by {user.email})", actor=f"requested by {req.requested_by}, {status} by {user.email}",
                         action=f"None. {host.name} was put back as it was before the request.",
                         link=f"{config.public_url}/ruddho/approvals/{req.id}", to=_people(db, req),
                         desired=build_desired(host),
-                        events=changes_block(req) + f"\n\nRequested by {req.requested_by}, {status} by {user.email}"
-                               + (f"\nNote: {note}" if note else ""))
+                        events=_who_block(req, status.capitalize(), user.email, note) + changes_block(req))
         notify(db, [req.requested_by], "warning", f"{word.capitalize()} #{req.id}: {summary(req)} on {host.name}",
                note, f"/ruddho/approvals/{req.id}", module="ruddho")
 
@@ -306,7 +325,8 @@ def _req(db: Session, rid: int, user: User) -> tuple[ChangeRequest, Access]:
     acc = Access(user, db)
     if req is None or req.host is None:
         raise PermissionDenied("Change request not found.")
-    if not (can_approve(user, req) or acc.can_view_host(req.host) or req.requested_by == user.email):
+    if not (can_approve(user, req) or req.requested_by.lower() == user.email.lower()
+            or (acc.can_apply_any(req.host) and req.status == "draft")):   # 3.37.0: approvers + requester (+ co-editors of a draft)
         raise PermissionDenied("You may not see this change request.")
     return req, acc
 
@@ -314,15 +334,23 @@ def _req(db: Session, rid: int, user: User) -> tuple[ChangeRequest, Access]:
 @router.get("/approvals")
 def approvals_page(request: Request, show: str = "open", user: User = Depends(current_user),
                    db: Session = Depends(get_db)):
-    acc = Access(user, db)
+    """3.37.0: approvers see every request they may decide; anyone else only their own requests."""
+    from . import grant_requests as gr
+    from ...models import GrantRequest
+    approver = is_approver(user)
     q = select(ChangeRequest).order_by(ChangeRequest.id.desc())
     if show == "open":
         q = q.where(ChangeRequest.status.in_(OPEN))
     rows = [r for r in db.scalars(q.limit(300)) if r.host is not None
-            and (can_approve(user, r) or r.requested_by == user.email or acc.can_view_host(r.host))]
+            and (can_approve(user, r) or r.requested_by.lower() == user.email.lower())]
+    gq = select(GrantRequest).order_by(GrantRequest.id.desc())
+    if show == "open":
+        gq = gq.where(GrantRequest.status == "pending")
+    grows = [g for g in db.scalars(gq.limit(200)) if gr.can_decide(user, g) or g.requested_by.lower() == user.email.lower()]
     return render(request, "ruddho/approvals.html", {
         "rows": rows, "show": show, "mine_to_approve": [r for r in rows if r.status == "pending" and can_approve(user, r)],
-        "can_approve": {r.id: can_approve(user, r) for r in rows}})
+        "can_approve": {r.id: can_approve(user, r) for r in rows}, "approver": approver,
+        "grows": grows, "grant_can": {g.id: gr.can_decide(user, g) for g in grows}, "grant_text": lambda v: gr.text(db, v)})
 
 
 @router.get("/approvals/{rid}")

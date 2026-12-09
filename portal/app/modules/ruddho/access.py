@@ -41,6 +41,8 @@ class Access:
         return self._group_hosts[gid]
 
     def _covers_host(self, g: AccessGrant, host_id: int | None) -> bool:
+        if g.host_scope == "none":   # 3.37.0: no hosts (a grant on policies only)
+            return False
         if g.host_scope == "all":
             return True
         if host_id is None:
@@ -58,6 +60,8 @@ class Access:
         return self._group_profiles[gid]
 
     def _covers_profile(self, g: AccessGrant, profile_id: int | None) -> bool:
+        if g.profile_scope == "none":   # 3.37.0: no policies (a grant on hosts only)
+            return False
         if g.profile_scope == "all":
             return True
         if profile_id is None:
@@ -124,6 +128,8 @@ def describe(g: AccessGrant, db: Session) -> dict:
     elif g.host_scope == "host":
         h = db.get(Host, g.host_ref) if g.host_ref else None
         hosts = f"host {h.name}" if h else "host (deleted)"
+    elif g.host_scope == "none":
+        hosts = "no hosts"
     else:
         hosts = "all hosts"
     if g.profile_scope == "profile":
@@ -132,6 +138,8 @@ def describe(g: AccessGrant, db: Session) -> dict:
     elif g.profile_scope == "group":
         pg = db.get(PolicyGroup, g.profile_ref) if g.profile_ref else None
         profiles = f"policy group {pg.name}" if pg else "policy group (deleted)"
+    elif g.profile_scope == "none":
+        profiles = "no policies"
     else:
         profiles = "all policies"
     return {"hosts": hosts, "profiles": profiles}

@@ -4,16 +4,16 @@
   <h1 class="h4 mb-0">User groups</h1>
   <button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#gNew"><i class="bi bi-plus-lg"></i> New user group</button>
 </div>
-<p class="text-secondary small">Put users in groups (like host groups for hosts). A group can carry a <b>role</b>: every member gets that role's permissions on top of their own role. On host, host group and profile pages, in profile editors and in role approvers you can then pick <b>User group: <i>name</i></b> instead of listing people one by one.</p>
+<p class="text-secondary small">Put users in groups (like host groups for hosts). A group can carry one or more <b>roles</b>: every member gets those roles''s permissions on top of their own role. On host, host group and profile pages, in profile editors and in role approvers you can then pick <b>User group: <i>name</i></b> instead of listing people one by one.</p>
 
 {% macro group_form(g=None) %}
 <form method="post" action="/admin/groups/save" class="row g-2">{{ csrf_field() }}
   {% if g %}<input type="hidden" name="group_id" value="{{ g.id }}">{% endif %}
   <div class="col-md-3"><label class="form-label small">Name</label><input name="name" class="form-control form-control-sm" required maxlength="64" value="{{ g.name if g else '' }}" placeholder="IPT-Team"></div>
   <div class="col-md-5"><label class="form-label small">Description</label><input name="description" class="form-control form-control-sm" maxlength="255" value="{{ g.description if g else '' }}"></div>
-  <div class="col-md-4"><label class="form-label small">Role for members</label>
-    <select name="role_id" class="form-select form-select-sm"><option value="">(none: the group is only used in grants)</option>
-    {% for r in roles %}<option value="{{ r.id }}" {% if g and g.role_id == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Roles for members <span class="text-secondary">(none: the group is only used in grants)</span></label>
+    <input type="hidden" name="role_ids[]" value="">
+    <div class="border rounded px-2 py-1" style="max-height:9em;overflow:auto">{% for r in roles %}<div class="form-check"><input class="form-check-input" type="checkbox" name="role_ids[]" value="{{ r.id }}" id="gr{{ g.id if g else 'n' }}_{{ r.id }}" {% if g and r in g.roles %}checked{% endif %}><label class="form-check-label small" for="gr{{ g.id if g else 'n' }}_{{ r.id }}">{{ r.name }}</label></div>{% endfor %}</div></div>
   <div class="col-md-8"><label class="form-label small">Members <span class="text-secondary">(Ctrl / Shift to pick several)</span></label>
     <input type="hidden" name="members[]" value="">
     <select name="members[]" multiple class="form-select form-select-sm" size="{{ [users|length, 6]|min if users else 2 }}">
@@ -28,7 +28,7 @@
 {% for g in groups %}
 <div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">
   <span><i class="bi bi-people"></i> <b>{{ g.name }}</b> <span class="text-secondary small">{{ g.description }}</span>
-  {% if g.role %}<span class="badge text-bg-primary ms-1">role: {{ g.role.name }}</span>{% endif %}
+  {% for r in g.roles %}<span class="badge text-bg-primary ms-1">role: {{ r.name }}</span>{% endfor %}
   <span class="badge bg-body-secondary text-body border">{{ g.members|length }} member(s)</span></span>
   <span class="text-nowrap"><button class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#g{{ g.id }}"><i class="bi bi-pencil"></i> Edit</button>
   {{ post_button('/admin/groups/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Delete user group ' ~ g.name ~ '? Grants and profile-editor entries naming it are removed too.', 'trash') }}</span></div>

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_subject_picker.html" import subject_picker %}
+{% from "ruddho/_grant_edit.html" import edit_button, pending_rows %}
 {% from "ruddho/_csv_tools.html" import csv_menu, csv_import_modal, csv_report with context %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-2">
@@ -76,28 +77,32 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
 <tr><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
 <td class="small">{{ d.hosts }}</td><td class="small">{{ d.profiles }}</td>
-<td class="text-end">{{ post_button('/ruddho/access/grants/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Remove this access grant?', 'trash') }}</td></tr>
-{% else %}<tr><td colspan="5" class="text-secondary p-3">No scoped grants. Access comes from roles only.</td></tr>{% endfor %}
+<td class="text-end text-nowrap">{{ edit_button(g, 'grantForm') }} {{ post_button('/ruddho/access/grants/%d/delete' % g.id, '', 'btn-outline-danger btn-sm', 'Remove this access grant? (needs approval unless you are a superadmin)', 'trash') }}</td></tr>
+{% else %}{% if not pending %}<tr><td colspan="5" class="text-secondary p-3">No scoped grants. Access comes from roles only.</td></tr>{% endif %}{% endfor %}
+{{ pending_rows(pending, 5, grant_text) }}
 </tbody></table></div>
-<form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2" id="grantForm">{{ csrf_field() }}
-  <div class="fw-semibold small">New grant</div>
+<form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2" id="grantForm" data-grant-form>{{ csrf_field() }}
+  <input type="hidden" name="grant_id" value="">
+  <div class="fw-semibold small" data-grant-new>New grant</div>
+  <div class="fw-semibold small d-none" data-grant-editing>Editing a grant <button type="button" class="btn btn-link btn-sm p-0" data-grant-cancel>cancel</button></div>
   <div class="col-md-12"><label class="form-label small">Who</label>{{ subject_picker() }}</div>
-  <div class="col-md-4"><label class="form-label small">Hosts</label>
-    <select name="host_scope" class="form-select"><option value="all">All hosts</option><option value="group">A host group</option><option value="host">One host</option></select></div>
-  <div class="col-md-4"><label class="form-label small">Host group</label>
-    <select name="group_id" class="form-select"><option value="">-</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-4"><label class="form-label small">Host</label>
-    <select name="host_id" class="form-select"><option value="">-</option>{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-4"><label class="form-label small">Policies</label>
-    <select name="profile_scope" class="form-select"><option value="all">All policies</option><option value="group">A policy group</option><option value="profile">One policy</option></select></div>
-  <div class="col-md-4"><label class="form-label small">Policy group</label>
-    <select name="pgroup_id" class="form-select"><option value="">-</option>{% for g in pgroups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-4"><label class="form-label small">Policy</label>
-    <select name="profile_id" class="form-select"><option value="">-</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-4"><label class="form-label small">Level</label>
+  <div class="col-md-4"><label class="form-label small">Hosts <span class="text-secondary">(- = none)</span></label>
+    <select name="host_choice" class="form-select">
+      <option value="">- none</option><option value="all">All hosts</option>
+      {% if groups %}<optgroup label="Host groups">{% for g in groups %}<option value="g{{ g.id }}">Group: {{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if hosts %}<optgroup label="One host">{% for h in hosts %}<option value="h{{ h.id }}">{{ h.name }}</option>{% endfor %}</optgroup>{% endif %}
+    </select></div>
+  <div class="col-md-4"><label class="form-label small">Policies <span class="text-secondary">(- = none)</span></label>
+    <select name="profile_choice" class="form-select">
+      <option value="">- none</option><option value="all">All policies</option>
+      {% if pgroups %}<optgroup label="Policy groups">{% for g in pgroups %}<option value="pg{{ g.id }}">Policy group: {{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if profiles %}<optgroup label="One policy">{% for p in profiles %}<option value="p{{ p.id }}">{{ p.name }}</option>{% endfor %}</optgroup>{% endif %}
+    </select></div>
+<div class="col-md-4"><label class="form-label small">Level</label>
     <select name="level" class="form-select"><option value="view">View</option><option value="apply" selected>Apply (apply / remove / enable / disable / push)</option><option value="edit">Edit rules + apply</option></select></div>
   <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh"><label class="form-check-label small" for="mh">Also manage these hosts (name/IP, baseline, re-enroll). Adding and deleting hosts still needs the role permission <code>ruddho.hosts.manage</code>.</label></div></div>
-  <div class="col-12"><button class="btn btn-baak">Add grant</button></div>
+  <div class="col-12"><button class="btn btn-baak" data-grant-submit>Add grant</button>
+    <span class="small text-secondary ms-2">Blank (<b>-</b>) means none, not all: pick <b>All hosts</b> / <b>All policies</b> for everything. Adding, changing or removing a grant waits for approval (Baak Songjom &rarr; Approvals) unless you are a superadmin.</span></div>
 </form></div>
 <div class="small text-secondary">A grant on a policy group covers the policies in the group at the time of each check: add a policy to the group and the people in the grant get it at once; take it out and they lose it.
 A user gets the union of their role and every grant that matches their email, their email domain, their role or their user groups (and the roles those groups carry).

@@ -94,10 +94,12 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
             "created_at": _ts(u.created_at), **({"password_hash": u.password_hash} if secrets else {}),
         } for u in db.scalars(select(User).order_by(User.email)) if not u.email.endswith("@local")]
         out["user_groups"] = [{"name": g.name, "description": g.description, "role": g.role.name if g.role else None,
+                               "extra_roles": [r.name for r in g.extra_roles],
                                "members": [m.email for m in g.members]}
                               for g in db.scalars(select(UserGroup).order_by(UserGroup.name))]
     if "allowlist" in sections:
         out["allowlist"] = [{"kind": a.kind, "value": a.value, "role": a.default_role.name if a.default_role else None,
+                             "group": a.default_group.name if a.default_group else None, "no_role": bool(a.no_role),
                              "created_by": a.created_by} for a in db.scalars(select(AccessRule))]
     if "profiles" in sections:
         out["profiles"] = [{
@@ -368,6 +370,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 gu += 1
             grp.description = str(r.get("description") or "")[:255]
             grp.role_id = rmap[r["role"]].id if r.get("role") in rmap else None
+            grp.extra_roles = [rmap[n] for n in r.get("extra_roles") or [] if n in rmap]
             emails = {str(e).lower() for e in r.get("members") or []}
             grp.members = [x for x in db.scalars(select(User)) if x.email.lower() in emails]
         db.flush()
@@ -389,6 +392,10 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
             else:
                 u += 1
             row.default_role_id = rmap[r["role"]].id if r.get("role") in rmap else None
+            row.no_role = bool(r.get("no_role"))
+            if r.get("group"):   # 3.37.0
+                grp = db.scalar(select(UserGroup).where(UserGroup.name == r["group"]))
+                row.default_group_id = grp.id if grp else None
         db.flush()
         rep.add("allowlist", c, u, d)
 

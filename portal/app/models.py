@@ -81,8 +81,9 @@ class User(Base):
             if all(r.id != x.id for x in out):
                 out.append(r)
         for g in self.groups:
-            if g.role is not None and all(g.role.id != r.id for r in out):
-                out.append(g.role)
+            for gr in g.roles:
+                if all(gr.id != r.id for r in out):
+                    out.append(gr)
         return out
 
     @property
@@ -122,6 +123,13 @@ user_group_members = Table(
 )
 
 
+user_group_roles = Table(   # 3.37.0: a user group may carry several roles
+    "user_group_roles", Base.metadata,
+    Column("group_id", ForeignKey("user_groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class UserGroup(Base):
     """A named set of users. Grants, approvers and profile editors can name a group (kind "group"), and a
     group can carry a role whose permissions every member gets on top of their own role."""
@@ -131,8 +139,15 @@ class UserGroup(Base):
     description: Mapped[str] = mapped_column(String(255), default="")
     role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="joined")
+    extra_roles: Mapped[list[Role]] = relationship(secondary=user_group_roles, lazy="selectin", order_by="Role.name")
     members: Mapped[list[User]] = relationship(secondary=user_group_members, back_populates="groups",
                                                order_by="User.email")
+
+    @property
+    def roles(self) -> list[Role]:
+        """All roles the group gives its members: role_id first, then the extra roles (3.37.0)."""
+        out = [self.role] if self.role else []
+        return out + [r for r in self.extra_roles if all(r.id != x.id for x in out)]
 
 
 class AccessRule(Base):
@@ -143,6 +158,11 @@ class AccessRule(Base):
     value: Mapped[str] = mapped_column(String(255))
     default_role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
     default_role: Mapped[Role | None] = relationship(lazy="joined")
+    # 3.37.0: new users join this user group on first login (required for new entries); the role is optional
+    # (no_role = no own role, only the group's roles; otherwise NULL role = the Settings default role)
+    default_group_id: Mapped[int | None] = mapped_column(ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True)
+    default_group: Mapped["UserGroup | None"] = relationship(lazy="joined")
+    no_role: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("kind", "value"),)
@@ -264,14 +284,55 @@ class AccessGrant(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     subject_kind: Mapped[str] = mapped_column(String(16))       # role | email | domain
     subject_value: Mapped[str] = mapped_column(String(255))
-    host_scope: Mapped[str] = mapped_column(String(8), default="all")     # all | group | host
+    host_scope: Mapped[str] = mapped_column(String(8), default="all")     # all | group | host | none (3.37.0)
     host_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    profile_scope: Mapped[str] = mapped_column(String(8), default="all")  # all | profile | group (3.31.0: policy group)
+    profile_scope: Mapped[str] = mapped_column(String(8), default="all")  # all | profile | group (3.31.0: policy group) | none (3.37.0)
     profile_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
     level: Mapped[str] = mapped_column(String(8), default="view")         # view | apply | edit
     manage_host: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GrantRequest(Base):
+    """3.37.0: a change of a Baak Songjom access grant (add / edit / delete) waiting for approval.
+    values_json = the grant as requested (AccessGrant columns), before_json = the grant before (edit / delete)."""
+    __tablename__ = "br_grant_requests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action: Mapped[str] = mapped_column(String(8), default="add")          # add | edit | delete
+    grant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    values_json: Mapped[str] = mapped_column(Text, default="{}")
+    before_json: Mapped[str] = mapped_column(Text, default="{}")
+    what: Mapped[str] = mapped_column(String(255), default="")              # readable summary
+    return_to: Mapped[str] = mapped_column(String(255), default="/ruddho/access")
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)   # pending | approved | rejected | cancelled
+    requested_by: Mapped[str] = mapped_column(String(255), default="")
+    approvers_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[str] = mapped_column(String(255), default="")
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+
+    @property
+    def values(self) -> dict:
+        try:
+            return json.loads(self.values_json or "{}")
+        except ValueError:
+            return {}
+
+    @property
+    def before(self) -> dict:
+        try:
+            return json.loads(self.before_json or "{}")
+        except ValueError:
+            return {}
+
+    @property
+    def approvers(self) -> list[dict]:
+        try:
+            return json.loads(self.approvers_json or "[]")
+        except ValueError:
+            return []
 
 
 class Host(Base):

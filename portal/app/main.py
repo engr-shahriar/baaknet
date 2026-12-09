@@ -54,6 +54,8 @@ if "ruddho" in config.installed_modules:
     app.include_router(ruddho_global_baseline.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_agent_api.router)
     app.include_router(ruddho_approvals.router, dependencies=_gate("ruddho"))
+    from .modules.ruddho import grant_requests as ruddho_grant_requests
+    app.include_router(ruddho_grant_requests.router, dependencies=_gate("ruddho"))
 
     def _ruddho_scoped(user) -> set[str]:
         from .models import AccessGrant
@@ -63,11 +65,17 @@ if "ruddho" in config.installed_modules:
             return {"ruddho.scoped"} if any(grant_matches_user(g, user) for g in db.scalars(_select(AccessGrant))) else set()
 
     NAV_PERM_HOOKS.append(_ruddho_scoped)
+
+    def _ruddho_approver(user) -> set[str]:   # 3.37.0: the Approvals menu only for approvers
+        from .modules.ruddho.approvals import is_approver
+        return {"ruddho.approver"} if is_approver(user) else set()
+
+    NAV_PERM_HOOKS.append(_ruddho_approver)
     NAV.extend([
         {"section": "ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
         {"section": "ruddho", "label": "Whitelist policies", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
-        {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.hosts.view", "ruddho.scoped", "ruddho.approvals.manage"], "icon": "check2-square"},
+        {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.approver"], "icon": "check2-square"},
         {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
         {"section": "ruddho", "label": "Global baseline", "url": "/ruddho/baseline", "perm_any": ["ruddho.baseline.global", "ruddho.hosts.view", "ruddho.baseline.override"], "icon": "bricks"},
         {"section": "ruddho", "label": "Host groups & access", "url": "/ruddho/access", "perm": "ruddho.access.manage", "icon": "diagram-2"},
@@ -94,9 +102,15 @@ if "boraddo" in config.installed_modules:
     app.include_router(boraddo_routes.router, dependencies=_gate("boraddo"))
     from .modules.boraddo import api_routes as boraddo_api_routes
     app.include_router(boraddo_api_routes.router, dependencies=_gate("boraddo"))
+    def _boraddo_approver(user) -> set[str]:   # 3.37.0: Change requests menu only for approvers
+        from .modules.boraddo.changes import is_approver
+        with SessionLocal() as db:
+            return {"boraddo.approver"} if is_approver(db, user) else set()
+
+    NAV_PERM_HOOKS.append(_boraddo_approver)
     NAV.extend([
         {"section": "boraddo", "label": "Search & book", "url": "/boraddo", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "search"},
-        {"section": "boraddo", "label": "Change requests", "url": "/boraddo/requests", "perm_any": ["boraddo.view", "boraddo.approve"], "icon": "check2-square"},
+        {"section": "boraddo", "label": "Change requests", "url": "/boraddo/requests", "perm_any": ["boraddo.approver"], "icon": "check2-square"},
         {"section": "boraddo", "label": "Import / export CSV", "url": "/boraddo/transfer", "perm_any": ["boraddo.view", "boraddo.import"], "icon": "filetype-csv"},
         {"section": "boraddo", "label": "Prefixes & approvers", "url": "/boraddo/settings", "perm": "boraddo.settings", "icon": "sliders"},
         {"section": "boraddo", "label": "API sources", "url": "/boraddo/api", "perm": "boraddo.settings", "icon": "cloud-download"},

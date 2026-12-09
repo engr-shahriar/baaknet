@@ -5,11 +5,11 @@
   <h1 class="h4 mb-0"><i class="bi bi-check2-square"></i> Number change requests</h1>
   <a class="btn btn-baak btn-sm" href="/boraddo"><i class="bi bi-search"></i> Search &amp; book</a>
 </div>
-<ul class="nav nav-tabs mb-3">
+{% if not approver %}<p class="small text-secondary">Your own requests. Approvers see every request here.</p>{% else %}<ul class="nav nav-tabs mb-3">
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'pending' }}" href="?tab=pending">Pending {% if pending %}<span class="badge text-bg-danger">{{ pending }}</span>{% endif %}</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'mine' }}" href="?tab=mine">My requests</a></li>
   <li class="nav-item"><a class="nav-link {{ 'active' if tab == 'all' }}" href="?tab=all">All</a></li>
-</ul>
+</ul>{% endif %}
 {% if approver and tab == 'pending' and pending %}<div class="small text-secondary mb-2"><i class="bi bi-person-check"></i> You are an approver: open a request to check, edit and approve or reject it.</div>{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="boraddo-requests" data-sortable class="table mb-0 align-middle">
 <thead><tr><th>#</th><th>Requested</th><th>By</th><th>Numbers</th><th>Change</th><th>Status</th><th></th></tr></thead><tbody>

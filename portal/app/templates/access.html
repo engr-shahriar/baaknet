@@ -8,16 +8,27 @@
   <div class="col-md-2"><label class="form-label small">Type</label>
     <select name="kind" class="form-select"><option value="email">Email</option><option value="domain">Domain</option></select></div>
   <div class="col-md-4"><label class="form-label small">Email or domain</label><input name="value" class="form-control" placeholder="user@example.com or example.com" required></div>
-  <div class="col-md-3"><label class="form-label small">Role on first login</label>
-    <select name="role_id" class="form-select"><option value="">Default (Settings)</option>{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
-  <div class="col-md-3"><button class="btn btn-baak w-100"><i class="bi bi-plus-lg"></i> Allow</button></div>
+  <div class="col-md-3"><label class="form-label small">Group on first login <span class="text-danger">*</span></label>
+    <select name="group_id" class="form-select" required><option value="">Choose a user group…</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.name }}{% if g.roles %} (roles: {{ g.roles|map(attribute='name')|join(', ') }}){% endif %}</option>{% endfor %}</select>
+    {% if not groups %}<div class="form-text text-danger">No user groups yet: <a href="/admin/groups">create one</a> first.</div>{% endif %}</div>
+  <div class="col-md-3"><label class="form-label small">Role on first login <span class="text-secondary">(optional)</span></label>
+    <select name="role_id" class="form-select"><option value="">None (only the group's roles)</option><option value="default">Default role ({{ default_role or '-' }}, Settings)</option>{% for r in roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-12"><button class="btn btn-baak"><i class="bi bi-plus-lg"></i> Allow</button></div>
 </form></div></div>
 <div class="card"><table data-columns="admin-login-access" data-sortable class="table mb-0 align-middle">
-<thead><tr><th>Type</th><th>Value</th><th>Initial role</th><th>Added by</th><th></th></tr></thead><tbody>
-{% for e in superadmins %}<tr class="table-warning"><td>superadmin</td><td>{{ e }}</td><td>superadmin</td><td>.env (BAAKNET_SUPERADMIN_EMAILS)</td><td></td></tr>{% endfor %}
+<thead><tr><th>Type</th><th>Value</th><th>Group on first login</th><th>Role on first login</th><th>Added by</th><th></th></tr></thead><tbody>
+{% for e in superadmins %}<tr class="table-warning"><td>superadmin</td><td>{{ e }}</td><td>-</td><td>superadmin</td><td>.env (BAAKNET_SUPERADMIN_EMAILS)</td><td></td></tr>{% endfor %}
 {% for r in rules %}
-<tr><td>{{ r.kind }}</td><td><code>{{ r.value }}</code></td><td>{{ r.default_role.name if r.default_role else 'default' }}</td><td class="small">{{ r.created_by }}<br>{{ r.created_at|ts }}</td>
-<td class="text-end">{{ post_button('/admin/access/%d/delete' % r.id, 'Remove', 'btn-outline-danger btn-sm', 'Remove this entry?') }}</td></tr>
-{% else %}<tr><td colspan="5" class="text-center text-secondary py-3">No entries yet.</td></tr>{% endfor %}
+<tr><td>{{ r.kind }}</td><td><code>{{ r.value }}</code></td>
+<td>{% if r.default_group %}{{ r.default_group.name }}{% else %}<span class="text-danger small">not set</span>{% endif %}</td>
+<td>{{ r.default_role.name if r.default_role else ('none' if r.no_role else 'default (' ~ (default_role or '-') ~ ')') }}</td>
+<td class="small">{{ r.created_by }}<br>{{ r.created_at|ts }}</td>
+<td class="text-end text-nowrap"><button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#ar{{ r.id }}"><i class="bi bi-pencil"></i></button>
+  {{ post_button('/admin/access/%d/delete' % r.id, 'Remove', 'btn-outline-danger btn-sm', 'Remove this entry?') }}</td></tr>
+<tr class="collapse" id="ar{{ r.id }}"><td colspan="6"><form method="post" action="/admin/access/{{ r.id }}/edit" class="row g-2 align-items-end">{{ csrf_field() }}
+  <div class="col-md-4"><label class="form-label small">Group on first login <span class="text-danger">*</span></label><select name="group_id" class="form-select form-select-sm" required><option value="">Choose…</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == r.default_group_id }}>{{ g.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small">Role on first login</label><select name="role_id" class="form-select form-select-sm"><option value="" {{ 'selected' if r.no_role }}>None (only the group's roles)</option><option value="default" {{ 'selected' if not r.no_role and not r.default_role_id }}>Default role ({{ default_role or '-' }})</option>{% for ro in roles %}<option value="{{ ro.id }}" {{ 'selected' if ro.id == r.default_role_id }}>{{ ro.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm">Save</button></div></form></td></tr>
+{% else %}<tr><td colspan="6" class="text-center text-secondary py-3">No entries yet.</td></tr>{% endfor %}
 </tbody></table></div>
 {% endblock %}

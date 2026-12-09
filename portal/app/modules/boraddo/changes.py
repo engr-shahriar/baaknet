@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import audit, get_bool, get_int, get_setting, notify, queue_email, subject_matches_user
+from ...core import audit, fmt_ts, get_bool, get_int, get_setting, notify, queue_email, subject_matches_user
 from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, BoraddoRequestMessage, User, utcnow
 from ...rbac import user_permissions
 from .pool import (FIELD_LABELS, FIELDS, STATUS_LABELS, PoolError, set_extra, locked, parse_date, prefix_of, prefixes, rows_for,
@@ -97,7 +97,10 @@ def _mail(db: Session, to: list[str], severity: str, subject: str, event: str, w
             "----------------------------------------\n"
             f"Request  : #{req.id} ({'CSV import' if req.source == 'import' else 'change'}), {req.status}\n"
             f"Severity : {severity}\n"
-            f"Requester: {req.requested_by}\n"
+            f"Requested by: {req.requested_by} ({fmt_ts(req.created_at)})\n"
+            + (f"{'Approved' if req.status == 'approved' else 'Rejected' if req.status == 'rejected' else 'Decided'} by : "
+               f"{req.decided_by} ({fmt_ts(req.decided_at)})\n" if req.decided_by and req.status in ("approved", "rejected") else "")
+            + 
             f"Numbers  : {req.count} ({req.first_number} … {req.last_number})\n"
             + (f"Note     : {req.note}\n" if req.note else "")
             + "----------------------------------------\n\n"
@@ -270,11 +273,12 @@ def approve(db: Session, req: BoraddoRequest, user: User, fields: dict | None, n
              f"Approved : {fields_text(req.fields) or '-'}" if edited else "")
     if req.decision_note:
         extra = (extra + "\n" if extra else "") + f"Approver's note: {req.decision_note}"
-    title = f"Approved #{req.id}: {summary(req)}"
+    title = f"Approved #{req.id}: {summary(req)} (requested by {req.requested_by}, approved by {user.email})"
     for person in dict.fromkeys([req.requested_by, user.email]):  # each one individually
         notify(db, [person], "success", title, extra, f"/boraddo/requests/{req.id}", module="boraddo")
     _mail(db, list(dict.fromkeys([req.requested_by, user.email])), "INFO",
-          f"APPROVED: number request #{req.id}", f"Approved: {summary(req)}", user.email,
+          f"APPROVED: number request #{req.id} (requested by {req.requested_by}, approved by {user.email})",
+          f"Approved: {summary(req)} - requested by {req.requested_by}, approved by {user.email}", user.email,
           f"None. The {changed} changed number(s) are saved in Baak Boraddo.", req, extra)
     return changed
 
@@ -289,11 +293,12 @@ def reject(db: Session, req: BoraddoRequest, user: User, note: str, status: str 
     audit(db, user.email, f"boraddo.{'reject' if status == 'rejected' else 'cancel'}", f"#{req.id}", summary(req),
           module="boraddo")
     if status == "rejected":
-        title = f"Rejected #{req.id}: {summary(req)}"
+        title = f"Rejected #{req.id}: {summary(req)} (requested by {req.requested_by}, rejected by {user.email})"
         for person in dict.fromkeys([req.requested_by, user.email]):
             notify(db, [person], "warning", title, req.decision_note, f"/boraddo/requests/{req.id}", module="boraddo")
         _mail(db, list(dict.fromkeys([req.requested_by, user.email])), "WARNING",
-              f"REJECTED: number request #{req.id}", f"Rejected: {summary(req)}", user.email,
+              f"REJECTED: number request #{req.id} (requested by {req.requested_by}, rejected by {user.email})",
+              f"Rejected: {summary(req)} - requested by {req.requested_by}, rejected by {user.email}", user.email,
               "None. The numbers keep their status; they can be requested again.", req,
               f"Approver's note: {req.decision_note}" if req.decision_note else "")
 

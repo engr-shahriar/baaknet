@@ -108,6 +108,8 @@ def access_page(request: Request, user: User = Depends(require("access.manage"))
     return render(request, "access.html", {
         "rules": db.scalars(select(AccessRule).order_by(AccessRule.kind, AccessRule.value)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(),
+        "default_role": get_setting(db, "default_role"),
         "superadmins": config.superadmin_emails,
     })
 
@@ -128,11 +130,52 @@ async def access_add(request: Request, user: User = Depends(require("access.mana
     if db.scalar(select(AccessRule).where(AccessRule.kind == kind, AccessRule.value == value)):
         flash(request, "That entry already exists.", "warning")
         return back("/admin/access")
-    role_id = int(data["role_id"]) if data.get("role_id") else None
-    db.add(AccessRule(kind=kind, value=value, default_role_id=role_id, created_by=user.email))
-    audit(db, user.email, "access.add", f"{kind}:{value}", ip=client_ip(request))
+    try:
+        group_id, role_id, no_role = _allow_targets(db, data, user)
+    except ValueError as exc:
+        flash(request, str(exc), "danger")
+        return back("/admin/access")
+    db.add(AccessRule(kind=kind, value=value, default_role_id=role_id, default_group_id=group_id, no_role=no_role,
+                      created_by=user.email))
+    audit(db, user.email, "access.add", f"{kind}:{value}", f"group={group_id} role={'none' if no_role else role_id or 'default'}",
+          ip=client_ip(request))
     db.commit()
     flash(request, f"Allowed {kind} {value}.")
+    return back("/admin/access")
+
+
+def _allow_targets(db: Session, data: dict, user: User) -> tuple[int, int | None, bool]:
+    """3.37.0: (group id, role id, no role) of an allowlist entry. Group required; role "" = none,
+    "default" = the Settings default role, or a role id."""
+    gid = str(data.get("group_id", "") or "")
+    grp = db.get(UserGroup, int(gid)) if gid.isdigit() else None
+    if grp is None:
+        raise ValueError("Pick the user group new users join on first login (required). Create one under Administration -> User groups.")
+    rv = str(data.get("role_id", "") or "")
+    role = db.get(Role, int(rv)) if rv.isdigit() else None
+    for r in ([role] if role else []) + list(grp.roles):
+        if "access.manage" in r.permissions and not user.is_superadmin:
+            raise ValueError("Only a superadmin can give new users a role with the login allowlist permission.")
+    return grp.id, role.id if role else None, rv == ""
+
+
+@router.post("/admin/access/{rid}/edit")
+async def access_edit(rid: int, request: Request, user: User = Depends(require("access.manage")),
+                      db: Session = Depends(get_db)):
+    """3.37.0: change the group / role an allowlist entry gives on first login."""
+    data = await form_data(request)
+    row = db.get(AccessRule, rid)
+    if row is None:
+        return back("/admin/access")
+    try:
+        row.default_group_id, row.default_role_id, row.no_role = _allow_targets(db, data, user)
+    except ValueError as exc:
+        flash(request, str(exc), "danger")
+        return back("/admin/access")
+    audit(db, user.email, "access.edit", f"{row.kind}:{row.value}",
+          f"group={row.default_group_id} role={'none' if row.no_role else row.default_role_id or 'default'}", ip=client_ip(request))
+    db.commit()
+    flash(request, f"Saved {row.kind} {row.value}. It applies to users signing in for the first time from now on.")
     return back("/admin/access")
 
 
@@ -445,11 +488,15 @@ async def group_save(request: Request, user: User = Depends(require("users.manag
     if clash is not None and (grp is None or clash.id != grp.id):
         flash(request, f"A user group called '{name}' already exists.", "danger")
         return back("/admin/groups")
-    role_id = int(data["role_id"]) if str(data.get("role_id", "")).isdigit() else None
-    role = db.get(Role, role_id) if role_id else None
-    if role is not None and "access.manage" in role.permissions and not user.is_superadmin:
+    rids = data.get("role_ids[]", [])   # 3.37.0: several roles (older forms: role_id)
+    rids = [rids] if isinstance(rids, str) else list(rids)
+    if data.get("role_id"):
+        rids.insert(0, data.get("role_id"))
+    roles = [r for r in (db.get(Role, int(x)) for x in dict.fromkeys(str(x) for x in rids if str(x).isdigit())) if r]
+    if any("access.manage" in r.permissions for r in roles) and not user.is_superadmin:
         flash(request, "Only a superadmin can give a group a role with the login allowlist permission.", "danger")
         return back("/admin/groups")
+    role_id = roles[0].id if roles else None
     if grp is None:
         grp = UserGroup(name=name)
         db.add(grp)
@@ -459,6 +506,7 @@ async def group_save(request: Request, user: User = Depends(require("users.manag
         if grp.name != name:
             _rename_subject(db, "group", grp.name, name)
     grp.name, grp.description, grp.role_id = name, str(data.get("description", "")).strip()[:255], role_id
+    grp.extra_roles = roles[1:]
     ids = data.get("members[]", [])
     ids = {int(x) for x in (ids if isinstance(ids, list) else [ids]) if str(x).isdigit()}
     missing = []
@@ -473,7 +521,7 @@ async def group_save(request: Request, user: User = Depends(require("users.manag
     if "members[]" in data or ids:
         grp.members = [u for u in db.scalars(select(User)) if u.id in ids]
     db.flush()
-    audit(db, user.email, action, name, f"role={role.name if role else '-'} members="
+    audit(db, user.email, action, name, f"roles={', '.join(r.name for r in roles) or '-'} members="
           + ",".join(m.email for m in grp.members), ip=client_ip(request))
     db.commit()
     flash(request, f"User group '{name}' saved ({len(grp.members)} member(s)).")

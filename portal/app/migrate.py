@@ -9,6 +9,10 @@ from .db import Base, engine
 
 ADDED_COLUMNS = {
     # table: {column: DDL type + default}
+    "access_rules": {   # 3.37.0: group on first login, optional role
+        "default_group_id": "INTEGER NULL",
+        "no_role": "BOOLEAN NOT NULL DEFAULT 0",
+    },
     "email_outbox": {
         "html": "MEDIUMTEXT NULL",            # 3.22.0: an email's own HTML part
         "cc_addrs": "TEXT NULL",              # 3.23.0

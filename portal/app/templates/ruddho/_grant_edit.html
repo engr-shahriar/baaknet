@@ -1,0 +1,10 @@
+{# 3.37.0: helpers to edit an existing access grant in an add-grant form (static/app.js fills the form) #}
+{% macro host_choice(g) %}{{ {'all': 'all', 'none': ''}.get(g.host_scope, ('g' if g.host_scope == 'group' else 'h') ~ (g.host_ref or '')) }}{% endmacro %}
+{% macro profile_choice(g) %}{{ {'all': 'all', 'none': ''}.get(g.profile_scope, ('pg' if g.profile_scope == 'group' else 'p') ~ (g.profile_ref or '')) }}{% endmacro %}
+{% macro edit_button(g, form_id) %}<button type="button" class="btn btn-outline-primary btn-sm" title="Edit this grant (needs approval unless you are a superadmin)"
+  data-grant-edit="#{{ form_id }}" data-grant='{{ {"id": g.id, "subject": g.subject_kind ~ ":" ~ g.subject_value, "kind": g.subject_kind, "value": g.subject_value,
+  "host": host_choice(g)|trim, "policy": profile_choice(g)|trim, "level": g.level, "mh": true if g.manage_host else false}|tojson|forceescape }}'><i class="bi bi-pencil"></i></button>{% endmacro %}
+{% macro pending_rows(pending, colspan, grant_text) %}{% for p in pending %}
+<tr class="table-warning"><td colspan="{{ colspan }}" class="small"><i class="bi bi-hourglass-split"></i> Waiting for approval (G{{ p.id }}, by {{ p.requested_by }}):
+  {% if p.action == 'add' %}add {{ grant_text(p.values) }}{% elif p.action == 'delete' %}remove {{ grant_text(p.before) }}{% else %}change {{ grant_text(p.before) }} &rarr; {{ grant_text(p.values) }}{% endif %}
+  <a href="/ruddho/approvals#grants">open</a></td></tr>{% endfor %}{% endmacro %}

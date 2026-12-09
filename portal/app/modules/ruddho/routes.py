@@ -1551,7 +1551,13 @@ def access_page(request: Request, user: User = Depends(require("ruddho.access.ma
         "profiles": db.scalars(select(Profile).order_by(Profile.name)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "grants": [(g, describe(g, db)) for g in grants], **_csv_ctx(request),
+        "pending": _gr().pending(db), "grant_text": lambda v: _gr().text(db, v),
     })
+
+
+def _gr():
+    from . import grant_requests
+    return grant_requests
 
 
 def _ids(data, key) -> set[int]:
@@ -1603,76 +1609,84 @@ async def group_delete(gid: int, request: Request, user: User = Depends(require(
     return back("/ruddho/access")
 
 
+def _choice(data, choice_key: str, kinds: dict) -> tuple[str, int | None] | None:
+    """One side of a grant: (scope, ref) from a drop-down value: "" / "none" / "-" = none, "all", "<prefix><id>"
+    (compact cards send the fixed side as a hidden field of the same name). None = invalid."""
+    v = str(data.get(choice_key) or "").strip()
+    if v in ("", "none", "-"):
+        return "none", None
+    if v == "all":
+        return "all", None
+    for prefix, scope in sorted(kinds.items(), key=lambda kv: -len(kv[0])):   # "pg" before "p"
+        if prefix and v.startswith(prefix) and v[len(prefix):].isdigit():
+            return scope, int(v[len(prefix):])
+    if v.isdigit() and "" in kinds:   # compact host-page cards before 3.37.0: a bare policy id
+        return kinds[""], int(v)
+    return None
+
+
+def grant_values(db: Session, data) -> dict:
+    """3.37.0: the grant a form asks for. Blank hosts / policies = none (not all); "All" is its own choice."""
+    kind, value = parse_subject(data)
+    if not kind:
+        raise ValueError("Choose who the grant is for (role, user group, domain or user; Custom to type one).")
+    hs = _choice(data, "host_choice", {"g": "group", "h": "host"})
+    ps = _choice(data, "profile_choice", {"pg": "group", "p": "profile", "": "profile"})
+    if hs is None or ps is None:
+        raise ValueError("Pick the hosts and the policies of this grant again.")
+    (host_scope, host_ref), (profile_scope, profile_ref) = hs, ps
+    if host_scope == "group" and not db.get(HostGroup, host_ref or 0) or host_scope == "host" and not db.get(Host, host_ref or 0):
+        raise ValueError("That host / host group no longer exists.")
+    if profile_scope == "group" and not db.get(PolicyGroup, profile_ref or 0) \
+            or profile_scope == "profile" and not db.get(Profile, profile_ref or 0):
+        raise ValueError("That policy / policy group no longer exists.")
+    if host_scope == "none" and profile_scope == "none":
+        raise ValueError("Pick hosts, policies or both: a grant on no hosts and no policies gives nothing.")
+    level = data.get("level", "view")
+    level = level if level in ("view", "apply", "edit") else "view"
+    return {"subject_kind": kind, "subject_value": value, "host_scope": host_scope, "host_ref": host_ref,
+            "profile_scope": profile_scope, "profile_ref": profile_ref, "level": level,
+            "manage_host": data.get("manage_host") == "on" and host_scope != "none"}
+
+
 @router.post("/access/grants")
 async def grant_add(request: Request, user: User = Depends(require("ruddho.access.manage")),
                     db: Session = Depends(get_db)):
+    """Add a grant, or (grant_id given, 3.37.0) change one. Needs approval unless the user is a superadmin."""
+    from . import grant_requests as gr
     data = await form_data(request)
     ret = _return_to(data)
-    kind, value = parse_subject(data)
-    if not kind:
-        flash(request, "Choose who the grant is for (role, user group, domain or user; Custom to type one).", "danger")
+    gid = str(data.get("grant_id", "") or "")
+    g = db.get(AccessGrant, int(gid)) if gid.isdigit() else None
+    if gid and g is None:
+        flash(request, "That grant no longer exists.", "warning")
         return back(ret)
-    pc, hc = str(data.get("profile_choice", "")), str(data.get("host_choice", ""))
-    if pc:  # compact form on a host / group page
-        if pc[:2] == "pg" and pc[2:].isdigit():   # 3.31.0: a policy group
-            data["profile_scope"], data["pgroup_id"] = "group", pc[2:]
-        else:
-            data["profile_scope"], data["profile_id"] = ("all", "") if pc == "all" else ("profile", pc)
-    if hc:  # compact form on a profile page
-        data["host_scope"] = "all"
-        if hc[:1] == "g" and hc[1:].isdigit():
-            data["host_scope"], data["group_id"] = "group", hc[1:]
-        elif hc[:1] == "h" and hc[1:].isdigit():
-            data["host_scope"], data["host_id"] = "host", hc[1:]
-    host_scope, profile_scope = data.get("host_scope", "all"), data.get("profile_scope", "all")
-    host_ref = profile_ref = None
-    if host_scope == "group":
-        host_ref = int(data.get("group_id", 0) or 0) or None
-    elif host_scope == "host":
-        host_ref = int(data.get("host_id", 0) or 0) or None
-    else:
-        host_scope = "all"
-    if host_scope != "all" and host_ref is None:
-        flash(request, "Pick the host group or host for this grant.", "danger")
+    try:
+        values = grant_values(db, data)
+    except ValueError as exc:
+        flash(request, str(exc), "danger")
         return back(ret)
-    if profile_scope == "profile":
-        profile_ref = int(data.get("profile_id", 0) or 0) or None
-        if profile_ref is None:
-            flash(request, "Pick the policy for this grant.", "danger")
-            return back(ret)
-    elif profile_scope == "group":   # 3.31.0
-        ref = str(data.get("pgroup_id", "") or "")
-        profile_ref = int(ref) if ref.isdigit() and db.get(PolicyGroup, int(ref)) else None
-        if profile_ref is None:
-            flash(request, "Pick the policy group for this grant.", "danger")
-            return back(ret)
-    else:
-        profile_scope = "all"
-    level = data.get("level", "view")
-    level = level if level in ("view", "apply", "edit") else "view"
-    g = AccessGrant(subject_kind=kind, subject_value=value, host_scope=host_scope, host_ref=host_ref,
-                    profile_scope=profile_scope, profile_ref=profile_ref, level=level,
-                    manage_host=data.get("manage_host") == "on", created_by=user.email)
-    db.add(g)
-    d = describe(g, db)
-    log(db, request, user, "grant.add", f"{kind}:{value}", f"{level} on {d['hosts']} x {d['profiles']}"
-        + (" +manage host" if g.manage_host else ""))
+    if g is not None and gr.grant_dict(g) == values:
+        flash(request, "Nothing changed.", "info")
+        return back(ret)
+    msg, cat = gr.request_change(db, user, "edit" if g else "add", g, values, ret.split("#")[0], client_ip(request))
     db.commit()
-    flash(request, f"Access granted to {kind} {value}: {level} on {d['hosts']} / {d['profiles']}.")
+    flash(request, msg, cat)
     return back(ret)
 
 
 @router.post("/access/grants/{gid}/delete")
 async def grant_delete(gid: int, request: Request, user: User = Depends(require("ruddho.access.manage")),
                        db: Session = Depends(get_db)):
+    from . import grant_requests as gr
     data = await form_data(request)
+    ret = _return_to(data)
     g = db.get(AccessGrant, gid)
     if g:
-        log(db, request, user, "grant.delete", f"{g.subject_kind}:{g.subject_value}", g.level)
-        db.delete(g)
+        msg, cat = gr.request_change(db, user, "delete", g, None, ret.split("#")[0], client_ip(request))
         db.commit()
-        flash(request, "Access grant removed.")
-    return back(_return_to(data))
+        flash(request, msg, cat)
+    return back(ret)
 
 
 RETURN_RE = re.compile(r"^/ruddho/(access|hosts/\d+|profiles/\d+|groups/\d+|policy-groups/\d+)$")
@@ -1717,24 +1731,36 @@ def _grant_ctx(db: Session, acc: Access, host: Host | None = None, group: HostGr
             else:
                 continue
         rows.append((g, describe(g, db), own))
+    from . import grant_requests as gr
+
+    def mine(v: dict) -> bool:   # a grant (as a dict) shown on this card
+        if host is not None:
+            return v.get("host_scope") == "host" and v.get("host_ref") == host.id
+        if group is not None:
+            return v.get("host_scope") == "group" and v.get("host_ref") == group.id
+        if pgroup is not None:
+            return v.get("profile_scope") == "group" and v.get("profile_ref") == pgroup.id
+        return v.get("profile_scope") == "profile" and v.get("profile_ref") == profile.id
     ctx = {"grants": rows, "roles": db.scalars(select(Role).order_by(Role.name)).all(),
-           "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all()}
+           "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),
+           "pending": [r for r in gr.pending(db) if mine(r.values) or mine(r.before)],
+           "grant_text": lambda v: gr.text(db, v)}
     if host is not None:
         ctx.update(what=f"host {host.name}", short="this host", pick="profile", return_to=f"/ruddho/hosts/{host.id}",
-                   fixed={"host_scope": "host", "host_id": host.id},
+                   fixed={"host_choice": f"h{host.id}"},
                    profiles=db.scalars(select(Profile).order_by(Profile.name)).all())
     elif group is not None:
         ctx.update(what=f"group {group.name}", short="these hosts", pick="profile",
-                   return_to=f"/ruddho/groups/{group.id}", fixed={"host_scope": "group", "group_id": group.id},
+                   return_to=f"/ruddho/groups/{group.id}", fixed={"host_choice": f"g{group.id}"},
                    profiles=db.scalars(select(Profile).order_by(Profile.name)).all())
     elif pgroup is not None:
         ctx.update(what=f"policy group {pgroup.name}", short="", pick="host", return_to=f"/ruddho/policy-groups/{pgroup.id}",
-                   fixed={"profile_scope": "group", "pgroup_id": pgroup.id},
+                   fixed={"profile_choice": f"pg{pgroup.id}"},
                    hosts=db.scalars(select(Host).order_by(Host.name)).all(),
                    groups=db.scalars(select(HostGroup).order_by(HostGroup.name)).all())
     else:
         ctx.update(what=f"policy {profile.name}", short="", pick="host", return_to=f"/ruddho/profiles/{profile.id}",
-                   fixed={"profile_scope": "profile", "profile_id": profile.id},
+                   fixed={"profile_choice": f"p{profile.id}"},
                    hosts=db.scalars(select(Host).order_by(Host.name)).all(),
                    groups=db.scalars(select(HostGroup).order_by(HostGroup.name)).all())
     return ctx

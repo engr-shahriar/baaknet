@@ -1,4 +1,5 @@
 {% from "_subject_picker.html" import subject_picker %}
+{% from "ruddho/_grant_edit.html" import edit_button, pending_rows %}{% set gform = "gf" ~ gc.return_to|replace("/", "") %}
 {# Access card for one host, host group or profile. Context: gc (see routes._grant_ctx) #}
 <div class="card mb-3" id="access"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-person-lock"></i> Who can access {{ gc.what }}</span><a href="/ruddho/access" class="small">all grants</a></div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
@@ -7,20 +8,23 @@
 <tr class="{{ '' if own else 'text-secondary' }}"><td><span class="badge bg-body-secondary text-body border">{{ subject_labels.get(g.subject_kind, g.subject_kind) }}</span> {{ g.subject_value }}</td>
 <td><span class="badge {{ {'view':'text-bg-secondary','apply':'text-bg-primary','edit':'text-bg-warning'}[g.level] }}">{{ 'view only' if g.level == 'view' else g.level }}</span>{% if g.manage_host %} <span class="badge text-bg-danger">manage host</span>{% endif %}</td>
 <td class="small">{{ d.hosts }}</td><td class="small">{{ d.profiles }}</td>
-<td class="text-end">{% if own %}<form method="post" action="/ruddho/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this access grant?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ gc.return_to }}"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>{% else %}<span class="small" title="Set on a wider scope; change it on the Host groups &amp; access page">inherited</span>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="text-secondary p-3 small">No grants. Only roles with the global permissions see {{ gc.what }}.</td></tr>{% endfor %}
+<td class="text-end text-nowrap">{% if own %}{{ edit_button(g, gform) }} <form method="post" action="/ruddho/access/grants/{{ g.id }}/delete" class="d-inline" onsubmit="return confirm('Remove this access grant?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ gc.return_to }}"><button class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button></form>{% else %}<span class="small" title="Set on a wider scope; change it on the Host groups &amp; access page">inherited</span>{% endif %}</td></tr>
+{% else %}{% if not gc.pending %}<tr><td colspan="5" class="text-secondary p-3 small">No grants. Only roles with the global permissions see {{ gc.what }}.</td></tr>{% endif %}{% endfor %}
+{{ pending_rows(gc.pending, 5, gc.grant_text) }}
 </tbody></table></div>
-<form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2">
+<form method="post" action="/ruddho/access/grants" class="border-top p-3 row g-2" id="{{ gform }}" data-grant-form>
+  <input type="hidden" name="grant_id" value="">
+  <div class="col-12 small fw-semibold d-none" data-grant-editing>Editing a grant <button type="button" class="btn btn-link btn-sm p-0" data-grant-cancel>cancel</button></div>
   <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="return_to" value="{{ gc.return_to }}">
   {% for k, v in gc.fixed.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   <div class="col-md-8">{{ subject_picker() }}</div>
   <div class="col-md-4"><select name="level" class="form-select form-select-sm"><option value="view">View only</option><option value="apply">Apply / remove / enable / push</option><option value="edit">Edit rules + apply</option></select></div>
   {% if gc.pick == 'profile' %}
-  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm"><option value="all">on all policies of {{ gc.short }}</option>{% for g in gc.pgroups %}<option value="pg{{ g.id }}">on policy group {{ g.name }}</option>{% endfor %}{% for p in gc.profiles %}<option value="{{ p.id }}">only policy {{ p.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-6"><select name="profile_choice" class="form-select form-select-sm" title="Policies: - = none"><option value="">- no policies (only {{ gc.short }} itself)</option><option value="all">All policies on {{ gc.short }}</option>{% for g in gc.pgroups %}<option value="pg{{ g.id }}">on policy group {{ g.name }}</option>{% endfor %}{% for p in gc.profiles %}<option value="p{{ p.id }}">only policy {{ p.name }}</option>{% endfor %}</select></div>
   {% else %}
-  <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm"><option value="all">on all hosts</option>{% for g in gc.groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in gc.hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-6"><select name="host_choice" class="form-select form-select-sm" title="Hosts: - = none"><option value="">- no hosts (only the policy itself)</option><option value="all">on all hosts</option>{% for g in gc.groups %}<option value="g{{ g.id }}">on hosts of group {{ g.name }}</option>{% endfor %}{% for h in gc.hosts %}<option value="h{{ h.id }}">only on host {{ h.name }}</option>{% endfor %}</select></div>
   {% endif %}
   <div class="col-md-4 d-flex align-items-center">{% if gc.pick == 'profile' %}<div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh{{ gc.return_to|replace('/','') }}"><label class="form-check-label small" for="mh{{ gc.return_to|replace('/','') }}">also manage host</label></div>{% endif %}</div>
-  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Add</button></div>
-  <div class="col-12 form-text">Example: role <i>NOC</i> <b>view only</b> on all policies, plus <b>edit</b> on only policy <i>Customer SIP</i>: the NOC sees the host and every policy on it but changes only <i>Customer SIP</i>.</div>
+  <div class="col-md-2"><button class="btn btn-baak btn-sm w-100" data-grant-submit>Add</button></div>
+  <div class="col-12 form-text"><b>-</b> means none, <b>All</b> means all. Adding, changing or removing a grant waits for approval (Baak Songjom &rarr; Approvals) unless you are a superadmin. Example: role <i>NOC</i> <b>view only</b> on all policies, plus <b>edit</b> on only policy <i>Customer SIP</i>: the NOC sees the host and every policy on it but changes only <i>Customer SIP</i>.</div>
 </form></div>

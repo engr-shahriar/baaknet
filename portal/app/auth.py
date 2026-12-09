@@ -73,10 +73,12 @@ def login_user(request: Request, db: Session, email: str, name: str = "", pictur
         return None
     if user is None:
         role = rule.default_role if rule and rule.default_role else None
-        if role is None and not env_super:
+        if role is None and not env_super and not (rule and rule.no_role):   # 3.37.0: the role may be "none"
             role = db.scalar(select(Role).where(Role.name == get_setting(db, "default_role")))
         user = User(email=email, name=name or email, picture=picture, role=role, is_active=True,
                     is_superadmin=False, superadmin_granted=(method == "breakglass"), created_by=method)
+        if rule is not None and rule.default_group is not None:   # 3.37.0: group on first login
+            user.groups = [rule.default_group]
         db.add(user)
     if user.is_active is False:
         audit(db, email, "login.denied", email, "user deactivated", ip=client_ip(request))

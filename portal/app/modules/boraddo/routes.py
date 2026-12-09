@@ -170,6 +170,8 @@ def requests_page(request: Request, user: User = Depends(_view), db: Session = D
     approver = changes.is_approver(db, user)
     if tab not in ("pending", "mine", "all"):
         tab = "pending"
+    if not approver:   # 3.37.0: the request lists are for approvers; others see only their own requests
+        tab = "mine"
     q = select(BoraddoRequest).order_by(BoraddoRequest.id.desc())
     if tab == "pending":
         q = q.where(BoraddoRequest.status == "pending")
@@ -194,6 +196,8 @@ def _req(db: Session, rid: int) -> BoraddoRequest:
 @router.get("/requests/{rid}")
 def request_page(rid: int, request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
     req = _req(db, rid)
+    if not changes.is_approver(db, user) and req.requested_by.lower() != user.email.lower():
+        raise PermissionDenied("Only approvers and the requester can open this request.")
     rows = changes.preview(db, req, 1000)
     import_vals = req.source == "import"
     return render(request, "boraddo/request.html", _ctx({

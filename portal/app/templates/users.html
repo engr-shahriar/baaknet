@@ -36,7 +36,7 @@
     {% if groups %}<div class="dropdown"><button class="btn btn-sm btn-outline-secondary dropdown-toggle text-start text-wrap" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">{{ u.groups|map(attribute='name')|join(', ') or '(none)' }}</button>
       <div class="dropdown-menu p-2 small" style="max-height:50vh;overflow:auto;min-width:14em">
         <input type="hidden" form="u{{ u.id }}" name="groups_sent" value="1">
-        {% for g in groups %}<label class="d-flex gap-2 align-items-center py-1"><input type="checkbox" class="form-check-input mt-0" form="u{{ u.id }}" name="group_ids[]" value="{{ g.id }}" {% if g in u.groups %}checked{% endif %}>{{ g.name }}{% if g.role %} <span class="text-secondary">+{{ g.role.name }}</span>{% endif %}</label>{% endfor %}
+        {% for g in groups %}<label class="d-flex gap-2 align-items-center py-1"><input type="checkbox" class="form-check-input mt-0" form="u{{ u.id }}" name="group_ids[]" value="{{ g.id }}" {% if g in u.groups %}checked{% endif %}>{{ g.name }}{% for r in g.roles %} <span class="text-secondary">+{{ r.name }}</span>{% endfor %}</label>{% endfor %}
         <div class="form-text">A user can be in several groups. Press Save.</div></div></div>
     {% else %}<span class="text-secondary">-</span> <a href="/admin/groups" class="small">add groups</a>{% endif %}</td>
   <td><input form="u{{ u.id }}" type="checkbox" class="form-check-input" name="is_active" {% if u.is_active %}checked{% endif %}></td>

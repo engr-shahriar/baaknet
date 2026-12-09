@@ -456,3 +456,37 @@ document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('
     location.href = a.getAttribute('href') + '?ids=' + list.join(',');
   }));
 })();
+
+// 3.37.0: edit an access grant in its add form (Baak Songjom access page and the "Who can access" cards).
+// <button data-grant-edit="#formId" data-grant='{"id","subject","kind","value","host","policy","level","mh"}'>
+(function () {
+  const setSel = (sel, v) => { if (sel && [...sel.options].some(o => o.value === v)) { sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; } return false; };
+  document.querySelectorAll('[data-grant-edit]').forEach(btn => btn.addEventListener('click', () => {
+    const f = document.querySelector(btn.dataset.grantEdit), g = JSON.parse(btn.dataset.grant || '{}');
+    if (!f) return;
+    f.querySelector('[name=grant_id]').value = g.id;
+    const sp = f.querySelector('select[name=subject]');
+    if (!setSel(sp, g.subject)) {   // not in the list (e.g. a typed value): the Custom fields
+      setSel(sp, 'custom');
+      const box = f.querySelector('.sp-custom'); if (box) box.classList.remove('d-none');
+      setSel(f.querySelector('.sp-custom select'), g.kind);
+      const inp = f.querySelector('.sp-custom input'); if (inp) inp.value = g.value;
+    }
+    const hc = f.querySelector('[name=host_choice]'); if (hc && hc.tagName === 'SELECT') setSel(hc, g.host);
+    const pc = f.querySelector('[name=profile_choice]'); if (pc && pc.tagName === 'SELECT') setSel(pc, g.policy);
+    setSel(f.querySelector('[name=level]'), g.level);
+    const mh = f.querySelector('[name=manage_host]'); if (mh) mh.checked = !!g.mh;
+    f.querySelectorAll('[data-grant-editing]').forEach(e => e.classList.remove('d-none'));
+    f.querySelectorAll('[data-grant-new]').forEach(e => e.classList.add('d-none'));
+    f.querySelectorAll('[data-grant-submit]').forEach(b => { b.dataset.label = b.dataset.label || b.textContent; b.textContent = 'Save change'; });
+    f.classList.add('bg-warning-subtle');
+    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }));
+  document.querySelectorAll('[data-grant-cancel]').forEach(b => b.addEventListener('click', () => {
+    const f = b.closest('form'); f.reset(); f.querySelector('[name=grant_id]').value = '';
+    f.querySelectorAll('[data-grant-editing]').forEach(e => e.classList.add('d-none'));
+    f.querySelectorAll('[data-grant-new]').forEach(e => e.classList.remove('d-none'));
+    f.querySelectorAll('[data-grant-submit]').forEach(x => { if (x.dataset.label) x.textContent = x.dataset.label; });
+    f.classList.remove('bg-warning-subtle');
+  }));
+})();

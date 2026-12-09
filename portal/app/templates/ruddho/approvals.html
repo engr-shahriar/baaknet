@@ -4,6 +4,7 @@
 <h1 class="h4 mb-0"><i class="bi bi-check2-square"></i> Change approvals</h1>
 <div class="btn-group btn-group-sm"><a href="?show=open" class="btn btn-outline-secondary {{ 'active' if show == 'open' }}">Open</a><a href="?show=all" class="btn btn-outline-secondary {{ 'active' if show != 'open' }}">All</a></div>
 </div>
+{% if not approver %}<div class="alert alert-secondary small">Only your own requests are listed here. Approvers see every request they may decide.</div>{% endif %}
 <p class="small text-secondary">Roles with approvers (Roles page) cannot change hosts directly: their changes are held here until an approver accepts them. The host keeps its last approved rules meanwhile.</p>
 {% if mine_to_approve %}<div class="alert alert-warning"><b>{{ mine_to_approve|length }}</b> request(s) wait for your approval.</div>{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="ruddho-approvals" data-sortable class="table table-sm mb-0 align-middle">
@@ -16,4 +17,22 @@
 <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="/ruddho/approvals/{{ r.id }}">Open</a></td></tr>
 {% else %}<tr><td colspan="7" class="text-secondary p-3">No change requests.</td></tr>{% endfor %}
 </tbody></table></div></div>
+
+{# 3.37.0: access grant changes wait for approval too #}
+<div class="card mt-3" id="grants"><div class="card-header"><i class="bi bi-person-lock"></i> Access grant changes {% set gp = grows|selectattr('status', 'equalto', 'pending')|list %}{% if gp %}<span class="badge text-bg-warning">{{ gp|length }} pending</span>{% endif %}</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<thead><tr><th>#</th><th>Change</th><th>Requested by</th><th>Status</th><th></th></tr></thead><tbody>
+{% for g in grows %}
+<tr><td>G{{ g.id }}</td>
+<td class="small">{% if g.action == 'add' %}<span class="badge text-bg-success">add</span> {{ grant_text(g.values) }}{% elif g.action == 'delete' %}<span class="badge text-bg-danger">remove</span> {{ grant_text(g.before) }}{% else %}<span class="badge text-bg-primary">change</span> <span class="text-decoration-line-through text-secondary">{{ grant_text(g.before) }}</span><br>&rarr; {{ grant_text(g.values) }}{% endif %}
+  {% if g.status != 'pending' %}<div class="text-secondary">{{ g.status }} by {{ g.decided_by }} {{ g.decided_at|ts(true) }}{% if g.decision_note %}: {{ g.decision_note }}{% endif %}</div>{% endif %}</td>
+<td class="small">{{ g.requested_by }}<br><span class="text-secondary">{{ g.created_at|ts(true) }}</span></td>
+<td><span class="badge text-bg-{{ {'pending':'warning','approved':'success','rejected':'danger','cancelled':'light'}[g.status] }}">{{ g.status }}</span></td>
+<td class="text-end">{% if g.status == 'pending' %}{% if grant_can[g.id] %}
+  <form method="post" action="/ruddho/grant-requests/{{ g.id }}/approve" class="d-inline-flex gap-1">{{ csrf_field() }}<input name="note" class="form-control form-control-sm" style="width:10em" placeholder="note (optional)">
+  <button class="btn btn-sm btn-success">Approve</button><button class="btn btn-sm btn-outline-danger" formaction="/ruddho/grant-requests/{{ g.id }}/reject">Reject</button></form>
+  {% elif g.requested_by|lower == user.email|lower %}<form method="post" action="/ruddho/grant-requests/{{ g.id }}/cancel" class="d-inline">{{ csrf_field() }}<button class="btn btn-sm btn-outline-secondary">Cancel</button></form>{% endif %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="text-secondary p-3 small">No access grant changes{{ ' waiting' if show == 'open' }}.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card-footer small text-secondary">Adding, changing or removing an access grant (Host groups &amp; access, or the <i>Who can access</i> cards on host and policy pages) waits here for approval; superadmins' changes apply at once. Approvers: those named on the requester's role, plus <code>ruddho.approvals.manage</code>.</div></div>
 {% endblock %}
