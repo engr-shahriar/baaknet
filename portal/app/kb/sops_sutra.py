@@ -13,7 +13,7 @@ PICK_CRED = ("(() => { const s = document.getElementById('sfCred'); const o = [.
 
 SOPS = [
     SOP("sutra", "add-host", "Add a remote-access host",
-        "Register a server, PC or router that people may open with SSH, RDP (Windows), VNC or WinBox (MikroTik).",
+        "Register a server, PC or router that people may open with SSH, Telnet, RDP (Windows), VNC or WinBox (MikroTik).",
         perms=["sutra.hosts.manage"], pages=["/sutra/hosts"],
         need=["The host's **name**, its **address** (IP or DNS name) and which protocol it uses."],
         steps=[
@@ -22,7 +22,7 @@ SOPS = [
                                      fill(ADD + "input[name=ssh_port]", "2222"), fill(ADD + "input[name=description]", "Company web server")],
                  marks={1: ["nav:/sutra/hosts", "button[data-bs-target='#addHost']"], 2: ADD + "input[name=name]",
                         3: ADD + "input[name=address]", 4: ADD + "select[name=protocol]",
-                        5: [ADD + "input[name=ssh_port]", ADD + "input[name=rdp_port]", ADD + "input[name=vnc_port]"],
+                        5: [ADD + "input[name=ssh_port]", ADD + "input[name=telnet_port]", ADD + "input[name=rdp_port]", ADD + "input[name=vnc_port]"],
                         6: ADD + "button.btn-baak"},
                  then=[click(ADD + "button.btn-baak"),
                        goto("/sutra/hosts"), js(SHOW.format("addHost")), fill(ADD + "input[name=name]", "win-ad01"),
@@ -34,8 +34,8 @@ SOPS = [
             "Open **Baakkalap → Hosts** and click **Add host**.",
             "Type a short **Name**, e.g. *web-01*.",
             "Type the **Address**: IP address or DNS name.",
-            "Pick the **Default protocol**: **SSH** for Linux / network devices, **RDP** for Windows, **VNC** for desktops.",
-            "Change a **port** only if the host does not use the standard one (SSH 22, RDP 3389, VNC 5900). "
+            "Pick the **Default protocol**: **SSH** for Linux / network devices, **Telnet** for old devices without SSH, **RDP** for Windows, **VNC** for desktops.",
+            "Change a **port** only if the host does not use the standard one (SSH 22, Telnet 23, RDP 3389, VNC 5900). "
             "For a MikroTik router, type its **WinBox port** (usually 8291).",
             "Click **Add host**.",
         ],
@@ -108,8 +108,8 @@ SOPS = [
         tips=["The biggest file size is set by the administrator (Settings → Baakkalap)."],
         related=["ssh-session"]),
 
-    SOP("sutra", "other-protocols", "Open Windows (RDP), VNC or WinBox",
-        "The same New session window opens Windows desktops (RDP), VNC screens and MikroTik WinBox.",
+    SOP("sutra", "other-protocols", "Open Windows (RDP), VNC, WinBox or Telnet",
+        "The same New session window opens Windows desktops (RDP), VNC screens, MikroTik WinBox and Telnet terminals.",
         perms=["sutra.connect", "sutra.scoped"], pages=["/sutra/console"],
         steps=[
             Shot(None, do=[goto("/sutra/console"), click("#sutraNew"), wait(500), fill("#sfHostFilter", "win"),
@@ -118,12 +118,14 @@ SOPS = [
                            fill("#sfUser", "Administrator"), fill("#sfPass", "••••••••"), fill("#sfDomain", "BAAK")],
                  marks={1: "#sfHost", 2: "#sfProtos", 3: ["#sfUser", "#sfPass"], 4: "#sfDomain", 5: "#sfGo"}),
             "In **Console → New session**, pick the Windows / VNC host.",
-            "Pick **RDP** (Windows) or **VNC**. For a MikroTik with a WinBox port, **WinBox** is offered too.",
+            "Pick **RDP** (Windows) or **VNC**. For a MikroTik with a WinBox port, **WinBox** is offered too; **Telnet** for devices that only speak Telnet.",
             "Type the **user name** and **password** (or pick a saved credential).",
             "For Windows domain accounts, type the **Domain**.",
             "Click **Connect**. The desktop opens in the tab; it follows the size of your window.",
         ],
         tips=["**Ctrl+Alt+Del** and the clipboard are in the bottom bar.",
+              "**Telnet is not encrypted**: the password crosses the network in clear text. Use it only where SSH is not possible. "
+              "User name and password are optional for Telnet; empty, you type them in the terminal.",
               "WinBox must be switched on by an administrator (Settings → Modules)."],
         related=["ssh-session"]),
 

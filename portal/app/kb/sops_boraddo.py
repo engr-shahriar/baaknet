@@ -64,7 +64,7 @@ SOPS = [
         ],
         result="A change request is created. The approvers get an email and a red bell notification. You get one when they decide.",
         tips=["A ticked field with an empty box clears that field.",
-              "You can follow your requests under **Change requests → My requests**."],
+              "Follow your requests with the **My requests** button at the top of *Search & book* (approvers: *Change requests → My requests*)."],
         related=["approve", "import"]),
 
     SOP("boraddo", "query", "Ask the requester, reply, or change a waiting request",
@@ -102,7 +102,7 @@ SOPS = [
 
     SOP("boraddo", "approve", "Approve or reject a number request",
         "Approvers check a booking request, may correct it, and approve or reject it.",
-        perms=["boraddo.approve"], pages=["/boraddo/requests"],
+        perms=["boraddo.approve", "boraddo.approver"], pages=["/boraddo/requests"],
         steps=[
             Shot("/boraddo/requests", login=APPROVER, marks={1: "nav:/boraddo/requests", 2: "main .nav", 3: "main table a.btn-danger"}),
             "Open **Baak Boraddo → Change requests** (or click the link in the email / the red bell).",
