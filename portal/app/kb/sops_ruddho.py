@@ -144,7 +144,9 @@ SOPS = [
             "The red **bin** deletes the rule.",
         ],
         result="The policy's version goes up by one and the change is pushed to every host using it (setting *Push policy edits right away*).",
-        tips=["If a host shows **policy changed: vN available**, click **Push vN** on that host.",
+        tips=["Many rules? Type an IP, port, comment or reference in the **search box** above the rules, or use "
+              "**Filter by** (chain, protocol, action) to show only the matching rules.",
+              "If a host shows **policy changed: vN available**, click **Push vN** on that host.",
               "You may edit only policies you created or were made editor of, unless your role has *edit any policy*."],
         related=["create-policy", "apply-policy"]),
 
@@ -366,7 +368,7 @@ SOPS = [
                  then=[click("form[action='/ruddho/access/groups'].border-top button")]),
             "Open **Baak Songjom → Host groups & access**.",
             "Under **Host groups**, type a group name, e.g. *Web servers*.",
-            "Pick its hosts (hold **Ctrl** to pick several).",
+            "Pick its hosts: click each one to tick or untick it. In a long list, type a name or IP in the search box above it.",
             "Click **Create group**.",
             Shot("/ruddho/access", do=[select("#grantForm select[name=subject]", "group:IPT-Team"),
                                        select("#grantForm select[name=host_choice]", "Group: Web servers"),
@@ -403,7 +405,7 @@ SOPS = [
                  then=[click("#pgroupForm button")]),
             "Open **Baak Songjom → Host groups & access** and scroll to **Policy groups**.",
             "Type a name for the new policy group, e.g. *Voice*, and a description if you like.",
-            "Pick its policies (hold **Ctrl** to pick several).",
+            "Pick its policies: click each one to tick or untick it. In a long list, type in the search box above it.",
             "Click **Create policy group**.",
             Shot("/ruddho/access", do=[select("#grantForm select[name=subject]", "group:IPT-Team"),
                                        select("#grantForm select[name=host_choice]", "All hosts"),

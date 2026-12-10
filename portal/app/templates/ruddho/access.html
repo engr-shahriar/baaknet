@@ -29,7 +29,7 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
   <form method="post" action="/ruddho/access/groups">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
     <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
     <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
-    <select name="host_ids[]" class="form-select form-select-sm mb-1" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+    <select name="host_ids[]" class="form-select form-select-sm mb-1" multiple data-pick-filter="Search hosts: name or IP…" size="6">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
     <button class="btn btn-baak btn-sm">Save group</button></form></td></tr>
 {% else %}<tr><td colspan="3" class="text-secondary p-3">No groups yet.</td></tr>{% endfor %}
 </tbody></table></div>
@@ -37,8 +37,8 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
   <div class="fw-semibold small mb-2">New group</div>
   <input name="name" class="form-control mb-2" placeholder="Softswitches" required maxlength="64">
   <input name="description" class="form-control mb-2" placeholder="description (optional)" maxlength="255">
-  <label class="form-label small">Hosts (Ctrl/Cmd-click for several)</label>
-  <select name="host_ids[]" class="form-select mb-2" multiple size="6">{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+  <label class="form-label small">Hosts (click to tick or untick, search to find)</label>
+  <select name="host_ids[]" class="form-select mb-2" multiple data-pick-filter="Search hosts: name or IP…" size="6">{% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
   <button class="btn btn-baak">Create group</button>
 </form></div>
 
@@ -55,7 +55,7 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
   <form method="post" action="/ruddho/access/policy-groups">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
     <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
     <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
-    <select name="profile_ids[]" class="form-select form-select-sm mb-1" multiple size="6">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    <select name="profile_ids[]" class="form-select form-select-sm mb-1" multiple data-pick-filter="Search policies…" size="6">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
     <button class="btn btn-baak btn-sm">Save policy group</button></form></td></tr>
 {% else %}<tr><td colspan="2" class="text-secondary p-3">No policy groups yet.</td></tr>{% endfor %}
 </tbody></table></div>
@@ -63,8 +63,8 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
   <div class="fw-semibold small mb-2">New policy group</div>
   <input name="name" class="form-control mb-2" placeholder="Voice" required maxlength="64">
   <input name="description" class="form-control mb-2" placeholder="description (optional)" maxlength="255">
-  <label class="form-label small">Policies (Ctrl/Cmd-click for several)</label>
-  <select name="profile_ids[]" class="form-select mb-2" multiple size="6">{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>
+  <label class="form-label small">Policies (click to tick or untick, search to find)</label>
+  <select name="profile_ids[]" class="form-select mb-2" multiple data-pick-filter="Search policies…" size="6">{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>
   <button class="btn btn-baak">Create policy group</button>
 </form></div>
 </div>

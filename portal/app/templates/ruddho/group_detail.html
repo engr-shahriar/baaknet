@@ -8,7 +8,7 @@
 <form method="post" action="/ruddho/access/groups" class="p-3">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}">
   <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
   <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
-  <select name="host_ids[]" class="form-select form-select-sm mb-2" multiple size="10">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
+  <select name="host_ids[]" class="form-select form-select-sm mb-2" multiple data-pick-filter="Search hosts: name or IP…" size="10">{% for h in hosts %}<option value="{{ h.id }}" {% if h in g.hosts %}selected{% endif %}>{{ h.name }} ({{ h.ip }})</option>{% endfor %}</select>
   <button class="btn btn-baak btn-sm">Save group</button></form></div></div>
 <div class="col-lg-7">{% include "ruddho/_grants.html" %}</div>
 </div>

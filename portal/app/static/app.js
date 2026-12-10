@@ -501,3 +501,44 @@ document.querySelectorAll('[data-filter-select]').forEach(inp => {
     [...sel.options].forEach(o => { o.hidden = !!q && !o.selected && !o.textContent.toLowerCase().includes(q); });
   });
 });
+
+// 3.39.0: search box for multi-select lists (<select multiple data-pick-filter>), e.g. the hosts of a host group or
+// the policies of a policy group. Typing hides the options that do not match (hidden ones stay selected and are
+// still saved); a plain click ticks / unticks one option (no Ctrl needed); "selected only", "select shown" and
+// "clear shown" help with long lists; the count shows how many are selected in total.
+document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
+  const bar = document.createElement('div');
+  bar.className = 'pick-filter d-flex flex-wrap align-items-center gap-2 mb-1 small';
+  bar.innerHTML = '<input type="search" class="form-control form-control-sm" style="flex:1 1 100%" placeholder="' +
+    (sel.dataset.pickFilter || 'Search…') + '" aria-label="Search the list">' +
+    '<label class="form-check-label text-nowrap"><input type="checkbox" class="form-check-input me-1">selected only</label>' +
+    '<a href="#" class="pf-all">select shown</a><a href="#" class="pf-none">clear shown</a>' +
+    '<span class="text-secondary text-nowrap pf-count"></span>';
+  sel.parentNode.insertBefore(bar, sel);
+  const q = bar.querySelector('input[type=search]'), only = bar.querySelector('input[type=checkbox]');
+  const count = bar.querySelector('.pf-count');
+  const opts = [...sel.options];
+  const show = () => {
+    const terms = q.value.toLowerCase().split(',').map(t => t.trim()).filter(Boolean);
+    let n = 0;
+    opts.forEach(o => {
+      const txt = o.text.toLowerCase();
+      const hit = (!terms.length || terms.some(t => t.split(/\s+/).every(w => txt.includes(w)))) && (!only.checked || o.selected);
+      o.hidden = !hit; if (hit) n++;
+    });
+    count.textContent = sel.selectedOptions.length + ' selected' + (q.value || only.checked ? ', ' + n + ' shown' : '') + ' of ' + opts.length;
+  };
+  sel.addEventListener('mousedown', e => {   // plain click toggles, like a list of check boxes
+    const o = e.target.closest('option'); if (!o || e.shiftKey) return;
+    e.preventDefault();
+    const top = sel.scrollTop; o.selected = !o.selected; sel.focus(); sel.scrollTop = top;
+    sel.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  sel.addEventListener('change', show);
+  q.addEventListener('input', show);
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });   // Enter does not save the form
+  only.addEventListener('change', show);
+  bar.querySelector('.pf-all').addEventListener('click', e => { e.preventDefault(); opts.forEach(o => { if (!o.hidden) o.selected = true; }); show(); });
+  bar.querySelector('.pf-none').addEventListener('click', e => { e.preventDefault(); opts.forEach(o => { if (!o.hidden) o.selected = false; }); show(); });
+  show();
+});

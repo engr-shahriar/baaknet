@@ -9,7 +9,7 @@
 <form method="post" action="/ruddho/access/policy-groups" class="p-3" id="pgroupEdit">{{ csrf_field() }}<input type="hidden" name="group_id" value="{{ g.id }}"><input type="hidden" name="from" value="detail">
   <input name="name" class="form-control form-control-sm mb-1" value="{{ g.name }}" required>
   <input name="description" class="form-control form-control-sm mb-1" value="{{ g.description }}" placeholder="description">
-  <select name="profile_ids[]" class="form-select form-select-sm mb-2" multiple size="10">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+  <select name="profile_ids[]" class="form-select form-select-sm mb-2" multiple data-pick-filter="Search policies…" size="10">{% for p in profiles %}<option value="{{ p.id }}" {% if p in g.profiles %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
   <button class="btn btn-baak btn-sm">Save policy group</button></form></div></div>
 <div class="col-lg-7">{% include "ruddho/_grants.html" %}</div>
 </div>

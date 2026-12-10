@@ -35,10 +35,16 @@
 </div>{% endif %}
 
 <div class="card mb-3"><div class="card-header">Whitelist rules <span class="small text-secondary">(each becomes one rule in the policy's sub-chain, in this order, with its action: <code>ACCEPT</code>, <code>DROP</code>, <code>REJECT</code> or <code>RETURN</code>)</span></div>
-<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-<thead><tr><th>#</th><th>Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th>Proto</th><th>Dst port</th><th>Action</th><th>iptables comment</th><th></th></tr></thead><tbody>
+{% if p.rules|length > 1 %}<div class="px-3 pt-2" id="ruleSearch">{# 3.39.0: search / filter the rules of this policy #}
+  <div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+    <input class="form-control" data-table-filter="#ruleTable" data-unit="rule(s)" placeholder="Search the rules: IP, port, protocol, chain, action, comment, reference… (comma = any of several)">
+    <span class="input-group-text small text-secondary" data-filter-count="#ruleTable"></span></div>
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-facets="#ruleTable"><span class="text-secondary"><i class="bi bi-funnel"></i> Filter by</span></div>
+</div>{% endif %}
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="ruleTable">
+<thead><tr><th>#</th><th data-facet data-col="chain">Table / chain</th><th>Source IP</th><th>Src port</th><th>Destination IP</th><th>In / out iface</th><th data-facet data-col="proto">Proto</th><th>Dst port</th><th data-facet data-col="action">Action</th><th>iptables comment</th><th></th></tr></thead><tbody>
 {% for r in p.rules %}
-<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %}><td>{% if can_edit and p.rules|length > 1 %}{{ position_box('/ruddho/profiles/%d/rules/%d/move' % (p.id, r.id), loop.index, p.rules|length) }}{% else %}{{ loop.index }}{% endif %}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code>{% if r.src_geo %}<div>{% for cc in r.src_geo.split(',') %}<span class="badge text-bg-info" title="GeoIP: source in {{ geo_names.get(cc, cc) }}"><i class="bi bi-globe2"></i> {{ cc }}</span> {% endfor %}</div>{% endif %}</td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
+<tr {% if edit_rule and edit_rule.id == r.id %}class="table-primary"{% endif %} data-search="{{ r.reference }} {{ r.created_by }} {{ r.src_geo }} {{ r.rule_date }}"><td>{% if can_edit and p.rules|length > 1 %}{{ position_box('/ruddho/profiles/%d/rules/%d/move' % (p.id, r.id), loop.index, p.rules|length) }}{% else %}{{ loop.index }}{% endif %}</td><td><code>{{ r.table_name }}/{{ r.chain }}</code></td><td><code>{{ r.src }}</code>{% if r.src_geo %}<div>{% for cc in r.src_geo.split(',') %}<span class="badge text-bg-info" title="GeoIP: source in {{ geo_names.get(cc, cc) }}"><i class="bi bi-globe2"></i> {{ cc }}</span> {% endfor %}</div>{% endif %}</td><td>{{ r.sport or 'any' }}</td><td>{{ r.dst or 'any' }}</td><td class="small">{{ r.in_iface or 'any' }} / {{ r.out_iface or 'any' }}</td><td>{{ r.protocol }}</td><td>{{ r.dport or '-' }}</td>
 <td>{% set tg = r.target or 'ACCEPT' %}<span class="badge text-bg-{{ {'ACCEPT': 'success', 'DROP': 'danger', 'REJECT': 'warning', 'RETURN': 'secondary'}[tg] }}">{{ tg }}</span></td><td class="small"><code>/* {{ comment(r) }} */</code></td>
 <td class="text-end text-nowrap">{% if can_edit %}
   <a class="btn btn-outline-secondary btn-sm" href="?edit={{ r.id }}#ruleForm"><i class="bi bi-pencil"></i></a>
