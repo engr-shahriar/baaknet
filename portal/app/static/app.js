@@ -490,3 +490,14 @@ document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('
     f.classList.remove('bg-warning-subtle');
   }));
 })();
+
+// 3.38.0: <input data-filter-select> right after a <select multiple>: typing hides the options that do not match
+// (selected options always stay visible).
+document.querySelectorAll('[data-filter-select]').forEach(inp => {
+  const sel = inp.previousElementSibling;
+  if (!sel || sel.tagName !== 'SELECT') return;
+  inp.addEventListener('input', () => {
+    const q = inp.value.toLowerCase().trim();
+    [...sel.options].forEach(o => { o.hidden = !!q && !o.selected && !o.textContent.toLowerCase().includes(q); });
+  });
+});

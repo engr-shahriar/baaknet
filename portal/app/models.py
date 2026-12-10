@@ -795,6 +795,13 @@ class ShStakeholder(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
+sh_task_coleads = Table(   # 3.38.0: Co-Leads of a task (optional, several users)
+    "sh_task_coleads", Base.metadata,
+    Column("task_id", ForeignKey("sh_tasks.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class ShTask(Base):
     """A task / ticket. Taskid = 'T-' + id (5 digits). Times are UTC; start / deadline are dates + time."""
     __tablename__ = "sh_tasks"
@@ -806,6 +813,7 @@ class ShTask(Base):
     weight: Mapped[int | None] = mapped_column(Integer, nullable=True)    # 1..5
     lead_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     lead: Mapped[User | None] = relationship(lazy="joined", foreign_keys=[lead_id])
+    coleads: Mapped[list[User]] = relationship(secondary="sh_task_coleads", lazy="selectin", order_by="User.email")
     details: Mapped[str] = mapped_column(LongText, default="")
     additional_info: Mapped[str] = mapped_column(Text, default="")   # 3.28.0: prefilled from the stakeholder's descriptions
     reference: Mapped[str] = mapped_column(String(255), default="")

@@ -99,3 +99,41 @@
   sel.addEventListener('change', upd);
   box.hidden = sel.value !== '__other__'; box.required = !box.hidden;
 })();
+
+/* 3.38.0: search inside one widget, dashboard counters filter the task list. */
+(function () {
+  const st = document.createElement('style'); st.textContent = '.sh-hidden-counter{display:none!important}'; document.head.appendChild(st);
+  document.querySelectorAll('[data-widget-search]').forEach(inp => {
+    const w = inp.closest('.sh-widget');
+    const run = () => {
+      const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+      w.querySelectorAll('.sh-card').forEach(c => {
+        const text = c.textContent.toLowerCase();
+        c.classList.toggle('d-none', !words.every(x => text.includes(x)));
+      });
+      w.querySelectorAll('.sh-col').forEach(col => {   // the count next to each column follows the search
+        const n = col.querySelectorAll('.sh-card:not(.d-none)').length, all = col.querySelectorAll('.sh-card').length;
+        const cnt = col.querySelector('.sh-col-head .text-secondary');
+        if (cnt) cnt.textContent = words.length ? `${n} / ${all}` : String(all);
+      });
+    };
+    inp.addEventListener('input', run);
+  });
+  let active = '';
+  document.querySelectorAll('[data-counter]').forEach(btn => btn.addEventListener('click', async () => {
+    const key = btn.dataset.counter, rows = document.querySelectorAll('#shTasks tbody tr[data-id]');
+    const badge = document.getElementById('shCounterFilter');
+    document.querySelectorAll('[data-counter]').forEach(b => b.classList.remove('bg-primary-subtle'));
+    if (active === key) {   // second click: everything again
+      active = ''; rows.forEach(r => r.classList.remove('sh-hidden-counter')); badge.classList.add('d-none'); return;
+    }
+    const r = await fetch(`/shutro/counter/${encodeURIComponent(key)}`, { credentials: 'same-origin' });
+    const ids = new Set(((await r.json()).ids || []).map(String));
+    active = key; btn.classList.add('bg-primary-subtle');
+    let shown = 0;
+    rows.forEach(tr => { const on = ids.has(tr.dataset.id); tr.classList.toggle('sh-hidden-counter', !on); shown += on ? 1 : 0; });
+    badge.textContent = `${btn.querySelector('.small').textContent}: ${shown} shown` + (shown < ids.size ? ` (${ids.size - shown} not in this list: try All)` : '');
+    badge.classList.remove('d-none');
+    document.getElementById('shTasksSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+})();

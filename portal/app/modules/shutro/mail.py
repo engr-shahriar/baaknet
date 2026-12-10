@@ -16,11 +16,11 @@ from ...models import ShTask, ShUpdate, User, utcnow
 from .common import FIELD_LABELS, MATRIX, STATUSES, fmt_d, fmt_dt, value_text
 
 EVENTS = {
-    "new_task": ("New task / new lead", "the Lead", "[{taskid}] New task: {agenda} ({stakeholder})"),
-    "update": ("Update added / edited / deleted", "the Lead and the creator", "[{taskid}] Update {action}: {agenda}"),
-    "change": ("A field changed (previous → current)", "the Lead and the creator", "[{taskid}] Changed: {agenda}"),
-    "completed": ("Task completed (every field)", "the Lead and the creator", "[{taskid}] Completed: {agenda}"),
-    "reminder": ("Reminder time reached", "the Lead", "[{taskid}] Reminder: {agenda}"),
+    "new_task": ("New task / new lead", "the Lead and Co-Leads", "[{taskid}] New task: {agenda} ({stakeholder})"),
+    "update": ("Update added / edited / deleted", "the Lead, Co-Leads and the creator", "[{taskid}] Update {action}: {agenda}"),
+    "change": ("A field changed (previous → current)", "the Lead, Co-Leads and the creator", "[{taskid}] Changed: {agenda}"),
+    "completed": ("Task completed (every field)", "the Lead, Co-Leads and the creator", "[{taskid}] Completed: {agenda}"),
+    "reminder": ("Reminder time reached", "the Lead and Co-Leads", "[{taskid}] Reminder: {agenda}"),
 }
 SEVERITY = {"new_task": "info", "update": "info", "change": "info", "completed": "success", "reminder": "warning"}
 
@@ -57,7 +57,7 @@ def _mailable(*emails) -> list[str]:
     return addr_list(",".join(e for e in emails if e))
 
 
-PLACEHOLDERS = ("taskid", "agenda", "stakeholder", "status", "lead", "lead_email", "creator", "by", "deadline", "action")
+PLACEHOLDERS = ("taskid", "agenda", "stakeholder", "status", "lead", "lead_email", "colead", "creator", "by", "deadline", "action")
 
 
 class _Keep(dict):
@@ -76,6 +76,7 @@ def _vals(task: ShTask, **extra) -> dict:
     return _Keep({"taskid": task.taskid, "agenda": task.agenda, "stakeholder": task.stakeholder,
                   "status": STATUSES.get(task.status, task.status), "lead": person_name(task.lead),
                   "lead_name": person_name(task.lead), "lead_email": task.lead.email if task.lead else "",
+                  "colead": ", ".join(person_name(u) for u in task.coleads),
                   "creator": task.created_by, "deadline": fmt_d(task.deadline), "by": "", "action": "", **extra})
 
 
@@ -137,7 +138,7 @@ def text_page(title: str, intro: str, tables, url: str) -> str:
 
 def field_rows(task: ShTask, html: bool) -> list[tuple[str, str]]:
     rows = []
-    for f in ("taskid", "stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "additional_info", "reference",
+    for f in ("taskid", "stakeholder", "agenda", "status", "matrix", "weight", "lead", "colead", "details", "additional_info", "reference",
               "start_at", "deadline", "reminder_at", "created_at", "created_by"):
         v = value_text(task, f)
         if v:
@@ -185,8 +186,13 @@ def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intr
                 to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc, module="shutro")
 
 
+def _leads(task: ShTask) -> list[str]:
+    """Lead + Co-Leads (3.38.0: Co-Leads get every email the Lead gets)."""
+    return [u.email for u in ([task.lead] if task.lead else []) + list(task.coleads)]
+
+
 def _people(task: ShTask) -> list[str]:
-    return _mailable(task.lead.email if task.lead else "", task.created_by)
+    return _mailable(*_leads(task), task.created_by)
 
 
 # ------------------------------------------------------------------ events
@@ -203,15 +209,17 @@ def update_tables(db: Session, task: ShTask) -> tuple[list, list]:
     return [((f"Updates ({len(ups)})", "Value"), up_t)], [((f"Updates ({len(ups)})", "Value"), up_h)]
 
 
-def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False) -> None:
-    """New task or a new Lead: every field that has a value plus every update so far (3.31.0)."""
-    to = _mailable(task.lead.email if task.lead else "")
+def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False, only: list[str] | None = None) -> None:
+    """New task or a new Lead: every field that has a value plus every update so far (3.31.0).
+    Goes to the Lead and the Co-Leads; only = just these addresses (e.g. Co-Leads added later)."""
+    people = only if only is not None else _leads(task)
+    to = _mailable(*people)
     title = f"{task.taskid}: {'task assigned to you' if reassigned else 'new task'}"
     intro = f"{'Assigned' if reassigned else 'Added'} by {by}."
     ut, uh = update_tables(db, task)
     _send(db, "new_task", task, to, title, intro,
           [(("Field", "Value"), field_rows(task, False))] + ut, [(("Field", "Value"), field_rows(task, True))] + uh,
-          by=by, bell_people=[task.lead.email] if task.lead else [])
+          by=by, bell_people=list(people))
 
 
 def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_body: str = "") -> None:
@@ -264,9 +272,9 @@ def reminder(db: Session, task: ShTask) -> None:
     rows = [("Taskid", task.taskid), ("Agenda", task.agenda), ("Stakeholder", task.stakeholder),
             ("Start Time", fmt_dt(task.start_at)), ("Deadline", fmt_d(task.deadline)),
             ("Priority Matrix", MATRIX.get(task.matrix, ""))]
-    _send(db, "reminder", task, _mailable(task.lead.email if task.lead else ""), f"Reminder: {task.taskid}", "",
+    _send(db, "reminder", task, _mailable(*_leads(task)), f"Reminder: {task.taskid}", "",
           [(("Reminder", ""), rows)], [(("Reminder", ""), [(k, _cell(v)) for k, v in rows])],
-          bell_people=[task.lead.email] if task.lead else [])
+          bell_people=_leads(task))
 
 
 def digest_html(title: str, tasks: list[ShTask], url: str) -> tuple[str, str]:

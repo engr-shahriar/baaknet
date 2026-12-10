@@ -16,7 +16,7 @@ from ...models import ShChange, ShStakeholder, ShTask, ShUpdate, ShWidget, User,
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render
 from . import mail
 from .common import (EDIT_FIELDS, FIELD_LABELS, GROUPS, MATRIX, MATRIX_BADGES, MATRIX_SHORT, SNOOZE_MINUTES, SORTS,
-                     STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, default_start, fmt_d,
+                     STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, default_start, fmt_d, leads_task,
                      fmt_dt, iso_local, log_change, parse_local, perms_of, short_user, snapshot, sort_key, user_label,
                      users, visible_query)
 
@@ -115,6 +115,10 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
         raise ValueError("The deadline is before the start time.")
     task.stakeholder, task.agenda, task.status, task.matrix, task.weight = stake, agenda[:255], status, matrix, weight
     task.lead_id, task.lead = lead.id, lead
+    cids = data.get("colead_ids[]", [])   # 3.38.0: Co-Leads (optional, several; never the Lead)
+    cids = {int(x) for x in ([cids] if isinstance(cids, str) else cids) if str(x).isdigit()} - {lead.id}
+    keep = {u.id for u in task.coleads}
+    task.coleads = [u for u in db.scalars(select(User).where(User.id.in_(cids))) if u.is_active or u.id in keep] if cids else []
     task.details = str(data.get("details", "")).replace("\r\n", "\n")[:200000]
     task.additional_info = str(data.get("additional_info", "")).replace("\r\n", "\n")[:20000]
     task.reference = str(data.get("reference", "")).strip()[:255]
@@ -131,7 +135,8 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
     return [(f, before[f], after[f]) for f in EDIT_FIELDS if before[f] != after[f]]
 
 
-def after_save(db: Session, task: ShTask, by: str, diff, new: bool, old_lead: int | None) -> None:
+def after_save(db: Session, task: ShTask, by: str, diff, new: bool, old_lead: int | None,
+               old_coleads: set[int] | None = None) -> None:
     """Change log, emails and the bell after a task was created / changed."""
     if new:
         log_change(db, task, by, "created")
@@ -145,6 +150,10 @@ def after_save(db: Session, task: ShTask, by: str, diff, new: bool, old_lead: in
         rest = [d for d in rest if d[0] != "status"]
     if task.lead_id != old_lead:
         mail.new_task(db, task, by, reassigned=True)
+    elif old_coleads is not None:   # 3.38.0: Co-Leads added now get the "assigned" email like a new Lead
+        added = [u.email for u in task.coleads if u.id not in old_coleads]
+        if added:
+            mail.new_task(db, task, by, reassigned=True, only=added)
     if rest:
         mail.changes(db, task, by, rest)
 
@@ -155,7 +164,7 @@ def _visible(db: Session, user: User) -> list[ShTask]:
 
 
 def board_columns(db: Session, w: ShWidget, tasks: list[ShTask], user: User) -> list[dict]:
-    ts = [t for t in tasks if (w.show_done or t.status != "completed") and (w.scope != "mine" or t.lead_id == user.id)]
+    ts = [t for t in tasks if (w.show_done or t.status != "completed") and (w.scope != "mine" or leads_task(user, t))]
     ts.sort(key=sort_key(w.sort or "priority"))
     if w.group_by == "status":
         keys = [(k, v) for k, v in STATUSES.items() if w.show_done or k != "completed"]
@@ -185,17 +194,88 @@ def dashboard(request: Request, show: str = "open", user: User = Depends(_any), 
     listed.sort(key=lambda t: (t.lead_id != user.id, t.status == "completed") + sort_key("priority")(t))
     widgets = db.scalars(select(ShWidget).where(ShWidget.user_id == user.id).order_by(ShWidget.position, ShWidget.id)).all()
     boards = [(w, board_columns(db, w, tasks, user)) for w in widgets]
-    mine_open = sum(1 for t in tasks if t.lead_id == user.id and t.status != "completed")
-    overdue = sum(1 for t in tasks if t.lead_id == user.id and t.status != "completed" and t.deadline and t.deadline < utcnow())
+    dp = dash_prefs(user)
     return render(request, "shutro/dashboard.html", _ctx(
-        tasks=listed, show=show, boards=boards, mine_open=mine_open, overdue=overdue, now=utcnow(),
-        can_create="shutro.create" in perms_of(user), can_move=lambda t: can_edit(user, t)))
+        tasks=listed, show=show, boards=boards, now=utcnow(), dp=dp, counters=counters(tasks, user, dp["counters"]),
+        counter_defs=COUNTERS, can_create="shutro.create" in perms_of(user), can_move=lambda t: can_edit(user, t)))
+
+
+# 3.38.0: the counters on top of My dashboard are chosen per user (prefs "shutro_dash")
+COUNTERS = {   # key: (label, test(task, user, now), red when > 0)
+    "mine_open": ("Open, led by me", lambda t, u, n: t.lead_id == u.id and t.status != "completed", False),
+    "mine_overdue": ("Mine overdue", lambda t, u, n: t.lead_id == u.id and t.status != "completed" and t.deadline and t.deadline < n, True),
+    "colead_open": ("Open, co-led by me", lambda t, u, n: any(x.id == u.id for x in t.coleads) and t.status != "completed", False),
+    "colead_overdue": ("Co-led by me, overdue", lambda t, u, n: any(x.id == u.id for x in t.coleads) and t.status != "completed"
+                       and t.deadline and t.deadline < n, True),
+    "mine_today": ("Mine due today", lambda t, u, n: leads_task(u, t) and t.status != "completed" and t.deadline
+                   and _local_day(t.deadline) == _local_day(n), False),
+    "mine_week": ("Mine due in 7 days", lambda t, u, n: leads_task(u, t) and t.status != "completed" and t.deadline
+                  and n <= t.deadline <= n + dt.timedelta(days=7), False),
+    "created_open": ("Open, created by me", lambda t, u, n: t.created_by == u.email and t.status != "completed", False),
+    "mine_do_now": ("Mine: Urgent & Important", lambda t, u, n: leads_task(u, t) and t.status != "completed" and t.matrix == 1, True),
+    "all_open": ("All open tasks", lambda t, u, n: t.status != "completed", False),
+    "all_overdue": ("All overdue", lambda t, u, n: t.status != "completed" and t.deadline and t.deadline < n, True),
+    "pending": ("Pending", lambda t, u, n: t.status == "pending", False),
+    "progress": ("In Progress", lambda t, u, n: t.status == "progress", False),
+    "hold": ("On Hold", lambda t, u, n: t.status == "hold", False),
+    "done_week": ("Completed in the last 7 days", lambda t, u, n: t.status == "completed" and t.completed_at
+                  and t.completed_at >= n - dt.timedelta(days=7), False),
+}
+DEFAULT_DASH = {"counters": ["mine_open", "mine_overdue"], "order": "widgets"}
+
+
+def _local_day(v):
+    from .common import local
+    return local(v).date()
+
+
+def dash_prefs(user: User) -> dict:
+    from ...prefs import get_pref
+    p = get_pref(user, "shutro_dash") or {}
+    cs = [c for c in (p.get("counters") if isinstance(p.get("counters"), list) else DEFAULT_DASH["counters"]) if c in COUNTERS]
+    return {"counters": cs, "order": p.get("order") if p.get("order") in ("widgets", "tasks") else "widgets"}
+
+
+def counters(tasks: list[ShTask], user: User, keys: list[str]) -> list[dict]:
+    """[{key, label, n, red}] for the chosen counters; link = the task list filtered by it."""
+    now = utcnow()
+    out = []
+    for k in keys:
+        label, test, red = COUNTERS[k]
+        out.append({"key": k, "label": label, "n": sum(1 for t in tasks if test(t, user, now)), "red": red})
+    return out
+
+
+@router.get("/counter/{key}")
+def counter_tasks(key: str, user: User = Depends(_any), db: Session = Depends(get_db)):
+    """Task ids behind one counter (the dashboard highlights them in the task list)."""
+    if key not in COUNTERS:
+        return JSONResponse({"ids": []})
+    now, test = utcnow(), COUNTERS[key][1]
+    return {"ids": [t.id for t in _visible(db, user) if test(t, user, now)]}
+
+
+@router.post("/dashboard/prefs")
+async def dashboard_prefs(request: Request, user: User = Depends(_any), db: Session = Depends(get_db)):
+    """3.38.0: which counters (in the ticked order) and whether Widgets or Tasks come first."""
+    from ...prefs import set_pref
+    data = await form_data(request)
+    if data.get("action") == "reset":
+        set_pref(user, "shutro_dash", None)
+    else:
+        cs = data.get("counters[]", [])
+        cs = [c for c in ([cs] if isinstance(cs, str) else cs) if c in COUNTERS]
+        set_pref(user, "shutro_dash", {"counters": list(dict.fromkeys(cs)),
+                                       "order": "tasks" if data.get("order") == "tasks" else "widgets"})
+    db.commit()
+    flash(request, "Dashboard layout saved.")
+    return back("/shutro")
 
 
 @router.get("/matrix")
 def matrix_page(request: Request, scope: str = "all", done: int = 0, user: User = Depends(_any),
                 db: Session = Depends(get_db)):
-    tasks = [t for t in _visible(db, user) if (done or t.status != "completed") and (scope != "mine" or t.lead_id == user.id)]
+    tasks = [t for t in _visible(db, user) if (done or t.status != "completed") and (scope != "mine" or leads_task(user, t))]
     tasks.sort(key=sort_key("priority"))
     quads = {k: [t for t in tasks if t.matrix == k] for k in MATRIX}
     return render(request, "shutro/matrix.html", _ctx(quads=quads, scope=scope, done=done, now=utcnow(),
@@ -252,7 +332,7 @@ async def task_save(tid: int, request: Request, user: User = Depends(_any), db: 
     if not can_edit(user, t):
         raise PermissionDenied("You may not edit this task (shutro.edit, or be its lead / creator).")
     data = await form_data(request)
-    old_lead = t.lead_id
+    old_lead, old_coleads = t.lead_id, {u.id for u in t.coleads}
     try:
         diff = apply_form(db, t, data, new=False)
     except ValueError as e:
@@ -263,7 +343,7 @@ async def task_save(tid: int, request: Request, user: User = Depends(_any), db: 
         flash(request, "Nothing changed.", "info")
         return back(f"/shutro/tasks/{tid}")
     t.updated_at, t.updated_by = utcnow(), user.email
-    after_save(db, t, user.email, diff, False, old_lead)
+    after_save(db, t, user.email, diff, False, old_lead, old_coleads)
     log(db, request, user, "shutro.task_edit", t.taskid, "; ".join(f"{f}: {o} -> {n}" for f, o, n in diff)[:2000])
     db.commit()
     flash(request, f"Saved {t.taskid}: {len(diff)} field(s) changed.")
@@ -443,7 +523,9 @@ async def move(request: Request, user: User = Depends(_any), db: Session = Depen
 # ================================================================== reminders (web + phone app)
 @router.get("/api/reminders")
 def reminders(user: User = Depends(_any), db: Session = Depends(get_db)):
-    rows = db.scalars(select(ShTask).where(ShTask.lead_id == user.id, ShTask.reminder_state == "open")
+    from ...models import sh_task_coleads
+    co = select(sh_task_coleads.c.task_id).where(sh_task_coleads.c.user_id == user.id)   # 3.38.0: Co-Leads too
+    rows = db.scalars(select(ShTask).where((ShTask.lead_id == user.id) | ShTask.id.in_(co), ShTask.reminder_state == "open")
                       .order_by(ShTask.reminder_at)).all()
     return {"items": [{"id": t.id, "taskid": t.taskid, "agenda": t.agenda, "stakeholder": t.stakeholder,
                        "at": fmt_dt(t.reminder_at), "start": fmt_dt(t.start_at), "deadline": fmt_d(t.deadline),
@@ -454,7 +536,7 @@ def reminders(user: User = Depends(_any), db: Session = Depends(get_db)):
 async def reminder_act(tid: int, request: Request, user: User = Depends(_any), db: Session = Depends(get_db)):
     data = await form_data(request)
     t = db.get(ShTask, tid)
-    if t is None or t.lead_id != user.id:
+    if t is None or not leads_task(user, t):
         return JSONResponse({"ok": False}, 404)
     act = data.get("action")
     if act == "complete":

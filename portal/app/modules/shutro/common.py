@@ -20,11 +20,11 @@ MATRIX_BADGES = {1: "danger", 2: "warning", 3: "primary", 4: "secondary"}
 WEIGHTS = (1, 2, 3, 4, 5)
 SNOOZE_MINUTES = (5, 10, 15, 30, 60, 180)
 FIELD_LABELS = {"taskid": "Taskid", "stakeholder": "Stakeholder", "agenda": "Agenda", "status": "Status",
-                "matrix": "Priority Matrix", "weight": "Priority Weight", "lead": "Lead", "details": "Details",
+                "matrix": "Priority Matrix", "weight": "Priority Weight", "lead": "Lead", "colead": "Co-Lead", "details": "Details",
                 "additional_info": "Additional Information",
                 "reference": "Reference", "start_at": "Start Time", "deadline": "Deadline", "reminder_at": "Reminder",
                 "created_at": "Created time", "created_by": "Created by"}
-EDIT_FIELDS = ("stakeholder", "agenda", "status", "matrix", "weight", "lead", "details", "additional_info", "reference", "start_at",
+EDIT_FIELDS = ("stakeholder", "agenda", "status", "matrix", "weight", "lead", "colead", "details", "additional_info", "reference", "start_at",
                "deadline", "reminder_at")
 SORTS = {"deadline": "Deadline", "start_at": "Start time", "priority": "Priority (matrix, then weight)",
          "weight": "Priority weight", "status": "Status", "agenda": "Agenda", "stakeholder": "Stakeholder",
@@ -105,14 +105,23 @@ def perms_of(user) -> set[str]:
     return {p for p in user_permissions(user) if p.startswith("shutro.")}
 
 
+def is_colead(user, task: ShTask) -> bool:
+    return any(u.id == user.id for u in task.coleads)
+
+
+def leads_task(user, task: ShTask) -> bool:
+    """Lead or (3.38.0) Co-Lead: a Co-Lead has the Lead's rights on the task."""
+    return task.lead_id == user.id or is_colead(user, task)
+
+
 def can_see(user, task: ShTask) -> bool:
     p = perms_of(user)
-    return "shutro.view" in p or "shutro.edit" in p or task.lead_id == user.id or task.created_by == user.email
+    return "shutro.view" in p or "shutro.edit" in p or leads_task(user, task) or task.created_by == user.email
 
 
 def can_edit(user, task: ShTask) -> bool:
     p = perms_of(user)
-    return "shutro.edit" in p or (bool(p) and (task.lead_id == user.id or task.created_by == user.email))
+    return "shutro.edit" in p or (bool(p) and (leads_task(user, task) or task.created_by == user.email))
 
 
 def can_delete(user, task: ShTask) -> bool:
@@ -121,14 +130,16 @@ def can_delete(user, task: ShTask) -> bool:
 
 
 def can_update(user, task: ShTask) -> bool:
-    return "shutro.update" in perms_of(user) or task.lead_id == user.id
+    return "shutro.update" in perms_of(user) or leads_task(user, task)
 
 
 def visible_query(user):
     q = select(ShTask)
     p = perms_of(user)
     if "shutro.view" not in p and "shutro.edit" not in p:
-        q = q.where((ShTask.lead_id == user.id) | (ShTask.created_by == user.email))
+        from ...models import sh_task_coleads
+        co = select(sh_task_coleads.c.task_id).where(sh_task_coleads.c.user_id == user.id)
+        q = q.where((ShTask.lead_id == user.id) | (ShTask.created_by == user.email) | ShTask.id.in_(co))
     return q
 
 
@@ -161,6 +172,8 @@ def value_text(task: ShTask, field: str) -> str:
         return str(task.weight) if task.weight else ""
     if field == "lead":
         return user_label(task.lead)
+    if field == "colead":
+        return ", ".join(user_label(u) for u in task.coleads)
     if field in ("start_at", "reminder_at"):
         return fmt_dt(getattr(task, field))
     if field == "deadline":

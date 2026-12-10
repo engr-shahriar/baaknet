@@ -27,6 +27,12 @@
   <div class="col-md-3"><label class="form-label small">Lead <span class="text-danger">*</span></label>
     <select name="lead_id" class="form-select" required {{ ro }}><option value="">choose…</option>{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if t.lead_id == u.id }}>{{ user_label(u) }}</option>{% endfor %}
     {% if t.lead and t.lead not in users %}<option value="{{ t.lead.id }}" selected>{{ user_label(t.lead) }} (inactive)</option>{% endif %}</select></div>
+  <div class="col-md-6"><label class="form-label small">Co-Lead <span class="text-secondary">(optional, several: Ctrl / Shift; they get the same emails as the Lead)</span></label>
+    {% set co_ids = t.coleads|map(attribute='id')|list if t.id else [] %}
+    <input type="hidden" name="colead_ids[]" value="">
+    <select name="colead_ids[]" class="form-select" multiple size="3" {{ ro }}>{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id in co_ids }}>{{ user_label(u) }}</option>{% endfor %}
+    {% for u in t.coleads if t.id and u not in users %}<option value="{{ u.id }}" selected>{{ user_label(u) }} (inactive)</option>{% endfor %}</select>
+    <input class="form-control form-control-sm mt-1" placeholder="Filter the list…" data-filter-select aria-label="Filter Co-Lead list" {{ ro }}></div>
   <div class="col-md-3"><label class="form-label small">Start time</label>
     <input name="start_at" class="form-control sh-date" data-time="1" value="{{ iso_local(t.start_at) }}" {{ ro }}></div>
   <div class="col-md-3"><label class="form-label small">Deadline</label>

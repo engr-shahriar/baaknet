@@ -796,6 +796,7 @@ def _export_shutro(db: Session) -> dict:
         "stakeholders": [_row(x, ("name", "description", "source", "active")) for x in
                          db.scalars(select(ShStakeholder).order_by(ShStakeholder.name))],
         "tasks": [{"id": t.id, **_row(t, _SH_TASK), "lead": emails.get(t.lead_id, ""),
+                   "coleads": [u.email for u in t.coleads],
                    "updates": ups.get(t.id, []), "changes": chs.get(t.id, [])}
                   for t in db.scalars(select(ShTask).order_by(ShTask.id))],
         "widgets": [{"user": emails.get(w.user_id, ""), **_row(w, ("title", "group_by", "scope", "show_done", "sort",
@@ -861,6 +862,7 @@ def _restore_shutro(db: Session, data: dict, replace: bool, rep: Report) -> None
                 setattr(t, k, v)
         lead = users.get(r.get("lead") or "")
         t.lead_id = lead.id if lead else None
+        t.coleads = [users[e] for e in (r.get("coleads") or []) if e in users]   # 3.38.0
         if r.get("lead") and not lead:
             rep.warn(f"shutro: lead {r.get('lead')} of T-{tid:05d} is not a user here; the task has no lead")
         db.flush()
