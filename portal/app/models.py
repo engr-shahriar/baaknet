@@ -198,6 +198,7 @@ class Notification(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     link: Mapped[str] = mapped_column(String(255), default="")
     read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    ref: Mapped[str] = mapped_column(String(32), default="")   # 3.40.0: host alert, turns green when fixed
 
 
 class NotifyRule(Base):
@@ -508,6 +509,11 @@ class HostEvent(Base):
     message: Mapped[str] = mapped_column(String(512), default="")
     details: Mapped[str] = mapped_column(LongText, default="")
     actor: Mapped[str] = mapped_column(String(255), default="")  # who did it (agent: audit/sudo/logins)
+    # 3.40.0: an alerted problem (alert_ref = "a<first event id>", shared by the events of one alert email) and
+    # when / by which event it was fixed (modules/ruddho/resolve.py)
+    alert_ref: Mapped[str] = mapped_column(String(32), default="")
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[str] = mapped_column(String(255), default="")
 
 
 class HostCommand(Base):

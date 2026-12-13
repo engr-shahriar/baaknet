@@ -57,15 +57,18 @@
 {% if can_edit %}{% set r = edit_rule %}
 <form method="post" action="/ruddho/profiles/{{ p.id }}/rules" class="border-top p-3" id="ruleForm">{{ csrf_field() }}
   <input type="hidden" name="rule_id" value="{{ r.id if r else '' }}">
-  <div class="fw-semibold mb-2">{{ 'Edit rule #%d' % (p.rules.index(r) + 1) if r else 'Add rule' }}</div>
+  <div class="fw-semibold mb-2">{{ 'Edit rule #%d' % (p.rules.index(r) + 1) if r else 'Add rule(s)' }}</div>
+  <div class="rule-block" data-n="1">{# 3.40.0: "+ Another rule" clones this block (field names get __2, __3 ...) #}
+  <div class="d-flex align-items-center gap-2 mb-1 rule-block-head d-none"><span class="badge text-bg-secondary rule-no">Rule 1</span>
+    <button type="button" class="btn btn-link btn-sm text-danger p-0 rule-remove" title="Remove this rule from the form"><i class="bi bi-x-circle"></i> remove</button></div>
   <div class="row g-2">
     <div class="col-6 col-md-2"><label class="form-label small">Table</label>
-      <select name="table_name" class="form-select" id="tableSel">{% for t in tables %}<option {% if (r.table_name if r else 'filter') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+      <select name="table_name" class="form-select rule-table" id="tableSel">{% for t in tables %}<option {% if (r.table_name if r else 'filter') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
     <div class="col-6 col-md-2"><label class="form-label small">Chain</label>
-      <select name="chain" class="form-select" id="chainSel" data-current="{{ r.chain if r else 'INPUT' }}"></select></div>
+      <select name="chain" class="form-select rule-chain" id="chainSel" data-current="{{ r.chain if r else 'INPUT' }}"></select></div>
     <div class="col-6 col-md-3"><label class="form-label small">Source IP / CIDR *</label><input name="src" class="form-control" required placeholder="203.0.113.10 or 10.0.0.0/24" value="{{ r.src if r else '' }}"></div>
     <div class="col-6 col-md-3"><label class="form-label small"><i class="bi bi-globe2"></i> Source countries <span class="text-secondary">(GeoIP)</span></label><input name="src_geo" class="form-control" list="geoCountries" maxlength="120" placeholder="any country, or e.g. BD, SG" value="{{ r.src_geo if r else '' }}" title="Two-letter country codes, comma between. The rule then only accepts sources in these countries (and in Source IP; use 0.0.0.0/0 for any IP). Needs agent 1.15.0 and the ipset program on the host.">
-      <datalist id="geoCountries">{% for cc, n in geo_names.items() %}<option value="{{ cc }}">{{ n }}</option>{% endfor %}</datalist></div>
+      </div><datalist id="geoCountries">{% for cc, n in geo_names.items() %}<option value="{{ cc }}">{{ n }}</option>{% endfor %}</datalist>
     <div class="col-6 col-md-2"><label class="form-label small">Source port</label><input name="sport" class="form-control" placeholder="any" value="{{ r.sport if r else '' }}"></div>
     <div class="col-6 col-md-3"><label class="form-label small">Destination IP / CIDR</label><input name="dst" class="form-control" placeholder="any" value="{{ r.dst if r else '' }}"></div>
     <div class="col-6 col-md-2"><label class="form-label small">In interface <span class="text-secondary">(-i)</span></label><input name="in_iface" class="form-control" placeholder="any" maxlength="16" value="{{ r.in_iface if r else '' }}" title="INPUT, FORWARD, PREROUTING. Blank = any interface. eth0, ens192, bond0.100, ppp+"></div>
@@ -77,11 +80,17 @@
       <select name="target" class="form-select" title="ACCEPT lets the packet in; DROP discards it silently; REJECT discards it and tells the sender; RETURN leaves this policy and goes on with the next rule after its jump">{% for tg in targets %}<option {% if (r.target if r else 'ACCEPT') == tg %}selected{% endif %}>{{ tg }}</option>{% endfor %}</select></div>
     <div class="col-6 col-md-2"><label class="form-label small">Date</label><input type="date" name="rule_date" class="form-control" value="{{ r.rule_date.isoformat() if r else today }}"></div>
     <div class="col-12 col-md-4"><label class="form-label small">Reference *</label><input name="reference" class="form-control" required maxlength="120" placeholder="Ticket / change request / reason" value="{{ r.reference if r else '' }}"></div>
-    <div class="col-12 col-md-2 d-flex align-items-end gap-1"><button class="btn btn-baak w-100">{{ 'Save' if r else 'Add' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}</div>
+  </div>
+  </div>
+  <div id="ruleExtra"></div>
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+    {% if not r %}<button type="button" class="btn btn-outline-primary" id="ruleAnother"><i class="bi bi-plus-lg"></i> Another rule</button>{% endif %}
+    <button class="btn btn-baak" id="ruleSubmit">{{ 'Save' if r else 'Submit rule' }}</button>{% if r %}<a href="/ruddho/profiles/{{ p.id }}" class="btn btn-link">Cancel</a>{% endif %}
+    {% if not r %}<span class="small text-secondary">Add several rules at once: <b>+ Another rule</b> opens more fields (the reference and date are copied); <b>Submit rules</b> saves them all together, as one new policy version.</span>{% endif %}
   </div>
   <div class="form-text"><b>GeoIP:</b> with <i>Source countries</i> the rule accepts only sources in those countries (Source IP <code>0.0.0.0/0</code> = any IP there). The portal downloads each country's networks (<a href="/ruddho/geoip">GeoIP countries</a>) and the agent (1.15.0+, needs <code>ipset</code>) loads them as <code>brgeo_&lt;cc&gt;</code>; older agents skip GeoIP rules.<br>* required. Destination port is required for tcp/udp. Interfaces: blank = any; <code>-i</code> works in INPUT / FORWARD / PREROUTING, <code>-o</code> in OUTPUT / FORWARD / POSTROUTING; <code>ppp+</code> matches every ppp interface. Hosts need agent 1.7.0 or newer for interface rules (older agents skip them). The comment is written as <code>/* On YYYY.MM.DD, by &lt;user&gt;, &lt;reference&gt; */</code> where user is the email of whoever added the rule, without the domain.</div>
 </form>
-<script>window.TABLE_CHAINS = {{ tables|tojson }};</script>
+<script>window.TABLE_CHAINS = {{ tables|tojson }};{% if rule_draft %} window.RULE_DRAFT = {{ rule_draft|tojson }};{% endif %}</script>
 {% endif %}
 </div>
 

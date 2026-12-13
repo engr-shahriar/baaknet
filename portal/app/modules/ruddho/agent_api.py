@@ -310,10 +310,12 @@ async def sync(request: Request, db: Session = Depends(get_db)):
             c.exit_code = None
 
     mail: list[HostEvent] = []
+    new: list[HostEvent] = []   # 3.40.0: every new event, for resolve()
     if was_offline:
         ev = HostEvent(host=host, type="online", severity="info", message="Agent is back online")
         db.add(ev)
         mail.append(ev)
+        new.append(ev)
     for raw in (data.get("events") or [])[:200]:
         if not isinstance(raw, dict):
             continue
@@ -323,8 +325,13 @@ async def sync(request: Request, db: Session = Depends(get_db)):
                        message=str(raw.get("message", ""))[:512], details=str(raw.get("details", ""))[:200_000],
                        actor=str(raw.get("actor", "") or "")[:255])
         db.add(ev)
+        new.append(ev)
         if _should_email(db, ev):
             mail.append(ev)
+    if new:   # 3.40.0: problems these events fix -> RESOLVED email in the alert's thread, green bell
+        from .resolve import resolve
+        told = resolve(db, host, new)
+        mail = [e for e in mail if e not in told]
     if mail:
         _email_events(db, host, mail)
     db.commit()

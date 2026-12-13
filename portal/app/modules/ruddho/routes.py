@@ -1251,6 +1251,7 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
                   if h.id not in assigned_host_ids and acc.can_apply(h, p)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "gc": _grant_ctx(db, acc, profile=p),
+        "rule_draft": request.session.pop(f"rule_draft_{p.id}", None),   # 3.40.0: rules sent back after an error
         "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),   # 3.31.0
     })
 
@@ -1313,35 +1314,62 @@ async def profile_edit(pid: int, request: Request, user: User = Depends(current_
     return back(f"/ruddho/profiles/{pid}")
 
 
+RULE_FIELDS = ("table_name", "chain", "src", "src_geo", "sport", "dst", "in_iface", "out_iface", "protocol", "dport",
+               "target", "rule_date", "reference")
+
+
+def _rule_blocks(data) -> list[dict]:
+    """3.40.0: the rule form can carry several rules: the first with plain field names, the others with __2, __3 ..."""
+    blocks = [{k: data.get(k, "") for k in RULE_FIELDS}]
+    nums = sorted({int(m.group(1)) for k in data for m in [re.match(r"^[a-z_]+__(\d+)$", str(k))] if m})
+    for n in nums[:50]:
+        blocks.append({k: data.get(f"{k}__{n}", "") for k in RULE_FIELDS})
+    return blocks
+
+
 @router.post("/profiles/{pid}/rules")
 async def rule_save(pid: int, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
+    """Add one or several rules (3.40.0: "+ Another rule"), or save the edited rule. Several rules are saved all
+    together or, if one is wrong, none of them (the form comes back filled in)."""
     data = await form_data(request)
     acc = Access(user, db)
     p = _profile(db, pid, acc)
     _editable(acc, p)
-    try:
-        values = validate_rule(data)
-        if not values["reference"]:
-            raise RuleError("Reference is required: give the ticket, change request or reason for this rule.")
-    except RuleError as exc:
-        flash(request, str(exc), "danger")
-        return back(f"/ruddho/profiles/{pid}")
     rid = int(data["rule_id"]) if data.get("rule_id", "").isdigit() else None
     rule = next((r for r in p.rules if r.id == rid), None) if rid else None
-    if rule is None:
-        rule = ProfileRule(created_by=user.email, position=max([r.position for r in p.rules] or [0]) + 1)
-        p.rules.append(rule)
-        action = "rule.add"
+    blocks = _rule_blocks(data) if rule is None else [{k: data.get(k, "") for k in RULE_FIELDS}]
+    many = len(blocks) > 1
+    checked = []
+    for i, raw in enumerate(blocks, 1):
+        try:
+            values = validate_rule(raw)
+            if not values["reference"]:
+                raise RuleError("Reference is required: give the ticket, change request or reason for this rule.")
+        except RuleError as exc:
+            flash(request, (f"Rule {i}: " if many else "") + str(exc) + (" Nothing was saved; the rules are still in the form."
+                                                                      if many else ""), "danger")
+            if rule is None:
+                request.session[f"rule_draft_{pid}"] = blocks
+            return back(f"/ruddho/profiles/{pid}" + ("#ruleForm" if rule is None else ""))
+        checked.append(values)
+    if rule is not None:
+        for k, v in checked[0].items():
+            setattr(rule, k, v)
+        log(db, request, user, "rule.edit", p.name, json.dumps(checked[0], default=str))
     else:
-        action = "rule.edit"
-    for k, v in values.items():
-        setattr(rule, k, v)
-    bump_profile(p, user)
-    log(db, request, user, action, p.name, json.dumps(values, default=str))
+        pos = max([r.position for r in p.rules] or [0])
+        for values in checked:
+            pos += 1
+            new = ProfileRule(created_by=user.email, position=pos)
+            for k, v in values.items():
+                setattr(new, k, v)
+            p.rules.append(new)
+            log(db, request, user, "rule.add", p.name, json.dumps(values, default=str))
+    bump_profile(p, user)   # one new version for all the rules
     db.commit()
     outdated = sum(1 for a in p.assignments)
-    msg = "Rule saved."
+    msg = f"{len(checked)} rules added." if len(checked) > 1 else "Rule saved."
     if outdated and get_setting(db, "auto_push_now") == "true":
         msg += f" Pushed to its {outdated} host(s) right away; the agents apply it on their next poll."
     elif outdated:
@@ -1349,7 +1377,7 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
         msg += (f" Applied on {outdated} host(s): pushed automatically after {auto} quiet minute(s), or push now."
                 if auto > 0 else f" Applied on {outdated} host(s): use 'Push to all hosts' to deploy the change.")
     flash(request, msg)
-    _geo_notice(request, db, values.get("src_geo", ""))
+    _geo_notice(request, db, ",".join(dict.fromkeys(c for v in checked for c in (v.get("src_geo") or "").split(",") if c)))
     return back(f"/ruddho/profiles/{pid}")
 
 

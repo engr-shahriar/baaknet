@@ -657,6 +657,7 @@ SETTINGS_FORM = [
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
         ("notify_portal_changes", "Email every change made in the portal (apply, remove, disable, push, baseline) to the alert recipients", "bool"),
         ("notify_any_change", "Email on ANY iptables change made outside the portal", "bool"),
+        ("notify_resolved", "Email RESOLVED when an alerted problem is fixed (agent back online, DROP back, apply ok, ...), with the same subject as the alert so it joins its email thread; the alert's bell notification turns green either way", "bool"),
         ("auto_push_now", "Push policy edits to all hosts of the policy right away, on save (recommended)", "bool"),
         ("auto_push_minutes", "If the switch above is off: auto-push edited policies after (quiet minutes, 0 = only manual Push)", "number"),
         ("approval_submit_minutes", "Submit held change requests for approval automatically after (quiet minutes, 0 = only by the Submit button)", "number"),

@@ -114,18 +114,79 @@ document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('cl
   const el = document.querySelector(btn.dataset.copy);
   navigator.clipboard.writeText(el.value || el.textContent).then(() => { btn.innerHTML = '<i class="bi bi-check2"></i> Copied'; });
 }));
-// Table -> chain dependent select on the rule form
-(function () {
-  const t = document.getElementById('tableSel'), c = document.getElementById('chainSel');
+// Table -> chain dependent select on the rule form (3.40.0: in every rule block of the form)
+function ruleChainFill(block) {
+  const t = block.querySelector('.rule-table'), c = block.querySelector('.rule-chain');
   if (!t || !c || !window.TABLE_CHAINS) return;
-  function fill() {
+  const fill = () => {
     const cur = c.value || c.dataset.current;
     c.innerHTML = '';
     (window.TABLE_CHAINS[t.value] || []).forEach(ch => {
       const o = document.createElement('option'); o.textContent = ch; if (ch === cur) o.selected = true; c.appendChild(o);
     });
-  }
+  };
   t.addEventListener('change', fill); fill();
+}
+// 3.40.0: several rules in one go. "+ Another rule" clones the first block of #ruleForm with the field names
+// suffixed __2, __3 ... (reference, date, table, chain, protocol and action copied from the last block, the
+// addresses and ports empty); the server saves them all or none (modules/ruddho/routes.rule_save).
+(function () {
+  const form = document.getElementById('ruleForm');
+  if (!form) return;
+  const first = form.querySelector('.rule-block');
+  if (!first) return;
+  ruleChainFill(first);
+  const extra = document.getElementById('ruleExtra'), add = document.getElementById('ruleAnother'),
+    submit = document.getElementById('ruleSubmit');
+  if (!add) return;
+  const KEEP = ['table_name', 'chain', 'protocol', 'target', 'rule_date', 'reference'];
+  let next = 2;
+  const blocks = () => [...form.querySelectorAll('.rule-block')];
+  const renumber = () => {
+    const all = blocks();
+    all.forEach((b, i) => {
+      b.querySelector('.rule-no').textContent = 'Rule ' + (i + 1);
+      b.querySelector('.rule-block-head').classList.toggle('d-none', all.length < 2);
+      b.querySelector('.rule-remove').classList.toggle('d-none', i === 0);
+    });
+    submit.textContent = all.length > 1 ? 'Submit ' + all.length + ' rules' : 'Submit rule';
+  };
+  const base = el => el.name.replace(/__\d+$/, '');
+  const newBlock = (values) => {
+    const last = blocks().pop(), n = next++;
+    const b = first.cloneNode(true);
+    b.dataset.n = n;
+    b.removeAttribute('id');
+    b.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+    b.querySelectorAll('datalist').forEach(el => el.remove());
+    b.classList.add('border-top', 'pt-2', 'mt-2');
+    b.querySelectorAll('[name]').forEach(el => {
+      const k = base(el);
+      el.name = k + '__' + n;
+      const prev = last.querySelector('[name="' + (last === first ? k : k + '__' + last.dataset.n) + '"]');
+      if (values) el.value = values[k] != null ? values[k] : el.value;
+      else if (KEEP.includes(k) && prev) el.value = prev.value;
+      else if (el.tagName === 'INPUT') el.value = '';
+      if (k === 'chain') el.dataset.current = values ? (values.chain || 'INPUT') : (prev ? prev.value : 'INPUT');
+    });
+    b.querySelector('.rule-remove').addEventListener('click', () => { b.remove(); renumber(); });
+    extra.appendChild(b);
+    ruleChainFill(b);
+    renumber();
+    return b;
+  };
+  add.addEventListener('click', () => { const b = newBlock(); const f = b.querySelector('input[name^="src"]'); if (f) f.focus(); });
+  // after a failed submit the server sends the rules back (window.RULE_DRAFT): put them in the form again
+  if (Array.isArray(window.RULE_DRAFT) && window.RULE_DRAFT.length) {
+    const d = window.RULE_DRAFT;
+    first.querySelectorAll('[name]').forEach(el => {
+      const k = base(el); if (d[0][k] != null) el.value = d[0][k];
+      if (k === 'chain') el.dataset.current = d[0].chain || 'INPUT';
+    });
+    first.querySelector('.rule-table').dispatchEvent(new Event('change'));
+    d.slice(1).forEach(v => newBlock(v));
+  }
+  renumber();
 })();
 // Host page: select all / filter for the apply checklist
 document.querySelectorAll('[data-check-all]').forEach(a => a.addEventListener('click', e => {

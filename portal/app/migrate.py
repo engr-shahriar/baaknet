@@ -51,6 +51,12 @@ ADDED_COLUMNS = {
     },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",
+        "alert_ref": "VARCHAR(32) NOT NULL DEFAULT ''",      # 3.40.0: alerted issue, waiting for its fix
+        "resolved_at": "DATETIME NULL",                       # 3.40.0
+        "resolved_by": "VARCHAR(255) NOT NULL DEFAULT ''",    # 3.40.0: the event that fixed it
+    },
+    "notifications": {
+        "ref": "VARCHAR(32) NOT NULL DEFAULT ''",             # 3.40.0: alert_ref of the host alert it reports
     },
     "sutra_hosts": {
         "telnet_port": "INTEGER NOT NULL DEFAULT 23",   # 3.35.0: telnet

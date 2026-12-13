@@ -60,6 +60,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "auto_push_now": "true",   # 3.24.2: push policy edits to their hosts on save
     "approval_submit_minutes": "1",
     "notify_portal_changes": "true",   # email every change made in the portal
+    "notify_resolved": "true",         # 3.40.0: email RESOLVED (same subject as the alert) when a problem is fixed
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
     "auto_backup_last": "",
@@ -202,8 +203,10 @@ def alert_recipients(db: Session) -> list[str]:
 SEVERITIES = ("critical", "approval", "warning", "info", "success")
 
 
-def notify(db: Session, emails, severity: str, title: str, body: str = "", link: str = "", module: str = "core") -> int:
-    """Bell notification for these users (by email; unknown or inactive addresses are skipped)."""
+def notify(db: Session, emails, severity: str, title: str, body: str = "", link: str = "", module: str = "core",
+           ref: str = "") -> int:
+    """Bell notification for these users (by email; unknown or inactive addresses are skipped).
+    ref (3.40.0): the host alert it reports, so it can turn green when the problem is fixed."""
     want = {e.strip().lower() for e in emails if e and "@" in e}
     if not want:
         return 0
@@ -214,7 +217,7 @@ def notify(db: Session, emails, severity: str, title: str, body: str = "", link:
     for u in db.scalars(select(User).where(User.is_active.is_(True))):
         if u.email.lower() in want:
             db.add(Notification(user_id=u.id, severity=sev, title=title[:255], body=body[:4000], link=link[:255],
-                                module=module[:16]))
+                                module=module[:16], ref=ref[:32]))
             n += 1
     return n
 
@@ -513,7 +516,7 @@ ACTION_HINTS = {
 
 def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str = "-", action: str = "",
                     events: str = "", to: list[str] | None = None, link: str = "", desired: dict | None = None,
-                    skip_bell=None, mutable: bool = True) -> None:
+                    skip_bell=None, mutable: bool = True, ref: str = "", bell_rules: bool = True) -> None:
     """Every host-related email (alerts, changes, approvals) uses the same template and subject, so mail
     clients thread them per host: EVENT / WHO / ACTION / LINK on top, then details, then the change and
     the current vs requested managed rules."""
@@ -539,13 +542,16 @@ def queue_host_mail(db: Session, host, severity: str, title: str, *, actor: str 
         r_bell, r_mail = set(), set()
     mail = sorted({e.lower() for e in (to if to is not None else alert_recipients(db))} | r_mail)
     bell = r_bell - {e.lower() for e in (skip_bell or [])} - {e.lower() for e in (to or [])}
+    if not bell_rules:   # 3.40.0: a "resolved" email turns the alert's bell notifications green instead
+        bell = set()
     if mutable:   # 3.34.0: host muted for some people / everyone (modules/ruddho/mutes.py)
         from .modules.ruddho.mutes import keep
         mail, bell = keep(db, host, mail), set(keep(db, host, bell))
     if mail:
         queue_email(db, " ".join(subject.split())[:200], body, to=mail, prefix=False, module="ruddho")
     if bell:
-        notify(db, bell, severity, f"{host.name}: {title}", events[:1000], f"/ruddho/hosts/{host.id}", module="ruddho")
+        notify(db, bell, severity, f"{host.name}: {title}", events[:1000], f"/ruddho/hosts/{host.id}", module="ruddho",
+               ref=ref)
 
 
 def fill_template(template: str, **values) -> str:
@@ -583,8 +589,10 @@ def queue_alert(db: Session, host, events: list, extra: str = "") -> None:
                    if e.type in ACTION_HINTS), "")
     holders = users_with(db, "alerts.receive") if get_bool(db, "notify_admins_bell") else []
     from .modules.ruddho.mutes import keep
+    from .modules.ruddho.resolve import mark_alerted
+    ref = mark_alerted(db, events)   # 3.40.0: problems that a later event can fix ("resolved" email, green bell)
     skip, holders = holders, keep(db, host, holders)   # 3.34.0: muted people get no bell either
     queue_host_mail(db, host, worst, title, actor=actors[-1] if actors else "-", action=action,
-                    events="\n".join(blocks), skip_bell=skip)
+                    events="\n".join(blocks), skip_bell=skip, ref=ref)
     notify(db, holders, worst, f"{host.name}: {title}", "\n".join(blocks)[:1000],
-           f"/ruddho/hosts/{host.id}", module="ruddho")
+           f"/ruddho/hosts/{host.id}", module="ruddho", ref=ref)

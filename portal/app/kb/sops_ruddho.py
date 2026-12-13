@@ -79,26 +79,29 @@ SOPS = [
             "Click **Create**. The policy page opens.",
             Shot(None, do=[fill(RULE + "input[name=src]", "203.0.113.10"), select(RULE + "select[name=protocol]", "tcp"),
                            fill(RULE + "input[name=dport]", "22"), select(RULE + "select[name=target]", "ACCEPT"),
-                           fill(RULE + "input[name=reference]", "CR-1021 admin PC")],
+                           fill(RULE + "input[name=reference]", "CR-1021 admin PC"), click("#ruleAnother"),
+                           fill(RULE + "input[name=src__2]", "10.10.0.0/24"), fill(RULE + "input[name=dport__2]", "22"),
+                           fill(RULE + "input[name=reference__2]", "Office LAN")],
                  marks={6: [RULE + "select[name=table_name]", RULE + "#chainSel"], 7: RULE + "input[name=src]",
                         8: [RULE + "select[name=protocol]", RULE + "input[name=dport]"], 9: RULE + "select[name=target]",
-                        10: RULE + "input[name=reference]", 11: RULE + "button.btn-baak"},
-                 then=[click(RULE + "button.btn-baak"),
-                       fill(RULE + "input[name=src]", "10.10.0.0/24"), fill(RULE + "input[name=dport]", "22"),
-                       fill(RULE + "input[name=reference]", "Office LAN"), click(RULE + "button.btn-baak"),
+                        10: RULE + "input[name=reference]", 11: "#ruleAnother", 12: "#ruleSubmit"},
+                 then=[click("#ruleSubmit"),
                        # a second policy for the other guides
                        goto("/ruddho/profiles"), js(SHOW.format("addProfile")),
                        fill("#addProfile input[name=name]", "SIP-Trunks"), fill("#addProfile input[name=description]", "Carrier SIP signalling"),
                        click("#addProfile button.btn-baak"), fill(RULE + "input[name=src]", "198.51.100.0/24"),
                        select(RULE + "select[name=protocol]", "udp"), fill(RULE + "input[name=dport]", "5060"),
-                       fill(RULE + "input[name=reference]", "Carrier A"), click(RULE + "button.btn-baak")]),
+                       fill(RULE + "input[name=reference]", "Carrier A"), click("#ruleSubmit")]),
             "In the rule form, keep **Table** *filter* and **Chain** *INPUT* (traffic coming in to the server) unless told otherwise.",
             "Type the **Source IP / CIDR**: the computer or network that may connect, e.g. `203.0.113.10` or `10.10.0.0/24`. "
             "`0.0.0.0/0` means anyone.",
             "Pick the **Protocol** (tcp / udp) and type the **Destination port**, e.g. `22` for SSH, `80,443` for web, `5060` for SIP.",
             "Keep the **Action** *ACCEPT* (let it in). DROP / REJECT block it.",
             "Type a **Reference**: why this rule exists (ticket number, name). It is required.",
-            "Click **Add**. Repeat for every address that needs access.",
+            "More rules? Click **+ Another rule**: fields for one more rule open below (table, chain, protocol, action, "
+            "date and reference are copied; type the new address and port). *remove* takes one out again.",
+            "Click **Submit rule** (or **Submit 2 rules**, ...). All rules are saved together. If one is wrong, nothing is "
+            "saved: the red message says which rule, and every rule stays in the form to fix.",
         ],
         result="The rules are listed at the top of the policy page. Nothing changes on any host until you apply the policy.",
         tips=["Order matters: the first rule is checked first. Use the position box or the arrows to move a rule.",
@@ -277,7 +280,10 @@ SOPS = [
             "Each line shows the time, host, severity (critical / warning / info) and what happened. Search and filter at the top.",
             "Click an event to see its details, e.g. **who** changed iptables by hand and the exact rules.",
         ],
-        tips=["Critical events are also emailed to the alert recipients (Settings → Notifications)."],
+        tips=["Critical events are also emailed to the alert recipients (Settings → Notifications).",
+              "When the problem is fixed later (agent back online, DROP back, chains restored), a **RESOLVED** email with "
+              "the same subject follows in the same mail thread, the bell notification turns green, and the event shows "
+              "a green **resolved** badge (red **open** until then)."],
         related=["check-host"]),
 
     SOP("ruddho", "mute-host", "Mute a host's notifications for a while",

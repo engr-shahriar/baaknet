@@ -9,7 +9,7 @@
 {% if q %}<div class="small text-secondary mb-2">Events matching <b>{{ q }}</b>{% if severity %} with severity {{ severity }}{% endif %}{% if has_next or page > 1 %}, page {{ page }}{% endif %}.</div>{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="ruddho-events" data-sortable class="table table-sm mb-0 align-middle">
 <thead><tr><th>Time</th><th>Host</th><th>Severity</th><th>Event</th><th>Message</th></tr></thead><tbody>
-{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}</td><td><code>{{ e.type }}</code></td>
+{% for e in events %}<tr><td class="small text-nowrap">{{ e.ts|ts }}</td><td><a href="/ruddho/hosts/{{ e.host_id }}">{{ e.host.name }}</a></td><td>{{ sev_badge(e.severity) }}{% if e.resolved_at %} <span class="badge text-bg-success" title="Fixed {{ e.resolved_at|ts }} by {{ e.resolved_by }}"><i class="bi bi-check2-circle"></i> resolved</span>{% elif e.alert_ref %} <span class="badge text-bg-light border text-danger" title="Alerted; not fixed yet">open</span>{% endif %}</td><td><code>{{ e.type }}</code></td>
 <td class="small">{{ e.message }}{% if e.actor %}<div class="text-body-secondary"><i class="bi bi-person-exclamation"></i> {{ e.actor }}</div>{% endif %}{% if e.details %} <a href="/ruddho/events/{{ e.id }}" target="_blank">details</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="text-center text-secondary py-4">{{ "No events match your search." if q else "No events." }}</td></tr>{% endfor %}
 </tbody></table></div></div>
