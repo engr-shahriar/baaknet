@@ -704,7 +704,7 @@ class SutraSession(Base):
 # --------------------------------------------------------------------------- module 3: Baak Boraddo
 def number_category(var: str) -> str:
     """3.41.0: "Prime" for the variable part (digits after the prefix) made of two halves that are equal (XYZXYZ) or each
-    one repeated digit (XXXYYY); "Special" for repeated pairs (XXYYZZ); otherwise "Generic". Needs an even length >= 4."""
+    one repeated digit (XXXYYY); "Special" for repeated pairs (XXYYZZ); also Prime: XXXXYY and YYXXXX (3.41.1); otherwise "Generic". Needs an even length >= 4."""
     n = len(var)
     if not var.isdigit() or n < 4 or n % 2:
         return "Generic"
@@ -712,6 +712,8 @@ def number_category(var: str) -> str:
     a, b = var[:h], var[h:]
     if h >= 3 and (a == b or (len(set(a)) == 1 and len(set(b)) == 1)):
         return "Prime"
+    if n >= 6 and ((len(set(var[:-2])) == 1 and var[-2] == var[-1]) or (var[0] == var[1] and len(set(var[2:])) == 1)):
+        return "Prime"      # 3.41.1: a quad plus a pair, XXXXYY or YYXXXX
     if all(var[i] == var[i + 1] for i in range(0, n, 2)):
         return "Special"
     return "Generic"

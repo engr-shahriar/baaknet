@@ -685,15 +685,20 @@ def _category_candidates(n: int):
     for i in range(10):
         for j in range(10):
             yield str(i) * h + str(j) * h             # XXXYYY
+    if n >= 6:
+        for i in range(10):
+            for j in range(10):
+                yield str(i) * (n - 2) + str(j) * 2   # XXXXYY
+                yield str(j) * 2 + str(i) * (n - 2)   # YYXXXX
     if n >= 4:
         for i in range(10 ** h):
             yield "".join(c * 2 for c in str(i).zfill(h))   # XXYYZZ
 
 
 def backfill_categories(db: Session) -> int:
-    """3.41.0, once: mark the Special / Prime numbers that already have a row (the others stay Generic)."""
+    """3.41.0 (rules widened in 3.41.1), once: mark the Special / Prime numbers that already have a row (own category text is kept)."""
     from sqlalchemy import update
-    if get_setting(db, "boraddo_category_v341") == "true":
+    if get_setting(db, "boraddo_category_v3411") == "true":
         return 0
     done = 0
     for p in prefixes(db):
@@ -707,10 +712,10 @@ def backfill_categories(db: Session) -> int:
                 nums = [p.prefix + c for c in part if number_category(c) == cat and len(p.prefix + c) == p.length]
                 if nums:
                     done += db.execute(update(BoraddoNumber).where(BoraddoNumber.number.in_(nums),
-                                                                   BoraddoNumber.category == "Generic")
+                                                                   BoraddoNumber.category.in_(("Generic", "Special")))
                                        .values(category=cat)).rowcount or 0
         db.commit()
-    set_setting(db, "boraddo_category_v341", "true")
+    set_setting(db, "boraddo_category_v3411", "true")
     db.commit()
     return done
 
