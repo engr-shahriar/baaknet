@@ -39,7 +39,7 @@ services:
       BAAKNET_WINBOX_VNC_HOST: winbox
       BAAKNET_SYSMON_SOCKET: /run/sysmon/sysmon.sock
     volumes:
-      - ./certs:/certs:ro
+      - ./certs:/certs   # 3.42.0: writable, Settings -> HTTPS certificate installs a certificate here
       - ./backups:/backups
       - ./sutra-logs:/sutra-logs
       - sysmon_run:/run/sysmon
@@ -126,6 +126,15 @@ services:
   web:
     image: nginx:stable-alpine
     restart: unless-stopped
+    # 3.42.0: reload nginx within 20 s when portal.crt / portal.key change (certificate installed in Settings,
+    # reconfigure.sh, letsencrypt.sh), no restart or shell needed
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ( last=""; while sleep 20; do cur="$$(cat /certs/portal.crt /certs/portal.key 2>/dev/null | md5sum)";
+          if [ -n "$$last" ] && [ "$$cur" != "$$last" ]; then nginx -t >/dev/null 2>&1 && nginx -s reload; fi; last="$$cur"; done ) &
+        exec nginx -g 'daemon off;'
     ports:
       - "${BAAKNET_BIND:-0.0.0.0}:${BAAKNET_PORT:-8443}:8080"
     volumes:

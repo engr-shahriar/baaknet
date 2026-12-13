@@ -605,6 +605,7 @@ fi
 chown -R root:root "$INSTALL_DIR"
 # ...except the folders the portal / worker (uid 10001) write to
 chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs"
+chown -R 10001:10001 "$INSTALL_DIR/certs"; chmod 755 "$INSTALL_DIR/certs"   # 3.42.0: Settings -> HTTPS certificate writes here (the key stays 600, nginx runs as root)
 echo
 echo -e "${C_G}=====================================================================${C_0}"
 echo -e "${C_G}  Baak SHOILI is running${C_0}"

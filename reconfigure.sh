@@ -160,6 +160,7 @@ if [ "$SCHEME" = https ] && [ "$KEEP_CERT" = 0 ]; then
   fi
 fi
 
+chown -R 10001:10001 "$INSTALL_DIR/certs" 2>/dev/null || true   # 3.42.0: the portal may replace certificates from Settings
 cd "$INSTALL_DIR"
 docker compose up -d --force-recreate portal worker web
 PORT="$(get BAAKNET_PORT)"

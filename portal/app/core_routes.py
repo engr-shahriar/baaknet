@@ -739,6 +739,12 @@ def _global_base_counts(db: Session) -> dict | None:
     return {c: len(g[c]) for c in g}
 
 
+def _tls_ctx() -> dict:
+    from . import tls_cert
+    return {"https": config.public_url.startswith("https"), "info": tls_cert.describe(), "can_write": tls_cert.can_write(),
+            "backup": tls_cert.has_backup(), "host": tls_cert.portal_host()}
+
+
 @router.get("/admin/settings")
 def settings_page(request: Request, user: User = Depends(require("settings.manage")),
                   db: Session = Depends(get_db)):
@@ -756,7 +762,7 @@ def settings_page(request: Request, user: User = Depends(require("settings.manag
         "recipients": alert_recipients(db), "outbox": outbox, **_notify_ctx(db),
         "mail_modules": [(k, v) for k, v in MAIL_MODULES.items() if k == "core" or module_enabled(k)],
         "mod_installed": [(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo", "shutro") if k in config.installed_modules],
-        "mod_on": config.modules, "winbox_installed": bool(config.winbox_installed), "winbox_on": bool(config.winbox_gateway),
+        "tls": _tls_ctx(), "mod_on": config.modules, "winbox_installed": bool(config.winbox_installed), "winbox_on": bool(config.winbox_gateway),
     })
 
 
@@ -783,6 +789,44 @@ async def settings_modules(request: Request, user: User = Depends(require("setti
           + ". Switched-off modules keep their data and come back as they were when switched on again."
           + (" The background worker follows within a minute." if off != before_off else ""))
     return back("/admin/settings#modules")
+
+
+@router.post("/admin/settings/certificate")
+async def settings_certificate(request: Request, user: User = Depends(require("settings.manage")),
+                               db: Session = Depends(get_db)):
+    """3.42.0: install the portal's own TLS certificate (certificate file(s) + private key). Superadmins only."""
+    from . import tls_cert
+    from .web import form_with_files
+    fields, files = await form_with_files(request, multi=True)
+    if not user.is_superadmin:
+        flash(request, "Only a superadmin can change the certificate.", "danger")
+        return back("/admin/settings#certificate")
+    action = str(fields.get("action", "install"))
+    try:
+        if action == "revert":
+            tls_cert.revert()
+            audit(db, user.email, "settings.certificate", "revert", "previous certificate restored", ip=client_ip(request))
+            db.commit()
+            flash(request, "The previous certificate is back. The web server reloads it within about 30 seconds.")
+            return back("/admin/settings#certificate")
+        certs = [b for _, b in (files.get("certs") or []) if b]
+        keys = [b for _, b in (files.get("key") or []) if b]
+        if not certs or not keys:
+            raise tls_cert.CertError("Choose the certificate file(s) and the private key file.")
+        if sum(len(b) for b in certs) > 200_000 or len(keys[0]) > 20_000:
+            raise tls_cert.CertError("The files are too large for a certificate.")
+        built = tls_cert.build(certs, keys[0])
+        note = tls_cert.install(built)
+    except tls_cert.CertError as e:
+        flash(request, str(e), "danger")
+        return back("/admin/settings#certificate")
+    audit(db, user.email, "settings.certificate", "install", built["info"], ip=client_ip(request))
+    db.commit()
+    flash(request, "Certificate installed: " + built["info"] + ". The web server reloads it within about 30 seconds "
+          "(press Ctrl+F5 afterwards). Agents 1.10.0+ switch to the system trust store by themselves." + note)
+    for w in built["warnings"]:
+        flash(request, w, "warning")
+    return back("/admin/settings#certificate")
 
 
 # ------------------------------------------------- notification rules + messages (3.19.0)
