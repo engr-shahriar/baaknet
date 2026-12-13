@@ -702,6 +702,27 @@ class SutraSession(Base):
 
 
 # --------------------------------------------------------------------------- module 3: Baak Boraddo
+def number_category(var: str) -> str:
+    """3.41.0: "Prime" for the variable part (digits after the prefix) made of two halves that are equal (XYZXYZ) or each
+    one repeated digit (XXXYYY); "Special" for repeated pairs (XXYYZZ); otherwise "Generic". Needs an even length >= 4."""
+    n = len(var)
+    if not var.isdigit() or n < 4 or n % 2:
+        return "Generic"
+    h = n // 2
+    a, b = var[:h], var[h:]
+    if h >= 3 and (a == b or (len(set(a)) == 1 and len(set(b)) == 1)):
+        return "Prime"
+    if all(var[i] == var[i + 1] for i in range(0, n, 2)):
+        return "Special"
+    return "Generic"
+
+
+def _default_category(ctx) -> str:
+    p = ctx.get_current_parameters()
+    num, pre = str(p.get("number") or ""), str(p.get("prefix") or "")
+    return number_category(num[len(pre):] if pre and num.startswith(pre) else num[5:])
+
+
 class BoraddoNumber(Base):
     """A subscriber number someone has set at least once. Numbers without a row are plainly Free."""
     __tablename__ = "boraddo_numbers"
@@ -710,6 +731,7 @@ class BoraddoNumber(Base):
     prefix: Mapped[str] = mapped_column(String(16), index=True)
     status: Mapped[str] = mapped_column(String(16), default="free", index=True)  # free|prebooked|allotted|discontinued
     client: Mapped[str] = mapped_column(String(255), default="")
+    category: Mapped[str] = mapped_column(String(32), default=_default_category)  # Generic|Special|Prime or own text, v3.41
     status_by: Mapped[str] = mapped_column(String(128), default="")     # "by": user name of the status change
     status_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # "on": date of the status
     channel: Mapped[str] = mapped_column(String(32), default="")      # channel number (digits), v3.1

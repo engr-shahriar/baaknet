@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...core import get_setting, set_setting, to_local
-from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, utcnow
+from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, number_category, utcnow
 
 STATUSES = ("free", "prebooked", "allotted", "discontinued")
 STATUS_LABELS = {"free": "Free", "prebooked": "Prebooked", "allotted": "Allotted", "discontinued": "Discontinued"}
@@ -28,6 +28,7 @@ _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "preboo
                    "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
 # 3.7.0 fields, handled generically: (key, label, kind, max length, search filter key, CSV header names)
 EXTRA = (
+    ("category", "Category", "text", 32, "fcg", ("category", "cat")),   # 3.41.0: Generic (default) / Special / Prime / own text
     ("cdr_name", "CDR name", "text", 128, "fcd", ("cdr name", "cdr_name", "cdr")),
     ("rate", "Rate", "decimal", 32, "fra", ("rate",)),
     ("rec_date", "Act. Date", "date", 10, "fdt", ("date", "act. date", "act date", "activation date", "activation_date", "rec_date")),
@@ -38,7 +39,7 @@ EXTRA = (
 EXTRA_KEYS = tuple(e[0] for e in EXTRA)
 EXTRA_KIND = {e[0]: e[2] for e in EXTRA}
 EXTRA_FILTER = {e[4]: e[0] for e in EXTRA}
-FIELDS = ("status", "channel", "client", "status_by", "status_on", "shortcode") + EXTRA_KEYS + ("remarks",)
+FIELDS = ("status", "channel", "client", "category", "status_by", "status_on", "shortcode") + tuple(k for k in EXTRA_KEYS if k != "category") + ("remarks",)
 FIELD_LABELS = {"status": "Status", "channel": "Channel", "client": "Client name", "status_by": "By", "status_on": "Updated On", "shortcode": "Shortcode",
                 **{e[0]: e[1] for e in EXTRA}, "remarks": "Remarks"}
 FIELD_MAX = {"channel": 32, "shortcode": 32, "client": 255, "status_by": 128, "remarks": 2000, **{e[0]: e[3] for e in EXTRA}}
@@ -230,6 +231,8 @@ def set_extra(row: BoraddoNumber, values: dict) -> None:
         v = values[k]
         if EXTRA_KIND[k] == "date":
             setattr(row, k, dt.date.fromisoformat(v) if v else None)
+        elif k == "category":
+            row.category = v or number_category((row.number or "")[len(row.prefix or ""):] if (row.number or "").startswith(row.prefix or "\0") else "")
         else:
             setattr(row, k, v or "")
 
@@ -673,7 +676,47 @@ def generate_in_background() -> None:
     threading.Thread(target=run, daemon=True, name="boraddo-generate").start()
 
 
+def _category_candidates(n: int):
+    """Every variable part of n digits that is Special or Prime (n even, >= 4): a few thousand at most."""
+    h = n // 2
+    for i in range(10 ** h):
+        a = str(i).zfill(h)
+        yield a + a                                   # XYZXYZ
+    for i in range(10):
+        for j in range(10):
+            yield str(i) * h + str(j) * h             # XXXYYY
+    if n >= 4:
+        for i in range(10 ** h):
+            yield "".join(c * 2 for c in str(i).zfill(h))   # XXYYZZ
+
+
+def backfill_categories(db: Session) -> int:
+    """3.41.0, once: mark the Special / Prime numbers that already have a row (the others stay Generic)."""
+    from sqlalchemy import update
+    if get_setting(db, "boraddo_category_v341") == "true":
+        return 0
+    done = 0
+    for p in prefixes(db):
+        n = p.suffix_len
+        if n < 4 or n % 2:
+            continue
+        cands = sorted({c for c in _category_candidates(n) if number_category(c) != "Generic"})
+        for i in range(0, len(cands), 500):
+            part = cands[i:i + 500]
+            for cat in ("Prime", "Special"):
+                nums = [p.prefix + c for c in part if number_category(c) == cat and len(p.prefix + c) == p.length]
+                if nums:
+                    done += db.execute(update(BoraddoNumber).where(BoraddoNumber.number.in_(nums),
+                                                                   BoraddoNumber.category == "Generic")
+                                       .values(category=cat)).rowcount or 0
+        db.commit()
+    set_setting(db, "boraddo_category_v341", "true")
+    db.commit()
+    return done
+
+
 def generate_all(db: Session, max_batches: int | None = None) -> int:
+    backfill_categories(db)
     n = 0
     done = generated_keys(db)
     for p in prefixes(db):

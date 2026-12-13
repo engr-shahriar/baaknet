@@ -42,7 +42,7 @@
 <div class="card"><div class="table-responsive"><table class="table table-sm mb-0 align-middle bor-table" id="numTable">
 {% set order, hidden = columns %}{% set cols = order|reject('in', hidden)|list %}
 {% set xinfo = {} %}{% for k, label, kind, mx, fk, names in extra %}{% set _ = xinfo.update({k: (kind, fk)}) %}{% endfor %}
-{% set fkey = {'number': 'fn', 'status': 'fs', 'channel': 'fch', 'client': 'fc', 'status_by': 'fb', 'status_on': 'fo', 'shortcode': 'fsc', 'remarks': 'fr'} %}
+{% set fkey = {'number': 'fn', 'status': 'fs', 'channel': 'fch', 'client': 'fc', 'category': 'fcg', 'status_by': 'fb', 'status_on': 'fo', 'shortcode': 'fsc', 'remarks': 'fr'} %}
 <thead>
 <tr><th style="width:2em">{% if can_request %}<input class="form-check-input" type="checkbox" id="selPage" title="Select this page">{% endif %}</th>
   {% for c in cols %}{% set on = s.sort == c %}<th class="text-nowrap"><a class="text-reset text-decoration-none" title="Sort by this column (click again to reverse)"
@@ -69,7 +69,7 @@
   {%- elif c in ('channel', 'shortcode') %}<td class="font-monospace">{{ r[c] if r else '' }}</td>
   {%- elif c == 'client' %}<td>{{ r.client if r else '' }}</td>
   {%- elif c == 'status_on' %}<td class="small text-nowrap">{{ r.status_on if r and r.status_on else '' }}</td>
-  {%- elif c in xinfo %}{% set kind = xinfo[c][0] %}{% set v = (r[c] if r else '') or '' %}<td class="small{{ ' font-monospace text-end' if kind == 'decimal' }}{{ ' text-nowrap' if kind == 'date' }}"{% if c == 'history' and v|length > 60 %} title="{{ v }}"{% endif %}>{{ v|truncate(60, True, '…') if c == 'history' else v }}</td>
+  {%- elif c in xinfo %}{% set kind = xinfo[c][0] %}{% set v = (r[c] if r else ('Generic' if c == 'category' else '')) or '' %}<td class="small{{ ' font-monospace text-end' if kind == 'decimal' }}{{ ' text-nowrap' if kind == 'date' }}"{% if c == 'history' and v|length > 60 %} title="{{ v }}"{% endif %}>{{ v|truncate(60, True, '…') if c == 'history' else v }}</td>
   {%- else %}<td class="small">{{ r[c] if r else '' }}</td>{% endif %}
   {%- endfor %}
 </tr>
@@ -103,13 +103,15 @@
       <div class="col-md-9"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" maxlength="32" data-set="set_channel" placeholder="number, e.g. 2 (empty + ticked = clear)"></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="set_client"><label class="form-check-label" for="set_client">Client name</label></div></div>
       <div class="col-md-9"><input name="client" class="form-control form-control-sm" maxlength="255" data-set="set_client" placeholder="empty + ticked = clear the client"></div>
+      <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_category" id="set_category"><label class="form-check-label" for="set_category">Category</label></div></div>
+      <div class="col-md-9"><input name="category" class="form-control form-control-sm" maxlength="32" data-set="set_category" placeholder="Generic, Special, Prime or your own (empty + ticked = automatic)"></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_by" id="set_status_by"><label class="form-check-label" for="set_status_by">By</label></div></div>
       <div class="col-md-9"><input name="status_by" class="form-control form-control-sm" maxlength="128" data-set="set_status_by" placeholder="automatic: your user name ({{ user.email.split('@')[0] }}) when the status changes"></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status_on" id="set_status_on"><label class="form-check-label" for="set_status_on">Updated On (date of status)</label></div></div>
       <div class="col-md-9"><input name="status_on" type="date" class="form-control form-control-sm" data-set="set_status_on" value="{{ today }}"><div class="form-text">Not ticked: the approval date when the status changes.</div></div>
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_shortcode" id="set_shortcode"><label class="form-check-label" for="set_shortcode">Shortcode</label></div></div>
       <div class="col-md-9"><input name="shortcode" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" maxlength="32" data-set="set_shortcode" placeholder="number, e.g. 16234 (empty + ticked = clear)"></div>
-      {% for k, label, kind, mx, fk, names in extra %}
+      {% for k, label, kind, mx, fk, names in extra if k != 'category' %}
       <div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_{{ k }}" id="set_{{ k }}"><label class="form-check-label" for="set_{{ k }}">{{ label }}</label></div></div>
       <div class="col-md-9">{% if k == 'history' %}<textarea name="{{ k }}" rows="2" class="form-control form-control-sm" maxlength="{{ mx }}" data-set="set_{{ k }}"></textarea>
         {% else %}<input name="{{ k }}" {% if kind == 'date' %}type="date"{% endif %} class="form-control form-control-sm{{ ' font-monospace' if kind == 'decimal' }}" {% if kind == 'decimal' %}inputmode="decimal" placeholder="number, e.g. {{ '0.45' if k == 'rate' else '5000' }} (empty + ticked = clear)"{% else %}placeholder="empty + ticked = clear"{% endif %} maxlength="{{ mx }}" data-set="set_{{ k }}">{% endif %}</div>

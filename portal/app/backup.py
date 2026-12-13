@@ -172,7 +172,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
             "numbers": [{"number": r.number, "prefix": r.prefix, "status": r.status, "client": r.client,
                          "status_by": r.status_by, "status_on": _ts(r.status_on), "remarks": r.remarks, "channel": r.channel,
                          "shortcode": r.shortcode, "cdr_name": r.cdr_name, "rate": r.rate, "rec_date": _ts(r.rec_date),
-                         "address": r.address, "credit_limit": r.credit_limit, "history": r.history or "",
+                         "address": r.address, "credit_limit": r.credit_limit, "history": r.history or "", "category": r.category or "",
                          "updated_at": _ts(r.updated_at), "updated_by": r.updated_by}
                         # plain Free numbers are left out: the worker generates them again after a restore
                         for r in db.scalars(select(BoraddoNumber).where(
@@ -744,6 +744,8 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
         row.channel, row.shortcode = str(r.get("channel") or ""), str(r.get("shortcode") or "")
         for k in ("cdr_name", "rate", "address", "credit_limit", "history"):
             setattr(row, k, str(r.get(k) or ""))
+        if r.get("category"):
+            row.category = str(r["category"])[:32]
         rd = r.get("rec_date")
         row.rec_date = dt.date.fromisoformat(rd[:10]) if rd else None
         on = r.get("status_on")

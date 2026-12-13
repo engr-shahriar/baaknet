@@ -8,10 +8,11 @@ import re
 from sqlalchemy.orm import Session
 
 from ...core import get_int
+from ...models import number_category
 from .pool import (EXTRA, EXTRA_KEYS, FIELDS, STATUS_LABELS, PoolError, clean_number, clean_value, fix_number, locked, prefix_of, prefixes,
                    rows_for, values_of)
 
-HEADER = ["number", "status", "channel", "client", "by", "on", "shortcode", "cdr_name", "rate", "date", "address", "credit_limit",
+HEADER = ["number", "status", "channel", "client", "category", "by", "on", "shortcode", "cdr_name", "rate", "date", "address", "credit_limit",
           "history", "remarks"]
 _COLUMN = {"shortcode": "shortcode", "short code": "shortcode", "sc": "shortcode", "channel": "channel", "ch": "channel", "channel no": "channel", "channel number": "channel", "number": "number", "subscriber number": "number", "msisdn": "number", "status": "status",
            "client": "client", "client name": "client", "by": "status_by", "status by": "status_by", "user": "status_by",
@@ -28,15 +29,15 @@ def export_rows(rows) -> str:
     w.writerow(HEADER + ["updated_by"])
     for num, r in rows:
         v = values_of(r)
-        w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["channel"], v["client"], v["status_by"], v["status_on"], v["shortcode"],
-                    *[v[k] for k in EXTRA_KEYS], v["remarks"], r.updated_by if r is not None else ""])
+        w.writerow([num, STATUS_LABELS.get(v["status"], v["status"]), v["channel"], v["client"], v["category"] or number_category(num[5:]), v["status_by"], v["status_on"], v["shortcode"],
+                    *[v[k] for k in EXTRA_KEYS if k != "category"], v["remarks"], r.updated_by if r is not None else ""])
     return "﻿" + buf.getvalue()   # BOM: Excel opens UTF-8 (Bangla client names) correctly
 
 
 def template() -> str:
     return "\ufeff" + ",".join(HEADER) + (
-        "\n09609000100,Allotted,1,Example Ltd,,2026-12-03,16234,EXAMPLE_LTD,0.45,2026-12-01,\"House 1, Road 2, Dhaka\",5000,,contract 42\n"
-        "9609000200-9609000209,Prebooked,,Example Ltd,,,,,,,,,,reserved for project X\n")
+        "\n09609000100,Allotted,1,Example Ltd,Generic,,2026-12-03,16234,EXAMPLE_LTD,0.45,2026-12-01,\"House 1, Road 2, Dhaka\",5000,,contract 42\n"
+        "9609000200-9609000209,Prebooked,,Example Ltd,,,,,,,,,,,reserved for project X\n")
 
 
 def parse_import(db: Session, raw: bytes) -> dict:

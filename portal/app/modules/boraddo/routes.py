@@ -87,7 +87,9 @@ def user_columns(user: User) -> tuple[list[str], set[str]]:
     pref = get_pref(user, "boraddo_cols", {}) or {}
     order = [c for c in pref.get("order", []) if c in COLUMNS] if isinstance(pref, dict) else []
     order = list(dict.fromkeys(order))
-    order += [c for c in COLUMNS if c not in order]     # columns added by a later version go to the end
+    for i, c in enumerate(COLUMNS):     # columns added by a later version go right after the column that precedes them (3.41.0)
+        if c not in order:
+            order.insert(order.index(COLUMNS[i - 1]) + 1 if i and COLUMNS[i - 1] in order else len(order), c)
     hidden = {c for c in (pref.get("hidden", []) if isinstance(pref, dict) else []) if c in COLUMNS and c != "number"}
     return order, hidden
 
@@ -455,7 +457,8 @@ async def settings_prefix(request: Request, user: User = Depends(require("boradd
             mine = [N.prefix == p.prefix, func.length(N.number) == p.length]
             plain = [N.status == "free", N.client == "", N.remarks == "", N.channel == "", N.shortcode == "",
                      N.status_by == "", N.status_on.is_(None), N.cdr_name == "", N.rate == "", N.rec_date.is_(None),
-                     N.address == "", N.credit_limit == "", (N.history == "") | N.history.is_(None)]
+                     N.address == "", N.credit_limit == "", (N.history == "") | N.history.is_(None),
+                     N.category.in_(("", "Generic", "Special", "Prime"))]
             total = db.scalar(select(func.count()).select_from(N).where(*mine)) or 0
             empty = db.scalar(select(func.count()).select_from(N).where(*mine, *plain)) or 0
             used = total - empty

@@ -98,6 +98,7 @@ ADDED_COLUMNS = {
         "address": "VARCHAR(255) NOT NULL DEFAULT ''",
         "credit_limit": "VARCHAR(32) NOT NULL DEFAULT ''",
         "history": "TEXT NULL",
+        "category": "VARCHAR(32) NOT NULL DEFAULT 'Generic'",   # 3.41.0
     },
 }
 
