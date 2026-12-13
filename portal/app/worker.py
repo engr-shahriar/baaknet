@@ -209,6 +209,8 @@ def main() -> None:
                     finish_runs(db)
                     from .modules.ruddho.geoip import refresh_due
                     refresh_due(db)
+                    from .modules.ruddho.reports import run_reports   # 3.43.0: host report CSV by email
+                    run_reports(db)
                 if "sutra" in config.modules:
                     rotate_sutra_logs(db)
                 if "boraddo" in config.modules:

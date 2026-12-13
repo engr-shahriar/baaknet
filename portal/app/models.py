@@ -233,6 +233,8 @@ class EmailOutbox(Base):
     cc_addrs: Mapped[str | None] = mapped_column(Text, nullable=True)    # 3.23.0
     bcc_addrs: Mapped[str | None] = mapped_column(Text, nullable=True)   # 3.23.0: envelope only, no header
     module: Mapped[str] = mapped_column(String(16), default="core")     # 3.24.3: picks From + subject prefix
+    attach_name: Mapped[str | None] = mapped_column(String(255), nullable=True)   # 3.43.0: one text attachment (CSV)
+    attach_data: Mapped[str | None] = mapped_column(LongText, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")
@@ -391,6 +393,24 @@ class Host(Base):
             return json.loads(self.last_status_json or "{}")
         except ValueError:
             return {}
+
+
+class HostReport(Base):
+    """3.43.0 host report: a CSV (one host per line, chosen columns) built by the worker and emailed."""
+    __tablename__ = "br_host_reports"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)   # queued | done | failed
+    scope_text: Mapped[str] = mapped_column(String(1000), default="")   # what was picked, in words
+    host_ids_json: Mapped[str] = mapped_column(LongText, default="[]")  # hosts the requester may see, fixed at request
+    statuses: Mapped[str] = mapped_column(String(64), default="online,offline,pending")
+    columns_json: Mapped[str] = mapped_column(Text, default="[]")
+    emails: Mapped[str] = mapped_column(Text, default="")
+    host_count: Mapped[int] = mapped_column(Integer, default=0)
+    csv_text: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Profile(Base):

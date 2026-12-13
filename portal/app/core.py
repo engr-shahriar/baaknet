@@ -280,8 +280,9 @@ def mail_from(db: Session, module: str = "core") -> str:
 
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
                 html: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
-                module: str = "core") -> None:
-    """html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text.
+                module: str = "core", attach: tuple[str, str] | None = None) -> None:
+    """attach (3.43.0): (file name, text) of one text attachment, e.g. a CSV.
+    html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text.
     cc / bcc (3.23.0): bcc goes to the envelope only. module (3.24.3): picks the From address and the
     subject prefix (Settings -> Email per module)."""
     to = to if to is not None else alert_recipients(db)
@@ -291,7 +292,8 @@ def queue_email(db: Session, subject: str, body: str, to: list[str] | None = Non
     pre = mail_prefix(db, module) if prefix else ""
     subject = f"{pre} {subject}" if pre else subject
     db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html, module=module,
-                       cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None))
+                       cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None,
+                       attach_name=attach[0][:255] if attach else None, attach_data=attach[1] if attach else None))
 
 
 def smtp_target(db: Session) -> str:
@@ -366,7 +368,8 @@ def _link(escaped: str) -> str:
 
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None,
-              cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None) -> None:
+              cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None,
+              attach: tuple[str, str] | None = None) -> None:
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -386,6 +389,11 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
     msg.set_content(body)
     if get_setting(db, "email_format").strip().lower() != "text":
         msg.add_alternative(html or html_body(subject, body), subtype="html")
+    if attach:   # 3.43.0: one text attachment (CSV with a BOM so Excel reads UTF-8)
+        name, data = attach
+        sub = "csv" if name.lower().endswith(".csv") else "plain"
+        msg.add_attachment(("\ufeff" + data if sub == "csv" else data).encode("utf-8"), maintype="text", subtype=sub,
+                           filename=name)
     ctx = ssl.create_default_context()
     try:
         if mode == "ssl":
@@ -412,8 +420,10 @@ def process_outbox(db: Session, limit: int = 50) -> int:
         try:
             smtp_send(db, (row.to_addrs or "").split(","), row.subject, row.body, row.html,
                       (row.cc_addrs or "").split(","), (row.bcc_addrs or "").split(","),
-                      sender=mail_from(db, row.module or "core"))
+                      sender=mail_from(db, row.module or "core"),
+                      attach=(row.attach_name, row.attach_data or "") if row.attach_name else None)
             row.status, row.sent_at = "sent", utcnow()
+            row.attach_data = None   # 3.43.0: the report keeps its own copy
             sent += 1
         except Exception as exc:  # noqa: BLE001
             row.attempts += 1

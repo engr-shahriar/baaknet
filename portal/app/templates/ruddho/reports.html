@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-file-earmark-spreadsheet"></i> Host report</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-arrow-left"></i> Target hosts</a>
+</div>
+<p class="text-secondary small mb-3">Pick the hosts and the information you want. The portal makes a CSV file (one host per line,
+one column per item you tick) and emails it to the addresses below within a minute. Values are what each agent reported at its
+last sync. You can also download it here for {{ keep_days }} days.</p>
+
+<form method="post" action="/ruddho/reports" id="reportForm">{{ csrf_field() }}
+<div class="row g-3">
+<div class="col-xl-5">
+  <div class="card mb-3"><div class="card-header"><i class="bi bi-hdd-network"></i> 1. Which hosts</div><div class="card-body">
+    <div class="fw-semibold small mb-1">Status</div>
+    <div class="d-flex flex-wrap gap-3 mb-3" id="repStatus">
+      {% for s, cls in [('online', 'success'), ('offline', 'danger'), ('pending', 'secondary')] %}
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="st_{{ s }}" id="st_{{ s }}" value="1" checked>
+        <label class="form-check-label" for="st_{{ s }}"><span class="badge text-bg-{{ cls }}">{{ s }}</span> <span class="text-secondary small">({{ counts[s] }})</span></label></div>
+      {% endfor %}
+    </div>
+    <div class="fw-semibold small mb-1">Host groups <span class="text-secondary fw-normal">(optional)</span></div>
+    <select name="group_ids[]" class="form-select form-select-sm mb-3" multiple data-pick-filter="Search host groups…" size="4" id="repGroups">
+      {% for g in groups %}<option value="{{ g.id }}">{{ g.name }} ({{ g.hosts|length }})</option>{% endfor %}</select>
+    <div class="fw-semibold small mb-1">Single hosts <span class="text-secondary fw-normal">(optional)</span></div>
+    <select name="host_ids[]" class="form-select form-select-sm" multiple data-pick-filter="Search hosts: name or IP…" size="6" id="repHosts">
+      {% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }}) · {{ h.status }}</option>{% endfor %}</select>
+    <div class="form-text">No group and no host picked = all hosts you can see ({{ hosts|length }}). Otherwise the hosts of the
+      picked groups plus the picked hosts. The status ticks apply to all of them.</div>
+  </div></div>
+  <div class="card mb-3"><div class="card-header"><i class="bi bi-envelope"></i> 3. Send to</div><div class="card-body">
+    <input name="emails" class="form-control" value="{{ emails }}" required placeholder="you@company.com, noc@company.com" id="repEmails">
+    <div class="form-text">One or more email addresses, comma between. The CSV is attached to the email.</div>
+    <button class="btn btn-baak mt-3" id="repSubmit"><i class="bi bi-send"></i> Generate and email</button>
+  </div></div>
+</div>
+<div class="col-xl-7">
+  <div class="card mb-3"><div class="card-header d-flex flex-wrap gap-2 align-items-center"><span class="me-auto"><i class="bi bi-layout-three-columns"></i> 2. Columns <span class="text-secondary small">(<b id="colCount">0</b> ticked, in this order)</span></span>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-cols="all">All</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-cols="none">None</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-cols="default">Default</button></div>
+  <div class="card-body" id="repCols">
+    <div class="row">
+    {% for group, cols in col_groups %}
+      <div class="col-md-6 mb-2"><div class="d-flex align-items-center gap-2"><span class="fw-semibold small">{{ group }}</span>
+        <a href="#" class="small" data-col-group="{{ loop.index }}">all</a></div>
+        {% for k, label in cols %}<div class="form-check"><input class="form-check-input" type="checkbox" name="cols[]" value="{{ k }}" id="c_{{ k }}" {% if k in chosen %}checked{% endif %}>
+          <label class="form-check-label small" for="c_{{ k }}">{{ label }}</label></div>{% endfor %}
+      </div>
+    {% endfor %}
+    </div>
+  </div></div>
+</div>
+</div>
+</form>
+
+<div class="card"><div class="card-header"><i class="bi bi-clock-history"></i> Recent reports</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+<thead><tr><th>#</th><th>Requested</th><th>By</th><th>Hosts</th><th>Status</th><th>Columns</th><th>Sent to</th><th></th></tr></thead><tbody>
+{% for r in reports %}
+<tr id="r{{ r.id }}"><td>{{ r.id }}</td><td class="text-nowrap small">{{ r.created_at|ts }}</td><td class="small">{{ r.created_by }}</td>
+  <td class="small">{{ r.scope_text }}<div class="text-secondary">{{ r.statuses.replace(',', ', ') }}</div></td>
+  <td>{% if r.status == 'done' %}<span class="badge text-bg-success">{{ r.host_count }} host(s)</span>{% elif r.status == 'failed' %}<span class="badge text-bg-danger" title="{{ r.error }}">failed</span>{% else %}<span class="badge text-bg-secondary">being made…</span>{% endif %}</td>
+  <td class="small text-secondary">{{ col_names(r)|join(', ') }}</td>
+  <td class="small">{{ r.emails.replace(',', ', ') }}</td>
+  <td class="text-end">{% if r.status == 'done' %}<a class="btn btn-outline-primary btn-sm text-nowrap" href="/ruddho/reports/{{ r.id }}.csv"><i class="bi bi-download"></i> CSV</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="text-secondary small">No report yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}
+{% block scripts %}
+<script>(function(){
+const box=document.getElementById('repCols');if(!box)return;
+const all=()=>[...box.querySelectorAll('input[name="cols[]"]')];
+const def={{ default_cols|tojson }};
+function count(){document.getElementById('colCount').textContent=all().filter(x=>x.checked).length;}
+document.querySelectorAll('[data-cols]').forEach(b=>b.addEventListener('click',()=>{const m=b.dataset.cols;
+  all().forEach(x=>x.checked=m==='all'||(m==='default'&&def.includes(x.value)));count();}));
+box.querySelectorAll('[data-col-group]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();
+  const ins=[...a.closest('.col-md-6').querySelectorAll('input')];const on=!ins.every(x=>x.checked);ins.forEach(x=>x.checked=on);count();}));
+box.addEventListener('change',count);count();
+})();</script>
+{% endblock %}

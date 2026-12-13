@@ -52,6 +52,8 @@ if "ruddho" in config.installed_modules:
     app.include_router(ruddho_routes.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_bulk_enroll.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_global_baseline.router, dependencies=_gate("ruddho"))
+    from .modules.ruddho import reports as ruddho_reports
+    app.include_router(ruddho_reports.router, dependencies=_gate("ruddho"))
     app.include_router(ruddho_agent_api.router)
     app.include_router(ruddho_approvals.router, dependencies=_gate("ruddho"))
     from .modules.ruddho import grant_requests as ruddho_grant_requests
@@ -75,6 +77,7 @@ if "ruddho" in config.installed_modules:
         {"section": "ruddho", "label": "Hosts", "url": "/ruddho/hosts", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "hdd-network"},
         {"section": "ruddho", "label": "Whitelist policies", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
+        {"section": "ruddho", "label": "Host report", "url": "/ruddho/reports", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "file-earmark-spreadsheet"},
         {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.approver"], "icon": "check2-square"},
         {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
         {"section": "ruddho", "label": "Global baseline", "url": "/ruddho/baseline", "perm_any": ["ruddho.baseline.global", "ruddho.hosts.view", "ruddho.baseline.override"], "icon": "bricks"},

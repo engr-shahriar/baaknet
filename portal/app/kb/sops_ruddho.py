@@ -438,6 +438,31 @@ SOPS = [
               "If you are not a superadmin, the grant **waits for approval** under **Approvals → Access grant changes**."],
         related=["access", "create-policy"]),
 
+    SOP("ruddho", "host-report", "Email a report on your hosts (CSV)",
+        "Get one spreadsheet line per host with the information you choose (OS, agent version, INPUT has DROP, "
+        "CPU, memory, storage, policies, baseline chains, ...), for online, offline or pending hosts or a host group.",
+        perms=["ruddho.hosts.view", "ruddho.scoped"], pages=["/ruddho/reports"],
+        steps=[
+            Shot("/ruddho/reports", do=[js("document.querySelector('[data-cols=default]').click()"), check("#c_mem_pct"),
+                                        check("#c_storage_pct"), check("#c_base_end")],
+                 marks={1: "nav:/ruddho/reports", 2: "#repStatus", 3: ["#repGroups", "#repHosts"], 4: "#repCols"}),
+            "Open **Baak Songjom → Host report** (or **Host report** on the Hosts page).",
+            "Tick the host **status** you want: *online*, *offline*, *pending* (awaiting agent), or several.",
+            "Optional: pick **host groups** and / or **single hosts**. Pick nothing to report on every host you can see.",
+            "Tick the **columns**: one per piece of information. *all* beside a heading ticks that whole block; "
+            "*Default* brings back the usual set. Your last choice is remembered.",
+            Shot("/ruddho/reports", do=[js("document.getElementById('repEmails').scrollIntoView({block:'center'})")],
+                 marks={5: "#repEmails", 6: "#repSubmit"},
+                 then=[click("#repSubmit")]),
+            "Type the **email address(es)** to send it to (comma between).",
+            "Click **Generate and email**. Within a minute the CSV arrives as an email attachment and your bell rings.",
+        ],
+        result="An email *Host report #N: X host(s)* with the CSV attached. Open it in Excel or LibreOffice. "
+               "The report is also listed under **Recent reports** on the same page, with a **CSV** download, for 30 days.",
+        tips=["The values are what each agent reported at its last sync. Pending hosts have no agent yet, so most columns are empty.",
+              "You only get hosts you are allowed to see."],
+        related=["check-host", "events"]),
+
     SOP("ruddho", "csv", "Import and export with CSV (Excel)",
         "Bring many hosts, policies, rules or groups in from a CSV file, or download them for Excel.",
         perms=["ruddho.hosts.manage", "ruddho.profiles.create"], pages=["/ruddho/hosts", "/ruddho/profiles"],
