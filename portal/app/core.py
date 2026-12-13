@@ -323,6 +323,10 @@ def html_body(subject: str, body: str) -> str:
     if m and m.group(1).upper() in SEV_COLORS:
         sev = m.group(1).upper()
     color = SEV_COLORS[sev]
+    resolved = top.get("EVENT", "").upper().startswith("RESOLVED")   # 3.43.3: fixed problems get a green banner
+    label = f"RESOLVED (was {sev})" if resolved else sev
+    if resolved:
+        color = "#15803d"
     out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">"
            "<div style=\"max-width:900px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
            "<div style=\"padding:10px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;font-weight:600\">"
@@ -330,12 +334,13 @@ def html_body(subject: str, body: str) -> str:
            f"{_h.escape(subject)}</div>"]
     if "EVENT" in top:
         out.append(f"<div style=\"padding:14px 16px;background:{color};color:#fff\">"
-                   f"<div style=\"font-size:12px;opacity:.85\">{sev}</div>"
+                   f"<div style=\"font-size:12px;opacity:.85\">{label}</div>"
                    f"<div style=\"font-size:18px;font-weight:700;line-height:1.35\">{_h.escape(top['EVENT'])}</div>"
                    + (f"<div style=\"margin-top:4px\">by <b>{_h.escape(top['WHO'])}</b></div>"
                       if top.get("WHO", "-") not in ("", "-") else "") + "</div>")
     if top.get("ACTION"):
-        out.append("<div style=\"margin:12px 16px 0;padding:10px 12px;background:#fff7d6;border:1px solid #f0c36d;"
+        box = "background:#e7f6ec;border:1px solid #86cf9c" if resolved else "background:#fff7d6;border:1px solid #f0c36d"
+        out.append(f"<div style=\"margin:12px 16px 0;padding:10px 12px;{box};"
                    f"border-radius:6px\"><b>What to do:</b> {_link(_h.escape(top['ACTION']))}</div>")
     if top.get("LINK"):
         url = _h.escape(top["LINK"])
