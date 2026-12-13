@@ -815,7 +815,7 @@ async def settings_certificate(request: Request, user: User = Depends(require("s
             raise tls_cert.CertError("Choose the certificate file(s) and the private key file.")
         if sum(len(b) for b in certs) > 200_000 or len(keys[0]) > 20_000:
             raise tls_cert.CertError("The files are too large for a certificate.")
-        built = tls_cert.build(certs, keys[0])
+        built = tls_cert.build(certs, keys[0], force=fields.get("force") == "on")
         note = tls_cert.install(built)
     except tls_cert.CertError as e:
         flash(request, str(e), "danger")

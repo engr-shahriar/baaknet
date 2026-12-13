@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import ssl
 import tempfile
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -132,7 +133,7 @@ def _load_key(blob: bytes):
     return key, pem
 
 
-def build(cert_blobs: list[bytes], key_blob: bytes) -> dict:
+def build(cert_blobs: list[bytes], key_blob: bytes, force: bool = False) -> dict:
     """Check the uploaded files. Returns {"crt": bytes, "key": bytes, "leaf": Certificate, "chain": [...], "warnings": [...]}.
     Any number of certificate files (certificate, intermediate, full chain, root); the one that matches the private key
     is the server certificate, the others are ordered behind it as its chain (a self-signed root is left out)."""
@@ -160,7 +161,10 @@ def build(cert_blobs: list[bytes], key_blob: bytes) -> dict:
     for _ in range(8):
         if cur.issuer == cur.subject:
             break
-        nxt = next((c for c in rest if c.subject == cur.issuer), None)
+        # a cross-signed intermediate (e.g. Sectigo R46 signed by USERTrust) is preferred over the same name as a
+        # self-signed root: old hosts only know the older root
+        cands = sorted((c for c in rest if c.subject == cur.issuer), key=lambda c: c.issuer == c.subject)
+        nxt = cands[0] if cands else None
         if nxt is None:
             break
         rest.remove(nxt)
@@ -184,12 +188,75 @@ def build(cert_blobs: list[bytes], key_blob: bytes) -> dict:
     if leaf.issuer != leaf.subject and not chain and not any(c.subject == leaf.issuer for c in certs):
         warnings.append("Only the server certificate was uploaded, without its intermediate certificate(s): some clients "
                         "(Android, Java, old Linux) will not trust it. Add the intermediate .crt or the fullchain file.")
+    for u in agent_url_warnings():
+        h = (urlsplit(u).hostname or "").lower()
+        if h and (h.replace(".", "").isdigit() or not covers(names, h)):
+            warnings.append(f"Agents that connect to {u} will go offline: the certificate does not cover {h}. Point those "
+                            "hosts to a covered name (reconfigure.sh --agent-url / re-enroll) or go back to the previous certificate.")
     if (na - now).days < 15:
         warnings.append(f"It expires in {(na - now).days} days.")
+    problem = _verify(leaf, chain + [c for c in rest if c.issuer != c.subject], names, host)
+    if problem and not force:
+        raise CertError(problem)
+    if problem:
+        warnings.append("Installed without the public-trust check (company / private CA): every agent and browser must trust "
+                        "that CA, otherwise the agents go offline.")
     pem = b"".join(c.public_bytes(serialization.Encoding.PEM) for c in [leaf] + chain)
     return {"crt": pem, "key": key_pem + b"\n", "leaf": leaf, "chain": chain, "warnings": warnings,
             "info": f"{_cn(leaf.subject)} ({', '.join(names[:4])}{'...' if len(names) > 4 else ''}), issued by {_cn(leaf.issuer)}, "
                     f"valid until {na:%Y-%m-%d}, {1 + len(chain)} certificate(s) in the chain"}
+
+
+def _system_roots() -> list[x509.Certificate]:
+    out: list[x509.Certificate] = []
+    paths = ssl.get_default_verify_paths()
+    for f in (paths.cafile, paths.openssl_cafile, "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"):
+        if f and os.path.isfile(f):
+            try:
+                with open(f, "rb") as fh:
+                    for pem in _PEM_CERT.findall(fh.read()):
+                        try:
+                            out.append(x509.load_pem_x509_certificate(pem))
+                        except ValueError:
+                            pass
+            except OSError:
+                continue
+            if out:
+                break
+    if not out:
+        try:
+            import certifi
+            with open(certifi.where(), "rb") as fh:
+                out = [x509.load_pem_x509_certificate(p) for p in _PEM_CERT.findall(fh.read())]
+        except (ImportError, OSError, ValueError):
+            pass
+    return out
+
+
+def _verify(leaf: x509.Certificate, chain: list, names: list[str], host: str) -> str:
+    """The certificate must verify up to a public root with the chain we will send (what every agent and browser needs).
+    Returns "" when fine or when this server has no CA store to check with."""
+    from cryptography.x509 import verification as v
+    roots = _system_roots()
+    if not roots:
+        return ""
+    dns = host if host and covers(names, host) else next((n.replace("*.", "www.") for n in names if not n.replace(".", "").isdigit()), "")
+    if not dns:
+        return ""
+    try:
+        verifier = v.PolicyBuilder().store(v.Store(roots)).build_server_verifier(v.DNSName(dns))
+        verifier.verify(leaf, list(chain))
+    except (v.VerificationError, ValueError) as e:
+        return ("This certificate does not verify against the public root certificates (%s). Agents and browsers would "
+                "reject it, and the agents would go offline. Upload the intermediate certificate(s) too (the fullchain "
+                "file), and check that it is a publicly trusted certificate." % str(e)[:160])
+    return ""
+
+
+def agent_url_warnings() -> list[str]:
+    """Addresses the portal announces to agents (public address + extra ones): they must be covered by the certificate."""
+    urls = [config.public_url] + list(getattr(config, "agent_urls_extra", []) or [])
+    return [u for u in urls if u and u.startswith("https")]
 
 
 def _write(path: str, data: bytes, mode: int) -> None:
