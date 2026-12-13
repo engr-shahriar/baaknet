@@ -941,6 +941,8 @@ async def settings_save(request: Request, user: User = Depends(require("settings
     for _, fields in settings_form():
         for key, _, kind in fields:
             if kind == "bool":
+                if f"has_{key}" not in data:   # 3.43.2: a page opened before an upgrade has no such switch: leave it alone
+                    continue
                 set_setting(db, key, "true" if data.get(key) == "on" else "false")
             elif kind == "password":
                 if data.get(key):
