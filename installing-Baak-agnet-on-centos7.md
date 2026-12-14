@@ -1,7 +1,7 @@
 # Standard Operating Procedure (SOP): Installing and Running NirBAAK Agent on CentOS 7
 
 - **Document ID:** SOP-INFRA-NIRBAAK-CENTOS7-002
-- **Target Host Examples:** `bikroy-el4-247-136-cs`, `e4`
+- **Target Host Examples:** `bikroy-el4-247-136-cs`, `e4`, `Al-Gazi-Travels`
 - **Operating System:** CentOS Linux 7 (Core) (`x86_64`) — EOL June 2024
 - **Service:** `NirBAAK-agent.service`
 - **Portal Endpoint Example:** `https://voicecloud.bol-online.com:14135`
@@ -10,12 +10,19 @@
 
 ## 1. Purpose & Scope
 
-This SOP documents how to install, enroll, and run `NirBAAK-agent` (`NirBAAK-agent.service`) on **CentOS 7** hosts when legacy OS components cause setup or enrollment failures:
-1. `curl: option --tls1.2: is unknown` or `curl: (35)` TLS handshake errors during download.
-2. `curl: (60) Peer's Certificate issuer is not recognized` when downloading agent files inside `/tmp/install.sh` (especially when `CA_PEM` in the script is empty).
-3. `yum` repository resolution/mirror failures (such as `Could not resolve host: mirrorlist.centos.org` or Zabbix repo `404` errors on EOL CentOS 7).
-4. Python 3.6 `ssl.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED]` during `nirbaak-agent.py enroll` against a Sectigo (`Root R46`) certificate chain on legacy CentOS 7 OpenSSL.
-5. `systemctl: unrecognized option '--now'` on CentOS 7's older `systemd`.
+This SOP documents how to install, enroll, and run `NirBAAK-agent` (`NirBAAK-agent.service`) on **CentOS 7** hosts, with explicit conditional rules (**কি পেলে কি করতে হবে**) for every failure mode encountered across legacy CentOS 7 hosts (`e4` and `Al-Gazi-Travels`):
+
+1. `curl: (3) [globbing] error` when brackets `[` / `]` wrap the URL.
+2. `curl: option --tls1.2: is unknown` or `curl: (35)` TLS handshake errors.
+3. `curl: (60) Peer's Certificate issuer is not recognized` when downloading agent files inside `/tmp/install.sh` (especially when `CA_PEM` in the script is empty).
+4. `yum` repository failures on EOL CentOS 7:
+   - `Could not resolve host: mirrorlist.centos.org`
+   - `http://vault.centos.org/...: [Errno 14] HTTPS Error 301 - Moved Permanently`
+   - `https://vault.centos.org/...: [Errno 14] curl#35 - "Peer reports incompatible or unsupported protocol version."`
+   - `Could not resolve host: mirror.elastix.org` (`commercial-addons` / `elastix-*`)
+   - `Cannot retrieve metalink for repository: epel/x86_64`
+5. Python 3.6 `ssl.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED]` during `nirbaak-agent.py enroll` against a Sectigo (`Root R46`) chain on legacy CentOS 7 OpenSSL.
+6. `systemctl enable --now` failure on CentOS 7's older `systemd`.
 
 ---
 
@@ -27,39 +34,35 @@ This SOP documents how to install, enroll, and run `NirBAAK-agent` (`NirBAAK-age
   - CentOS 7 reached End of Life (EOL) in June 2024; `mirrorlist.centos.org` and legacy third-party repos may be unreachable or broken.
   - Using `-k` (`--insecure`) with `curl` and `--insecure` with `nirbaak-agent.py enroll` disables TLS certificate verification. Use only when explicitly intended for your environment and isolated network path.
   - Download `/tmp/install.sh` to disk and inspect it before execution rather than piping directly to `sudo bash`.
-  - If `firewalld` is active alongside `iptables` rules managed by NirBAAK, monitor agent logs if `firewalld` reloads.
   - Older CentOS 7 `openssl x509` does not support `-ext subjectAltName`; use `-checkhost` or `-text` when inspecting certificates on CentOS 7.
 
 ---
 
-## 3. Resolution Procedure
+## 3. Resolution Procedure (কি পেলে কি করতে হবে)
 
-### Step 1: Download and Inspect `/tmp/install.sh` Using `--tlsv1.2`
+### Step 1: Download `/tmp/install.sh` Without URL Brackets
 
-Use `--tlsv1.2` (not `--tls1.2`) and `-k` to save `/tmp/install.sh` locally and inspect it before running:
+Run `curl` with `-fsSLgk --tlsv1.2` and plain quotes around the URL (never `[https://...]`):
 
 ```bash
 curl -fsSLgk --tlsv1.2 'https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN' -o /tmp/install.sh
-# curl -fsSLk --tlsv1.2 '[https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN](https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN)' -o /tmp/install.sh
 ls -lh /tmp/install.sh
 head -n 40 /tmp/install.sh
 ```
 
-**Expected Result:** `/tmp/install.sh` exists with non-zero size and starts with `#!/usr/bin/env bash`.
+**কি পেলে কি করতে হবে (Step 1 Decision Rules):**
+- **`curl: (3) [globbing] error` পেলে:** URL-এর শুরু বা শেষে `[` অথবা `]` থাকলে সেটি সরান এবং `-g` (`--globoff`) ফ্ল্যাগ ব্যবহার করুন।
+- **`curl: option --tls1.2: is unknown` পেলে:** `--tls1.2` এর বদলে `--tlsv1.2` লিখুন।
+- **`/tmp/install.sh` non-zero size-এ ডাউনলোড হলে এবং `#!/usr/bin/env bash` দেখা গেলে:** Step 2-এ যান।
 
 ---
 
 ### Step 2: Patch `curl` Flags Inside `/tmp/install.sh`
 
-1. Inspect `curl` occurrences and line numbers in `/tmp/install.sh`:
+Inspect `curl` lines, back up `/tmp/install.sh`, fix any accidental `command -v curl --tlsv1.2` check, and ensure download `curl` uses `--tlsv1.2` and `-k`:
 
 ```bash
 grep -n "curl" /tmp/install.sh
-```
-
-2. Back up `/tmp/install.sh`, fix any accidental `command -v curl --tlsv1.2` check so `command -v curl` only checks the binary name, and ensure the agent file download line uses `--tlsv1.2` and `-k`:
-
-```bash
 cp /tmp/install.sh /tmp/install.sh.bak
 sed -i 's/command -v curl --tlsv1\.2/command -v curl/' /tmp/install.sh
 sed -i -E 's/\bcurl(\s+)/curl --tlsv1.2\1/g' /tmp/install.sh
@@ -67,43 +70,77 @@ sed -i 's/curl --tlsv1\.2 -fsS/curl --tlsv1.2 -fsSk/' /tmp/install.sh
 grep -n "curl" /tmp/install.sh
 ```
 
-**Expected Result:** `command -v curl` is clean and the download `curl` line includes both `--tlsv1.2` and `-k` (`-fsSk`).
+**কি পেলে কি করতে হবে (Step 2 Decision Rules):**
+- **`grep -n "curl"` আউটপুটে `command -v curl --tlsv1.2` থাকলে:** `sed -i 's/command -v curl --tlsv1\.2/command -v curl/' /tmp/install.sh` দিয়ে ঠিক করুন যাতে `command -v` শুধু `curl` বাইনারি চেক করে।
+- **Agent file download লাইনে `-k` না থাকলে:** `-fsS` কে `-fsSk` করুন যাতে `CA_PEM` ফাঁকা থাকলেও `curl: (60)` না আসে।
 
 ---
 
-### Step 3: Handle Broken `yum` Repositories (If Package Install Fails)
+### Step 3: Fix `yum` Repositories & Install `python3` (কি পেলে কি করতে হবে)
 
-If `/tmp/install.sh` fails during `yum` package installation due to `mirrorlist.centos.org` or an unavailable repo (such as a `404` on a Zabbix repo):
-
-1. Back up affected `.repo` files before modifying them:
+Back up existing `.repo` files first:
 
 ```bash
 mkdir -p /root/yum-repo-backup
 cp /etc/yum.repos.d/*.repo /root/yum-repo-backup/
 ```
 
-2. If a Zabbix repo fails with `404`, disable it (`enabled=0`):
+Now follow the exact outcome you get when running `yum` or checking `python3`:
+
+- **যদি `python3` ইতিমধ্যে সিস্টেমে থাকে:**
+  ```bash
+  find / -name "python3*" -type f -executable 2>/dev/null | grep -E "bin/python3(\.[0-9]+)?$" || true
+  ```
+  `python3` পাওয়া গেলে আলাদা করে `yum install python3` না করলেও চলবে; সরাসরি Step 4-এ যান।
+
+- **যদি `Could not resolve host: mirrorlist.centos.org` বা `Cannot find a valid baseurl for repo: base/7/x86_64` পান:**
+  `mirrorlist` বন্ধ করে `archive.kernel.org` CentOS 7.9.2009 HTTP vault mirror সেট করুন:
+  ```bash
+  sed -i 's|^mirrorlist=|#mirrorlist=|g' /etc/yum.repos.d/CentOS-Base.repo
+  sed -i 's|^#baseurl=http://mirror.centos.org/centos/\$releasever/|baseurl=http://archive.kernel.org/centos-vault/7.9.2009/|g' /etc/yum.repos.d/CentOS-Base.repo
+  ```
+
+- **যদি `http://vault.centos.org/...` এ `HTTPS Error 301 - Moved Permanently` পান:**
+  `http://vault.centos.org/`-এ না গিয়ে HTTP vault mirror `http://archive.kernel.org/centos-vault/7.9.2009/` ব্যবহার করুন (কারণ `vault.centos.org` HTTPS-এ `301` রিডাইরেক্ট দেয়):
+  ```bash
+  sed -i 's|https\?://vault\.centos\.org/7\.9\.2009/|http://archive.kernel.org/centos-vault/7.9.2009/|g' /etc/yum.repos.d/CentOS-Base.repo
+  ```
+
+- **যদি `https://vault.centos.org/...` এ `curl#35 - "Peer reports incompatible or unsupported protocol version."` পান:**
+  CentOS 7-এর পুরনো `curl`/NSS/OpenSSL `vault.centos.org`-এর TLS protocol/cipher-এর সাথে মেলে না। তাই `https://vault.centos.org/` বাদ দিয়ে `http://archive.kernel.org/centos-vault/7.9.2009/` সেট করুন:
+  ```bash
+  sed -i 's|https://vault\.centos\.org/7\.9\.2009/|http://archive.kernel.org/centos-vault/7.9.2009/|g' /etc/yum.repos.d/CentOS-Base.repo
+  ```
+
+- **যদি `Could not resolve host: mirror.elastix.org` (`commercial-addons` / `elastix-*`) বা Zabbix repo `404` পান:**
+  অকার্যকর third-party repo গুলো `enabled=0` করে দিন:
+  ```bash
+  sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/commercial-addons.repo /etc/yum.repos.d/elastix.repo /etc/yum.repos.d/*zabbix* 2>/dev/null || true
+  ```
+
+- **যদি `Cannot retrieve metalink for repository: epel/x86_64` পান:**
+  `python3` `base`/`updates` থেকেই পাওয়া যায়, তাই `epel` disable করে দিন:
+  ```bash
+  sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/epel.repo
+  ```
+
+Verify `yum` metadata cache and install `python3`:
 
 ```bash
-sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/*zabbix* 2>/dev/null || true
 yum clean all && yum makecache fast
+yum install -y python3
+python3 --version
 ```
 
-*(If CentOS base/mirrorlist repos cannot resolve and packages are already installed, verify whether required binaries such as `python3`, `curl`, and `iptables-save` are already present before editing CentOS base repo files.)*
+**কি পেলে কি করতে হবে (Cache & Install Outcome):**
+- **যদি `Metadata Cache Created` এবং `python3` `Complete!` দেখা যায়:** Step 4-এ যান।
+- **যদি অন্য কোনো repo এখনও fail করে:** যে repo-এর নাম এরর মেসেজে আসবে, সেটিকে `--disablerepo=<repoid>` দিয়ে বাদ দিন বা সংশ্লিষ্ট `.repo` ফাইলে `enabled=0` করুন।
 
 ---
 
-### Step 4: Handle Python 3.6 `CERTIFICATE_VERIFY_FAILED` During Enrollment & Fix `systemctl --now`
+### Step 4: Patch Enrollment (`--insecure`) & `systemd` (`systemctl enable && start`) in `/tmp/install.sh`
 
-On unpatched CentOS 7, Python 3.6's OpenSSL stack can still raise `[SSL: CERTIFICATE_VERIFY_FAILED]` during `nirbaak-agent.py enroll` against a Sectigo (`Root R46`) chain even when `CA_PEM` in `/tmp/install.sh` is empty or the chain is placed in `/etc/pki/ca-trust/source/anchors/`.
-
-1. Confirm the `enroll` subcommand supports `--insecure`:
-
-```bash
-python3 /opt/nirbaak/nirbaak-agent.py enroll --help 2>/dev/null || true
-```
-
-2. Update the `enroll` invocation and replace `systemctl enable --now "$SERVICE"` in `/tmp/install.sh` with `systemctl enable "$SERVICE" && systemctl start "$SERVICE"`:
+Update `/tmp/install.sh` so `nirbaak-agent.py enroll` passes `--insecure` (when needed due to legacy CentOS 7 OpenSSL/CA verification failures) and CentOS 7 `systemctl` enables and starts the service without `--now`:
 
 ```bash
 sed -i '/nirbaak-agent\.py" enroll /s/$/ --insecure/' /tmp/install.sh
@@ -111,41 +148,33 @@ sed -i 's/systemctl enable --now "\$SERVICE"/systemctl enable "$SERVICE" \&\& sy
 grep -n -E "enroll|systemctl enable" /tmp/install.sh
 ```
 
-**Expected Result:** The `enroll` line includes `--insecure`, and service enable/start uses `systemctl enable "$SERVICE" && systemctl start "$SERVICE"` without `--now`.
+**কি পেলে কি করতে হবে (Step 4 Decision Rules):**
+- **যদি `enroll` চলাকালীন Python 3.6-এ `ssl.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED]` পান:** `/tmp/install.sh`-এর `enroll` কমান্ডে `--insecure` যুক্ত আছে কি না যাচাই করুন এবং পুনরায় চালান।
+- **যদি `systemctl: unrecognized option '--now'` বা `No such file or directory` পান:** `systemctl enable --now "$SERVICE"` এর বদলে `systemctl enable "$SERVICE" && systemctl start "$SERVICE"` ব্যবহার করুন।
 
 ---
 
-### Step 5: Run Installer, Verify Service Health, and Clean Up
+### Step 5: Execute `/tmp/install.sh`, Verify Service, and Clean Up
 
-1. Run the updated installer script:
+Run the installer and verify the service state:
 
 ```bash
 bash /tmp/install.sh
-```
-
-2. Confirm `NirBAAK-agent.service` is enabled and active:
-
-```bash
 systemctl is-enabled NirBAAK-agent.service
 systemctl status NirBAAK-agent.service -l --no-pager
 ```
 
-**Expected Result:**
-- `systemctl is-enabled NirBAAK-agent.service` prints `enabled`.
-- `systemctl status` shows `Active: active (running)` and recent agent logs without enrollment `SSLError` tracebacks.
-
-3. Remove temporary installer files when finished:
-
-```bash
-rm -f /tmp/install.sh /tmp/install.sh.bak
-ls -la /tmp/install.sh*
-```
-
-**Expected Result:** No `/tmp/install.sh` or `/tmp/install.sh.bak` files remain.
+**কি পেলে কি করতে হবে (Step 5 Decision Rules):**
+- **যদি `Active: active (running)` এবং `enabled` পান:** Agent সফলভাবে চালু হয়েছে; নিচের কমান্ড দিয়ে `/tmp/install.sh` ও `/tmp/install.sh.bak` মুছে ফেলুন:
+  ```bash
+  rm -f /tmp/install.sh /tmp/install.sh.bak
+  ls -la /tmp/install.sh*
+  ```
+- **যদি `Unit NirBAAK-agent.service could not be found` বা `inactive (dead)` পান:** `bash /tmp/install.sh` আউটপুটে `Enrolling with the portal` অংশে কোনো Python traceback বা `curl` error এসেছে কি না দেখুন এবং `journalctl -u NirBAAK-agent.service -n 30 --no-pager` চেক করুন।
 
 ---
 
 ## 4. Rollback & Recovery Notes
 
-- **Restore installer or repo backups:** Restore `/tmp/install.sh.bak` or files from `/root/yum-repo-backup/` if you need to revert local edits.
-- **Stop or disable the agent:** Run `systemctl stop NirBAAK-agent.service` and `systemctl disable NirBAAK-agent.service` to halt the service and prevent startup on boot.
+- **Restore repo or installer backups:** Restore `/tmp/install.sh.bak` or files from `/root/yum-repo-backup/` if you need to revert local changes.
+- **Stop or disable the service:** Run `systemctl stop NirBAAK-agent.service` and `systemctl disable NirBAAK-agent.service` if needed.
