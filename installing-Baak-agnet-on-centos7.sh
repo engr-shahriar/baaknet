@@ -199,7 +199,8 @@ run_installer_and_verify() {
   systemctl is-active --quiet "$SERVICE" || die "$SERVICE is not active."
 
   log "$SERVICE is enabled and active (running)."
-  rm -f "$INSTALLER" "${INSTALLER}.bak"
+  systemctl status NirBAAK-agent.service -l --no-pager
+  rm -f /tmp/install.sh /tmp/install.sh.bak
   log "Cleaned up temporary installer files."
 }
 
@@ -207,4 +208,3 @@ prompt_credentials "${1:-}" "${2:-}"
 repair_yum_and_install_python3
 download_and_patch_installer
 run_installer_and_verify
-systemctl status "$SERVICE" -l --no-pager
