@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PORTAL_URL="${PORTAL_URL:-https://voicecloud.bol-online.com:14135}"
-TOKEN="${1:-${TOKEN:-}}"
+DEFAULT_PORTAL_URL="${PORTAL_URL:-https://voicecloud.bol-online.com:14135}"
+DEFAULT_TOKEN="${TOKEN:-}"
 INSTALLER="/tmp/install.sh"
 BACKUP_DIR="/root/yum-repo-backup"
 VAULT_HTTP="http://archive.kernel.org/centos-vault/7.9.2009"
@@ -12,12 +12,43 @@ log()  { echo -e "\033[1;36m[AUTO-NIRBAAK]\033[0m $*"; }
 warn() { echo -e "\033[1;33m[AUTO-NIRBAAK WARN]\033[0m $*"; }
 die()  { echo -e "\033[1;31m[AUTO-NIRBAAK ERR]\033[0m $*" >&2; exit 1; }
 
-[ "$(id -u)" -eq 0 ] || die "Run as root (sudo bash $0 <TOKEN>)."
-[ -n "$TOKEN" ] || die "Usage: $0 <TOKEN> [PORTAL_URL]"
+[ "$(id -u)" -eq 0 ] || die "Run as root (sudo bash $0)."
 
-# Strip accidental brackets [...] if someone pasted a bracketed URL/token
-PORTAL_URL="${PORTAL_URL//\[/}" PORTAL_URL="${PORTAL_URL//\]/}"
-TOKEN="${TOKEN//\[/}" TOKEN="${TOKEN//\]/}"
+strip_brackets_and_trim() {
+  local val="$1"
+  val="${val//\[/}"
+  val="${val//\]/}"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  printf '%s' "$val"
+}
+
+prompt_credentials() {
+  local arg_token="${1:-}"
+  local arg_portal="${2:-}"
+  local input_portal=""
+  local input_token=""
+
+  if [ -n "$arg_portal" ]; then
+    PORTAL_URL="$(strip_brackets_and_trim "$arg_portal")"
+  else
+    read -r -p "Enter NirBAAK Portal URL [${DEFAULT_PORTAL_URL}]: " input_portal
+    input_portal="$(strip_brackets_and_trim "$input_portal")"
+    PORTAL_URL="${input_portal:-$DEFAULT_PORTAL_URL}"
+  fi
+  PORTAL_URL="${PORTAL_URL%/}"
+
+  if [ -n "$arg_token" ]; then
+    TOKEN="$(strip_brackets_and_trim "$arg_token")"
+  else
+    read -r -p "Enter NirBAAK Enrollment Token [NYwTpPVL4pWen3Cfy_QExQ33xClmPhGl]: " input_token
+    input_token="$(strip_brackets_and_trim "$input_token")"
+    TOKEN="${input_token:-$DEFAULT_TOKEN}"
+  fi
+
+  [ -n "$PORTAL_URL" ] || die "Portal URL cannot be empty."
+  [ -n "$TOKEN" ] || die "Enrollment Token cannot be empty."
+}
 
 backup_repos_once() {
   if [ ! -d "$BACKUP_DIR" ] && [ -d /etc/yum.repos.d ]; then
@@ -33,9 +64,9 @@ switch_base_to_archive_http() {
   [ -f "$base_repo" ] || return 0
   log "Switching CentOS-Base.repo to $VAULT_HTTP (avoids mirrorlist DNS & vault.centos.org 301/curl#35)"
   sed -i 's|^[[:space:]]*mirrorlist=|#mirrorlist=|g' "$base_repo"
-  sed -i -E "s|^[#[:space:]]*baseurl=https?://[^/]+/centos/\\\$releasever/|baseurl=${VAULT_HTTP}/\vert{}g" "$base_repo"
-  sed -i -E "s|^[#[:space:]]*baseurl=https?://vault\.centos\.org/7\.9\.2009/|baseurl=${VAULT_HTTP}/\vert{}g" "$base_repo"
-  sed -i -E "s|baseurl=https://archive\.kernel\.org/centos-vault/7\.9\.2009/|baseurl=${VAULT_HTTP}/\vert{}g" "$base_repo"
+  sed -i -E "s|^[#[:space:]]*baseurl=https?://[^/]+/centos/\\\$releasever/|baseurl=${VAULT_HTTP}/|g" "$base_repo"
+  sed -i -E "s|^[#[:space:]]*baseurl=https?://vault\.centos\.org/7\.9\.2009/|baseurl=${VAULT_HTTP}/|g" "$base_repo"
+  sed -i -E "s|baseurl=https://archive\.kernel\.org/centos-vault/7\.9\.2009/|baseurl=${VAULT_HTTP}/|g" "$base_repo"
 }
 
 disable_broken_third_party_repos() {
@@ -54,7 +85,7 @@ disable_broken_third_party_repos() {
 disable_failing_repo_from_output() {
   local out="$1"
   local repo_id=""
-  repo_id="$(printf '\%s\n' "$out" | sed -nE 's/.*for repository: ([^/[:space:]]+).*/\1/p; s/.*for repo: ([^/[:space:]]+).*/\1/p' | head -n1 || true)"
+  repo_id="$(printf '%s\n' "$out" | sed -nE 's/.*for repository: ([^/[:space:]]+).*/\1/p; s/.*for repo: ([^/[:space:]]+).*/\1/p' | head -n1 || true)"
   if [ -n "$repo_id" ] && [ "$repo_id" != "base" ] && [ "$repo_id" != "updates" ] && [ "$repo_id" != "extras" ]; then
     backup_repos_once
     warn "Disabling failing repo '$repo_id'"
@@ -133,4 +164,47 @@ with open(path, "r", encoding="utf-8") as f:
 
 out = []
 for line in lines:
-    stripped = line.lstrip
+    stripped = line.lstrip()
+    if stripped.startswith("#"):
+        out.append(line)
+        continue
+    if re.search(r'\bcurl\b', line) and "--tlsv1.2" not in line:
+        line = re.sub(r'(\bcurl)(\s+)', r'\1 --tlsv1.2\2', line)
+    if "/agent/files/" in line and re.search(r'\bcurl\b', line):
+        line = re.sub(r'(curl(?:\s+--tlsv1\.2)?\s+-fsS)([^-a-zA-Z0-9])', r'\1k\2', line)
+        if re.search(r'\bcurl\b[^\n]*-fsS\b', line) and "k" not in re.search(r'-fsS[a-zA-Z]*', line).group(0):
+            line = re.sub(r'-fsS\b', '-fsSk', line)
+    out.append(line)
+
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(out)
+PY
+
+  # 3. Ensure enroll passes --insecure on legacy CentOS 7 OpenSSL / Python 3.6
+  if grep -q 'nirbaak-agent\.py" enroll ' "$INSTALLER" && ! grep -q 'nirbaak-agent\.py" enroll .*--insecure' "$INSTALLER"; then
+    sed -i '/nirbaak-agent\.py" enroll /s/$/ --insecure/' "$INSTALLER"
+  fi
+
+  # 4. Replace 'systemctl enable --now "$SERVICE"' for CentOS 7 compatibility
+  sed -i 's/systemctl enable --now "\$SERVICE"/systemctl enable "$SERVICE" \&\& systemctl start "$SERVICE"/g' "$INSTALLER"
+
+  log "Patched $INSTALLER (backup saved at ${INSTALLER}.bak)"
+}
+
+run_installer_and_verify() {
+  log "Executing patched installer..."
+  bash "$INSTALLER"
+
+  systemctl is-enabled "$SERVICE" >/dev/null 2>&1 || die "$SERVICE is not enabled."
+  systemctl is-active --quiet "$SERVICE" || die "$SERVICE is not active."
+
+  log "$SERVICE is enabled and active (running)."
+  rm -f "$INSTALLER" "${INSTALLER}.bak"
+  log "Cleaned up temporary installer files."
+}
+
+prompt_credentials "${1:-}" "${2:-}"
+repair_yum_and_install_python3
+download_and_patch_installer
+run_installer_and_verify
+systemctl status "$SERVICE" -l --no-pager
