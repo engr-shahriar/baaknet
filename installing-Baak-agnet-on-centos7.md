@@ -39,7 +39,8 @@ This SOP documents how to install, enroll, and run `NirBAAK-agent` (`NirBAAK-age
 Use `--tlsv1.2` (not `--tls1.2`) and `-k` to save `/tmp/install.sh` locally and inspect it before running:
 
 ```bash
-curl -fsSLk --tlsv1.2 '[https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN](https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN)' -o /tmp/install.sh
+curl -fsSLgk --tlsv1.2 'https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN' -o /tmp/install.sh
+# curl -fsSLk --tlsv1.2 '[https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN](https://voicecloud.bol-online.com:14135/agent/install.sh?token=YOUR_TOKEN)' -o /tmp/install.sh
 ls -lh /tmp/install.sh
 head -n 40 /tmp/install.sh
 ```
