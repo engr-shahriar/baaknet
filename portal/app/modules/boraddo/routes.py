@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -19,7 +20,7 @@ from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, User, u
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from . import changes, csvio
-from .pool import (EXTRA, FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
+from .pool import (BADGE_CHOICES, EXTRA, save_statuses, status_items, FIELD_LABELS, FIELDS, FILTER_KEYS, PER_PAGE, STATUS_BADGES, STATUS_LABELS, STATUSES, PoolError,
                    Search, check_prefix, clean_number, clean_value, fix_number, locked, pool_counts, prefix_of,
                    prefixes, rows_for, save_prefixes, set_generated, stored_count, today, values_of, is_generated)
 
@@ -36,6 +37,13 @@ def _view(user: User = Depends(current_user)) -> User:
     if not p & {"boraddo.view", "boraddo.approve", "boraddo.settings"}:
         raise PermissionDenied("Missing permission: boraddo.view")
     return user
+
+
+UNLIMITED = 10 ** 9   # 3.44.0: a superadmin is not bound by "Most numbers in one request"
+
+
+def _max_req(db: Session, user: User) -> int:
+    return UNLIMITED if getattr(user, "is_superadmin", False) else get_int(db, "boraddo_max_request", 10000)
 
 
 def _ctx(extra: dict) -> dict:
@@ -130,7 +138,7 @@ def search_page(request: Request, user: User = Depends(_view), db: Session = Dep
         "prefixes": pfx, "s": s, "res": res, "error": err, "per_page": PER_PAGE,
         "qs": (lambda **o: _query_string(s, **o)) if s else None, "clear_filters": {k: "" for k in FILTER_KEYS},
         "gen": (stored_count(db, s.prefix), s.prefix.size) if s and not is_generated(db, s.prefix) else None,
-        "can_request": "boraddo.request" in perms, "max_request": get_int(db, "boraddo_max_request", 10000),
+        "can_request": "boraddo.request" in perms, "max_request": _max_req(db, user),
         "today": today().isoformat(), "columns": user_columns(user), "my_statuses": changes.allowed_statuses(user),
     }))
 
@@ -147,7 +155,7 @@ async def request_create(request: Request, user: User = Depends(require("boraddo
             s, err = _search_from(data, pfx)
             if s is None or err:
                 raise PoolError(err or "No prefix configured.")
-            limit = get_int(db, "boraddo_max_request", 10000)
+            limit = _max_req(db, user)
             numbers, total = s.numbers(db, limit + 1)
             if total > limit:
                 raise PoolError(f"The search has {total:,} numbers: at most {limit:,} per request. Narrow the search.")
@@ -333,7 +341,7 @@ def template_csv(user: User = Depends(_view)):
 def transfer_page(request: Request, user: User = Depends(_view), db: Session = Depends(get_db)):
     return render(request, "boraddo/transfer.html", _ctx({
         "prefixes": prefixes(db), "report": None, "can_import": "boraddo.import" in user_permissions(user),
-        "max_request": get_int(db, "boraddo_max_request", 10000),
+        "max_request": _max_req(db, user),
         "booked": db.scalar(select(func.count()).select_from(BoraddoNumber).where(BoraddoNumber.status != "free")) or 0,
     }))
 
@@ -365,7 +373,7 @@ async def import_csv(request: Request, user: User = Depends(require("boraddo.imp
         flash(request, "Choose a CSV file.", "warning")
         return back("/boraddo/transfer")
     fname, raw = files["file"]
-    rep = csvio.parse_import(db, raw)
+    rep = csvio.parse_import(db, raw, unlimited=user.is_superadmin)
     token = ""
     if rep["per_number"] and not rep["locked"]:
         os.makedirs(IMPORT_DIR, mode=0o700, exist_ok=True)
@@ -380,7 +388,7 @@ async def import_csv(request: Request, user: User = Depends(require("boraddo.imp
     pv = _import_preview(db, rep, user.email)
     return render(request, "boraddo/transfer.html", _ctx({
         "prefixes": prefixes(db), "can_import": True, "report": rep, "fname": fname, "token": token, "pv": pv,
-        "note": data.get("note", ""), "max_request": get_int(db, "boraddo_max_request", 10000), "booked": None,
+        "note": data.get("note", ""), "max_request": _max_req(db, user), "booked": None,
         "blocked": bool(rep["locked"]), "show": 500,
     }))
 
@@ -402,14 +410,14 @@ async def import_confirm(request: Request, user: User = Depends(require("boraddo
         return back("/boraddo/transfer")
     with open(path, "rb") as fh:
         raw = fh.read()
-    rep = csvio.parse_import(db, raw)   # again: numbers may have changed meanwhile
+    rep = csvio.parse_import(db, raw, unlimited=user.is_superadmin)   # again: numbers may have changed meanwhile
     pv = _import_preview(db, rep, user.email)
     if pv["overrides"] and data.get("confirm_override") != "on":
         flash(request, f"{len(pv['overrides'])} number(s) already hold information: tick the box to confirm overriding "
                        "it, or cancel.", "danger")
         return render(request, "boraddo/transfer.html", _ctx({
             "prefixes": prefixes(db), "can_import": True, "report": rep, "fname": st.get("fname", ""), "token": token,
-            "pv": pv, "note": st.get("note", ""), "max_request": get_int(db, "boraddo_max_request", 10000),
+            "pv": pv, "note": st.get("note", ""), "max_request": _max_req(db, user),
             "booked": None, "blocked": bool(rep["locked"]), "show": 500}))
     try:
         req = changes.create(db, user, list(rep["per_number"]), {},
@@ -441,7 +449,62 @@ def settings_page(request: Request, user: User = Depends(require("boraddo.settin
         "progress": {f"{p.prefix}/{p.length}": stored_count(db, p) for p in pfx},
         "approvers": get_setting(db, "boraddo_approvers"), "self_approve": get_bool(db, "boraddo_self_approve"),
         "max_request": get_int(db, "boraddo_max_request", 10000),
+        "status_rows": _status_rows(db), "badge_choices": BADGE_CHOICES, "is_super": user.is_superadmin,
     }))
+
+
+def _status_rows(db: Session) -> list[tuple]:
+    used = dict(db.execute(select(BoraddoNumber.status, func.count()).group_by(BoraddoNumber.status)).all())
+    return [(k, lbl, c, used.get(k, 0)) for k, lbl, c in status_items(db)]
+
+
+@router.post("/settings/statuses")
+async def settings_statuses(request: Request, user: User = Depends(require("boraddo.settings")),
+                            db: Session = Depends(get_db)):
+    """3.44.0: the list of number statuses (add, rename, colour, remove). Superadmins only."""
+    data = await form_data(request)
+    if not user.is_superadmin:
+        flash(request, "Only a superadmin can change the status list.", "danger")
+        return back("/boraddo/settings#statuses")
+    items = status_items(db)
+    msgs: list[str] = []
+    drop = str(data.get("remove", ""))
+    if drop:
+        used = dict(db.execute(select(BoraddoNumber.status, func.count()).group_by(BoraddoNumber.status)).all())
+        if drop == "free":
+            flash(request, "Free is built in (every untouched number is Free) and cannot be removed.", "danger")
+            return back("/boraddo/settings#statuses")
+        if used.get(drop):
+            flash(request, f"{used[drop]:,} number(s) still have this status: change them first, then remove it.", "danger")
+            return back("/boraddo/settings#statuses")
+        items = [i for i in items if i[0] != drop]
+        msgs.append(f"removed {drop}")
+    else:
+        new = []
+        for k, lbl, c in items:
+            lbl2 = re.sub(r"\s+", " ", str(data.get(f"label_{k}", lbl))).strip()[:32] or lbl
+            c2 = data.get(f"color_{k}") if data.get(f"color_{k}") in BADGE_CHOICES else c
+            if (lbl2, c2) != (lbl, c):
+                msgs.append(f"{k}: {lbl} -> {lbl2} ({c2})")
+            new.append((k, lbl2, c2))
+        items = new
+        nl = re.sub(r"\s+", " ", str(data.get("new_label", ""))).strip()[:32]
+        if nl:
+            key = re.sub(r"[^a-z0-9_]+", "_", nl.lower()).strip("_")[:16]
+            if not key:
+                flash(request, "Use letters or digits in the new status name.", "danger")
+                return back("/boraddo/settings#statuses")
+            if key in {i[0] for i in items} or nl.lower() in {i[1].lower() for i in items}:
+                flash(request, f"The status '{nl}' exists already.", "danger")
+                return back("/boraddo/settings#statuses")
+            col = data.get("new_color") if data.get("new_color") in BADGE_CHOICES else "secondary"
+            items.append((key, nl, col))
+            msgs.append(f"added {nl}")
+    save_statuses(db, items)
+    audit(db, user.email, "boraddo.statuses", "", "; ".join(msgs) or "saved", module="boraddo", ip=client_ip(request))
+    db.commit()
+    flash(request, "Status list saved." + ("" if msgs else " Nothing changed."))
+    return back("/boraddo/settings#statuses")
 
 
 @router.post("/settings/prefix")
@@ -532,4 +595,7 @@ def dashboard_summary(user: User, db: Session) -> dict | None:
     pending = db.scalar(select(func.count()).select_from(BoraddoRequest).where(BoraddoRequest.status == "pending")) or 0
     mine = db.scalar(select(func.count()).select_from(BoraddoRequest).where(
         BoraddoRequest.status == "pending", BoraddoRequest.requested_by == user.email)) or 0
-    return {"pools": pools, "pending": pending, "mine": mine, "approver": changes.is_approver(db, user)}
+    icons = {"free": "circle", "prebooked": "bookmark", "reserved": "bookmark-star", "allotted": "person-check",
+             "discontinued": "slash-circle"}
+    return {"pools": pools, "pending": pending, "mine": mine, "approver": changes.is_approver(db, user),
+            "statuses": [(k, lbl, c, icons.get(k, "tag")) for k, lbl, c in status_items(db)]}

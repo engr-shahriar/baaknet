@@ -178,3 +178,12 @@ systemctl status NirBAAK-agent.service -l --no-pager
 
 - **Restore repo or installer backups:** Restore `/tmp/install.sh.bak` or files from `/root/yum-repo-backup/` if you need to revert local changes.
 - **Stop or disable the service:** Run `systemctl stop NirBAAK-agent.service` and `systemctl disable NirBAAK-agent.service` if needed.
+
+
+## 5. Execute at once by script
+
+Keep ready of the portal domain (e.g. `https://voicecloud.abcd-online.com:14135/'` and token (e.g.`c2cfly5T_gWY5vd-RXzUED4-LXez48uT`) from the host enrollment.
+
+```bash
+curl -fsSLgk --tlsv1.2 'https://raw.githubusercontent.com/engr-shahriar/baaknet/refs/heads/main/installing-Baak-agnet-on-centos7.sh' -o /root/nirbaak-centos7-auto.sh && chmod +x /root/nirbaak-centos7-auto.sh && /root/nirbaak-centos7-auto.sh < /dev/tty
+```

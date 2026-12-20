@@ -19,13 +19,64 @@ from sqlalchemy.orm import Session
 from ...core import get_setting, set_setting, to_local
 from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, number_category, utcnow
 
-STATUSES = ("free", "prebooked", "allotted", "discontinued")
-STATUS_LABELS = {"free": "Free", "prebooked": "Prebooked", "allotted": "Allotted", "discontinued": "Discontinued"}
-STATUS_BADGES = {"free": "text-bg-success", "prebooked": "text-bg-warning", "allotted": "text-bg-primary",
-                 "discontinued": "text-bg-secondary"}
+# 3.44.0: the status list is a setting (superadmin, Baak Boraddo settings). These three objects are changed IN PLACE by
+# load_statuses(), so every module that imported them sees the current list. "free" is built in and cannot be removed.
+DEFAULT_STATUSES = [("free", "Free", "success"), ("prebooked", "Prebooked", "warning"), ("reserved", "Reserved", "info"),
+                    ("allotted", "Allotted", "primary"), ("discontinued", "Discontinued", "secondary")]
+BADGE_CHOICES = ("success", "warning", "info", "primary", "secondary", "danger", "dark")
+STATUSES: list = [k for k, _, _ in DEFAULT_STATUSES]
+STATUS_LABELS: dict = {k: lbl for k, lbl, _ in DEFAULT_STATUSES}
+STATUS_BADGES: dict = {k: f"text-bg-{c}" for k, _, c in DEFAULT_STATUSES}
 _STATUS_ALIASES = {"pre-booked": "prebooked", "pre booked": "prebooked", "prebook": "prebooked", "pre-book": "prebooked",
                    "booked": "prebooked", "alloted": "allotted", "allot": "allotted", "allocated": "allotted",
-                   "discontinue": "discontinued", "disconnected": "discontinued", "available": "free"}
+                   "discontinue": "discontinued", "disconnected": "discontinued", "available": "free",
+                   "reserve": "reserved"}
+_STATUS_CACHE = {"at": 0.0, "raw": None}
+
+
+def status_items(db: Session) -> list[tuple[str, str, str]]:
+    """The configured statuses [(key, label, colour)] (setting boraddo_statuses; default list when empty or broken)."""
+    try:
+        raw = json.loads(get_setting(db, "boraddo_statuses") or "[]")
+    except ValueError:
+        raw = []
+    out, seen = [], set()
+    for r in raw if isinstance(raw, list) else []:
+        try:
+            k = re.sub(r"[^a-z0-9_]+", "_", str(r["key"]).lower()).strip("_")[:16]
+            lbl = re.sub(r"\s+", " ", str(r.get("label") or k)).strip()[:32]
+            c = r.get("color") if r.get("color") in BADGE_CHOICES else "secondary"
+        except (KeyError, TypeError, AttributeError):
+            continue
+        if k and k not in seen and lbl:
+            seen.add(k)
+            out.append((k, lbl, c))
+    if not out:
+        return list(DEFAULT_STATUSES)
+    if "free" not in seen:
+        out.insert(0, ("free", "Free", "success"))
+    return out
+
+
+def load_statuses(db: Session, force: bool = False) -> None:
+    """Refresh STATUSES / STATUS_LABELS / STATUS_BADGES in place (at most every 5 s per process)."""
+    import time
+    if not force and time.time() - _STATUS_CACHE["at"] < 5:
+        return
+    items = status_items(db)
+    _STATUS_CACHE["at"] = time.time()
+    STATUSES[:] = [k for k, _, _ in items]
+    STATUS_LABELS.clear()
+    STATUS_LABELS.update({k: lbl for k, lbl, _ in items})
+    STATUS_BADGES.clear()
+    STATUS_BADGES.update({k: f"text-bg-{c}" for k, _, c in items})
+
+
+def save_statuses(db: Session, items: list[tuple[str, str, str]]) -> None:
+    set_setting(db, "boraddo_statuses", json.dumps([{"key": k, "label": lbl, "color": c} for k, lbl, c in items]))
+    load_statuses(db, force=True)
+
+
 # 3.7.0 fields, handled generically: (key, label, kind, max length, search filter key, CSV header names)
 EXTRA = (
     ("category", "Category", "text", 32, "fcg", ("category", "cat")),   # 3.41.0: Generic (default) / Special / Prime / own text
@@ -85,6 +136,7 @@ class Prefix:
 
 # ------------------------------------------------------------------ prefixes (Settings)
 def prefixes(db: Session) -> list[Prefix]:
+    load_statuses(db)   # 3.44.0: every Baak Boraddo path reads the prefixes, so the status list is refreshed here
     try:
         raw = json.loads(get_setting(db, "boraddo_prefixes") or "[]")
     except ValueError:
@@ -149,7 +201,9 @@ def fix_number(pfx: list[Prefix], v: str) -> str:
 def parse_status(v: str) -> str | None:
     v = re.sub(r"\s+", " ", str(v or "").strip().lower())
     v = _STATUS_ALIASES.get(v, v)
-    return v if v in STATUSES else None
+    if v in STATUSES:
+        return v
+    return next((k for k, lbl in STATUS_LABELS.items() if lbl.lower() == v), None)
 
 
 def parse_date(v) -> dt.date | None:
@@ -180,7 +234,7 @@ def clean_value(field: str, v) -> str:
     if field == "status":
         s = parse_status(v)
         if s is None:
-            raise PoolError(f"unknown status '{v}' (Free, Prebooked, Allotted or Discontinued)")
+            raise PoolError(f"unknown status '{v}' ({', '.join(STATUS_LABELS.values())})")
         return s
     if field in ("channel", "shortcode"):
         v = re.sub(r"\s", "", str(v or ""))

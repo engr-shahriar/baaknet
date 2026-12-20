@@ -131,8 +131,8 @@ def check_statuses(user, fields: dict, per_number: dict[str, dict] | None = None
     bad = sorted(wanted - set(ok))
     if bad:
         raise RequestError("You may only request the status " + " or ".join(STATUS_LABELS[s] for s in ok)
-                           + f" (not {', '.join(STATUS_LABELS.get(s, s) for s in bad)}). An approver sets Allotted / "
-                           "Discontinued, or ask an administrator for the permission boraddo.status_all.")
+                           + f" (not {', '.join(STATUS_LABELS.get(s, s) for s in bad)}). An approver sets the other "
+                           "statuses, or ask an administrator for the permission boraddo.status_all.")
 
 
 # ------------------------------------------------------------------ create
@@ -150,7 +150,7 @@ def create(db: Session, user: User, numbers: list[str], fields: dict, note: str 
         clean.append(n)
     if not clean:
         raise RequestError("Choose at least one number.")
-    limit = max(1, get_int(db, "boraddo_max_request", 10000))
+    limit = 10 ** 9 if getattr(user, "is_superadmin", False) else max(1, get_int(db, "boraddo_max_request", 10000))   # 3.44.0
     if len(clean) > limit:
         raise RequestError(f"{len(clean):,} numbers: at most {limit:,} per request (Baak Boraddo settings).")
     if not fields and not any(per_number.values() if per_number else []):

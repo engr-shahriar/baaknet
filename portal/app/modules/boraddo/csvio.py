@@ -40,7 +40,7 @@ def template() -> str:
         "9609000200-9609000209,Prebooked,,Example Ltd,,,,,,,,,,,reserved for project X\n")
 
 
-def parse_import(db: Session, raw: bytes) -> dict:
+def parse_import(db: Session, raw: bytes, unlimited: bool = False) -> dict:
     """-> {"per_number": {number: {field: value}}, "errors": [..], "unchanged": n, "locked": {..}, "columns": [..]}"""
     text = raw.decode("utf-8-sig", errors="replace")
     sample = text[:4096]
@@ -66,7 +66,7 @@ def parse_import(db: Session, raw: bytes) -> dict:
     if unknown:
         out["errors"].append(f"Ignored unknown column(s): {', '.join(unknown)}")
     pfx = prefixes(db)
-    limit = max(1, get_int(db, "boraddo_max_request", 10000))
+    limit = 10 ** 9 if unlimited else max(1, get_int(db, "boraddo_max_request", 10000))
     wanted: dict[str, dict] = {}
     for ln, row in enumerate(rows[1:], start=2):
         if not any(c.strip() for c in row):
@@ -74,7 +74,7 @@ def parse_import(db: Session, raw: bytes) -> dict:
         cells = {f: (row[i] if i < len(row) else "") for i, f in cols.items()}
         raw_num = cells.pop("number", "").strip()
         try:
-            nums = _expand(raw_num, pfx)
+            nums = _expand(raw_num, pfx, 10 ** 8 if unlimited else 100000)
             vals = {}
             for f, v in cells.items():
                 v = v.strip()
@@ -107,7 +107,7 @@ def parse_import(db: Session, raw: bytes) -> dict:
     return out
 
 
-def _expand(raw: str, pfx) -> list[str]:
+def _expand(raw: str, pfx, max_range: int = 100000) -> list[str]:
     """'09609000100', '9609000100' (leading 0 missing) or a range '09609000100-09609000199' / '09609000100 - 199'."""
     m = re.match(r"^\s*(\d[\d\s]*?)\s*(?:-|–|to)\s*(\d[\d\s]*)\s*$", raw)
     if m:
@@ -121,8 +121,8 @@ def _expand(raw: str, pfx) -> list[str]:
         if p is None or not p.owns(b):
             raise PoolError(f"{raw}: not a range inside one allowed prefix ({_allowed(pfx)})")
         lo, hi = sorted((int(a[len(p.prefix):]), int(b[len(p.prefix):])))
-        if hi - lo >= 100000:
-            raise PoolError(f"{raw}: ranges up to 100,000 numbers per line")
+        if hi - lo >= max_range:
+            raise PoolError(f"{raw}: ranges up to {max_range:,} numbers per line")
         return [p.number(n) for n in range(lo, hi + 1)]
     n = fix_number(pfx, raw)
     if not n:

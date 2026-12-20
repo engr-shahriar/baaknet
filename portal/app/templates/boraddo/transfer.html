@@ -22,7 +22,7 @@
   <code>number</code> plus any of <code>status, channel, client, category, by, on, shortcode, cdr_name, rate, date, address, credit_limit, history, remarks</code> (only the columns present are changed).
   An empty cell keeps the current value, a cell with only <code>-</code> clears it. <code>number</code> can be a range like
   <code>09609000100-09609000199</code>; a missing leading 0 is added (<code>9609000100</code>). Before anything is sent you see every number whose current information would be overridden (current → new) and confirm it. Status: Free, Prebooked, Allotted, Discontinued. Dates: YYYY-MM-DD or DD/MM/YYYY.
-  At most {{ '{:,}'.format(max_request) }} numbers per file. Unchanged rows are skipped. <a href="/boraddo/template.csv">Download a template</a>.
+  {% if max_request >= 1000000000 %}No limit on the numbers per file (superadmin).{% else %}At most {{ '{:,}'.format(max_request) }} numbers per file.{% endif %} Unchanged rows are skipped. <a href="/boraddo/template.csv">Download a template</a>.
 </div>
 {% else %}<p class="text-secondary small mb-0">Importing needs the permission <code>boraddo.import</code>.</p>{% endif %}
 </div></div></div>

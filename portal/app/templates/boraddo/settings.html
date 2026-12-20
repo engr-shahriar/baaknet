@@ -38,10 +38,24 @@
     notification in the bell; after the decision the requester and the approver each get an email and a notification.
     <div class="form-check mt-3"><input class="form-check-input" type="checkbox" name="self_approve" id="selfap" {% if self_approve %}checked{% endif %}>
       <label class="form-check-label text-body" for="selfap">An approver may approve their own request</label></div>
-    <label class="form-label text-body mt-3 mb-1" for="mr">Most numbers in one request</label>
+    <label class="form-label text-body mt-3 mb-1" for="mr">Most numbers in one request <span class="text-secondary">(a superadmin has no limit)</span></label>
     <input name="max_request" id="mr" type="number" min="1" max="1000000" class="form-control form-control-sm" style="max-width:10em" value="{{ max_request }}">
   </div>
 </div>
 <div class="card-footer text-end"><button class="btn btn-baak btn-sm">Save</button></div>
 </form>
+<div class="card mt-4" id="statuses"><div class="card-header"><i class="bi bi-tags"></i> Number statuses <span class="small text-secondary">the values of the Status field</span></div>
+<form method="post" action="/boraddo/settings/statuses" class="card-body small">{{ csrf_field() }}
+  <table class="table table-sm align-middle mb-2"><thead><tr><th>Name</th><th>Colour</th><th class="text-end">Numbers</th><th></th></tr></thead><tbody>
+  {% for k, lbl, c, n in status_rows %}<tr><td><input name="label_{{ k }}" value="{{ lbl }}" maxlength="32" class="form-control form-control-sm" style="max-width:14em" {% if not is_super %}disabled{% endif %}></td>
+    <td><select name="color_{{ k }}" class="form-select form-select-sm" style="max-width:9em" {% if not is_super %}disabled{% endif %}>{% for bc in badge_choices %}<option value="{{ bc }}" {% if bc == c %}selected{% endif %}>{{ bc }}</option>{% endfor %}</select></td>
+    <td class="text-end">{{ '{:,}'.format(n) if k != 'free' else 'all others' }}</td>
+    <td class="text-end">{% if is_super and k != 'free' %}<button class="btn btn-outline-danger btn-sm" name="remove" value="{{ k }}" formnovalidate {% if n %}disabled title="{{ '{:,}'.format(n) }} number(s) have this status"{% endif %} onclick="return confirm('Remove the status {{ lbl }}?')"><i class="bi bi-trash"></i></button>{% elif k == 'free' %}<span class="text-secondary">built in</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% if is_super %}<div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label mb-0">New status</label><input name="new_label" maxlength="32" class="form-control form-control-sm" placeholder="e.g. Quarantine"></div>
+    <div class="col-md-2"><label class="form-label mb-0">Colour</label><select name="new_color" class="form-select form-select-sm">{% for bc in badge_choices %}<option>{{ bc }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><button class="btn btn-baak btn-sm">Save</button></div></div>
+  <div class="text-secondary mt-2">Only a superadmin changes this list. <b>Free</b> is built in. A status can be removed only when no number has it. Requesters without the permission <code>boraddo.status_all</code> can still request only Free and Prebooked; the other statuses are set by approvers. CSV files and API sources accept the names shown here.</div>
+  {% else %}<div class="text-warning-emphasis">Only a superadmin can change the status list.</div>{% endif %}
+</form></div>
 {% endblock %}
