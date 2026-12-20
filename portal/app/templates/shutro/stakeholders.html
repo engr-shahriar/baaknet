@@ -9,19 +9,22 @@
 </div>
 <p class="small text-secondary">The <b>Stakeholder</b> list of every task. Stakeholders come from this list (typed in), from CSV files, or from API / curl sources below that are pulled on a schedule. A stakeholder that tasks use is switched off instead of deleted.</p>
 <div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control" data-table-filter="#stTable" data-unit="stakeholder(s)" placeholder="Search stakeholders"><span class="input-group-text small text-secondary" data-filter-count="#stTable"></span></div>
-{% if can_manage %}<form method="post" action="/shutro/stakeholders" id="stBulk" class="d-flex align-items-center gap-2 mb-2">{{ csrf_field() }}<input type="hidden" name="action" value="bulk_delete"><input type="hidden" name="ids" id="stIds">
-  <button class="btn btn-sm btn-outline-danger" id="stBulkBtn" disabled><i class="bi bi-trash"></i> Delete selected</button><span class="small text-secondary" id="stBulkInfo">Tick rows, or the top box to select everything shown by the search.</span></form>
-<script>(function(){var all=document.getElementById('stAll'),btn=document.getElementById('stBulkBtn'),info=document.getElementById('stBulkInfo'),f=document.getElementById('stBulk');
+{% if can_manage %}<form method="post" action="/shutro/stakeholders" id="stBulk" class="d-flex align-items-center gap-2 mb-2">{{ csrf_field() }}<input type="hidden" name="action" id="stAct" value="bulk_delete"><input type="hidden" name="ids" id="stIds">
+  <button class="btn btn-sm btn-outline-secondary stb" data-act="bulk_on" disabled><i class="bi bi-toggle-on"></i> Switch on</button><button class="btn btn-sm btn-outline-secondary stb" data-act="bulk_off" disabled><i class="bi bi-toggle-off"></i> Switch off</button>
+  <button class="btn btn-sm btn-outline-danger stb" id="stBulkBtn" data-act="bulk_delete" disabled><i class="bi bi-trash"></i> Delete selected</button><span class="small text-secondary" id="stBulkInfo">Search or pick values in the filters, then tick rows or the top box (= everything shown) and choose an action.</span></form>
+<script>document.addEventListener('DOMContentLoaded',function(){var all=document.getElementById('stAll'),btn=document.getElementById('stBulkBtn'),info=document.getElementById('stBulkInfo'),f=document.getElementById('stBulk');
 function boxes(){return [].slice.call(document.querySelectorAll('.st-sel'));}
 function shown(b){var r=b.closest('tr');return r&&r.offsetParent!==null;}
-function upd(){var n=boxes().filter(function(b){return b.checked;}).length;btn.disabled=!n;if(n)info.textContent=n+' selected';}
+document.querySelectorAll('.stb').forEach(function(b){b.addEventListener('click',function(){document.getElementById('stAct').value=b.dataset.act;});});
+function upd(){var n=boxes().filter(function(b){return b.checked;}).length;document.querySelectorAll('.stb').forEach(function(b){b.disabled=!n;});if(n)info.textContent=n+' selected';}
 all.addEventListener('change',function(){boxes().forEach(function(b){if(shown(b))b.checked=all.checked;});upd();});
 document.getElementById('stTable').addEventListener('change',function(e){if(e.target.classList.contains('st-sel'))upd();});
 f.addEventListener('submit',function(e){var ids=boxes().filter(function(b){return b.checked;}).map(function(b){return b.value;});
-if(!ids.length||!confirm('Delete '+ids.length+' stakeholder(s)? Those used by tasks are switched off instead.')){e.preventDefault();return;}
-document.getElementById('stIds').value=ids.join(',');});})();</script>{% endif %}
+var a=document.getElementById('stAct').value;if(!ids.length||(a=='bulk_delete'&&!confirm('Delete '+ids.length+' stakeholder(s)? Those used by tasks are switched off instead.'))){e.preventDefault();return;}
+document.getElementById('stIds').value=ids.join(',');});});</script>{% endif %}
+<div class="d-flex flex-wrap gap-2 mb-2" data-facets="#stTable"></div>
 <div class="card mb-4"><div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="stTable" data-sortable data-columns="shutro-stakeholders">
-<thead><tr>{% if can_manage %}<th data-nosort style="width:1%"><input type="checkbox" class="form-check-input" id="stAll" title="Select all shown"></th>{% endif %}<th>Name</th><th>Description</th><th>Description 2</th><th>Description 3</th><th>Source</th><th>Tasks</th><th>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+<thead><tr>{% if can_manage %}<th data-nosort style="width:1%"><input type="checkbox" class="form-check-input" id="stAll" title="Select all shown"></th>{% endif %}<th>Name</th><th data-facet>Description</th><th data-facet>Description 2</th><th data-facet>Description 3</th><th data-facet>Source</th><th>Tasks</th><th data-facet>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
 {% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}">{% if can_manage %}<td><input type="checkbox" class="form-check-input st-sel" value="{{ s.id }}"></td>{% endif %}<td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td>
   <td class="small">{{ src_names.get(s.source) and ('API: ' ~ src_names.get(s.source)) or {'manual': 'typed in', 'csv': 'CSV'}.get(s.source, s.source) }}</td>
   <td>{{ counts.get(s.name, 0) }}</td><td>{{ 'yes' if s.active else 'no' }}</td>

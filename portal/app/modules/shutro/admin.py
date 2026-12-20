@@ -309,6 +309,17 @@ async def stakeholders_save(request: Request, user: User = Depends(_any), db: Se
     act = data.get("action", "save")
     sid = int(data.get("id") or 0)
     s = db.get(ShStakeholder, sid) if sid else None
+    if act in ("bulk_on", "bulk_off"):
+        ids = [int(x) for x in str(data.get("ids", "")).split(",") if x.strip().isdigit()][:100000]
+        n = 0
+        for st in db.scalars(select(ShStakeholder).where(ShStakeholder.id.in_(ids))) if ids else []:
+            if st.active != (act == "bulk_on"):
+                st.active, st.updated_at = act == "bulk_on", utcnow()
+                n += 1
+        log(db, request, user, "shutro.stakeholder_bulk_toggle", f"{n} switched {'on' if act == 'bulk_on' else 'off'}")
+        db.commit()
+        flash(request, f"{n} stakeholder(s) switched {'on' if act == 'bulk_on' else 'off'}.")
+        return back("/shutro/stakeholders")
     if act == "bulk_delete":
         ids = [int(x) for x in str(data.get("ids", "")).split(",") if x.strip().isdigit()][:100000]
         gone = off = 0
