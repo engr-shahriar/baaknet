@@ -144,6 +144,7 @@ final class Push {
         Intent i = new Intent(c, MainActivity.class);
         i.setAction("com.baak.sal.OPEN");
         i.putExtra("open", path);
+        i.putExtra("nid", req);  // app 1.5.0: opening the notification also removes its centre pop-up
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(c, req, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
@@ -235,6 +236,11 @@ final class Push {
                 .setNumber(unread)
                 .setGroup("baaksal")
                 .setCategory(alert ? Notification.CATEGORY_ALARM : Notification.CATEGORY_MESSAGE);
+        boolean popup = Popup.wanted(c, sev);
+        if (popup) {  // app 1.5.0: a locked / sleeping phone opens the centre pop-up through the full-screen intent
+            nb.setFullScreenIntent(PendingIntent.getActivity(c, 500000 + id, Popup.intent(c),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE), true);
+        }
         if (Build.VERSION.SDK_INT < 26) {
             nb.setPriority(alert ? Notification.PRIORITY_HIGH : Notification.PRIORITY_DEFAULT);
             if (alert) nb.setDefaults(Notification.DEFAULT_ALL);
@@ -244,6 +250,7 @@ final class Push {
         } catch (SecurityException e) {
             // notifications not allowed (Android 13+ permission refused)
         }
+        if (popup) Popup.add(c, it, id);  // in the middle of the screen, also over other apps (app 1.5.0)
     }
 
     static String status(Context c) {
@@ -256,6 +263,9 @@ final class Push {
                 + " for " + p(c).getString("push_user", "?")
                 + (at > 0 ? "\nLast check: " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm:ss", at) : "")
                 + ("instant".equals(m) ? "\nBackground service: " + (running ? "running" : "not running now (the watchdog checks every 10-15 min and restarts it)") : "")
+                + "\nPop-up in the middle of the screen: " + ("off".equals(Popup.mode(c)) ? "off"
+                        : ("alert".equals(Popup.mode(c)) ? "critical and approvals" : "every notification")
+                        + (Popup.overlayAllowed(c) ? ", over other apps allowed" : ", over other apps NOT allowed (only in the app and on the lock screen)"))
                 + "\nBattery optimisation: " + (batteryFree(c) ? "off for this app (good)" : "ON: Android may stop the background check. Tap Battery settings")
                 + (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                         != android.content.pm.PackageManager.PERMISSION_GRANTED ? "\nNotifications: NOT allowed. Tap App settings" : "");

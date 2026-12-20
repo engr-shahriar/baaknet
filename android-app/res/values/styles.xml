@@ -8,4 +8,13 @@
         <item name="android:navigationBarColor">#070b18</item>
         <item name="android:windowBackground">@android:color/black</item>
     </style>
+    <!-- app 1.5.0: the centre pop-up for bell notifications -->
+    <style name="PopupTheme" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+        <item name="android:colorAccent">#34b3d8</item>
+    </style>
 </resources>

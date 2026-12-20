@@ -343,6 +343,7 @@ public class MainActivity extends Activity {
         String path = intent == null ? null : intent.getStringExtra("open");
         if (path == null || !path.startsWith("/") || path.startsWith("//")) return false;
         intent.removeExtra("open");
+        if (intent.hasExtra("nid")) Popup.dropNotification(this, intent.getIntExtra("nid", 0));
         web.loadUrl(server + path);
         return true;
     }
@@ -534,6 +535,63 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------------ centre pop-up (app 1.5.0)
+    /** Once, after the battery question: Android shows a background app's window only with "Display over other apps". */
+    private void firstPopupQuestion() {
+        if (!Push.registered(this) || !Tls.prefs(this).getBoolean("battery_asked", false)
+                || Tls.prefs(this).getBoolean("popup_asked", false) || "off".equals(Popup.mode(this))
+                || Popup.overlayAllowed(this)) return;
+        Tls.prefs(this).edit().putBoolean("popup_asked", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Pop-up in the middle of the screen")
+                .setMessage("Reminders and alerts can pop up in the middle of the screen, also while you use other apps. "
+                        + "Android needs \"Display over other apps\" for that: on the next screen switch it on for Baak SHOILI.\n\n"
+                        + "Xiaomi / Redmi phones also need \"Display pop-up windows while running in the background\" under "
+                        + "App settings -> Other permissions.")
+                .setPositiveButton("Continue", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        askOverlay();
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void askOverlay() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            openAppSettings();
+        }
+    }
+
+    private void popupSettings() {
+        final String[] modes = {"all", "alert", "off"};
+        String[] labels = {"Every notification and reminder", "Only critical alerts and approvals", "Off (normal notifications only)"};
+        int cur = java.util.Arrays.asList(modes).indexOf(Popup.mode(this));
+        new AlertDialog.Builder(this)
+                .setTitle("Pop-up in the middle of the screen")
+                .setSingleChoiceItems(labels, cur, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        Popup.setMode(MainActivity.this, modes[which]);
+                        d.dismiss();
+                        if (!"off".equals(modes[which]) && !Popup.overlayAllowed(MainActivity.this)) askOverlay();
+                    }
+                })
+                .setNeutralButton(Popup.overlayAllowed(this) ? "Over other apps: allowed" : "Allow over other apps",
+                        new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        askOverlay();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     private void updateDialog() {
         new AlertDialog.Builder(this).setTitle("App update")
                 .setMessage(Updater.status(this))
@@ -606,6 +664,12 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         showPushStatus();
+                    }
+                })
+                .setPositiveButton("Pop-up…", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        popupSettings();
                     }
                 })
                 .setNegativeButton("Close", null)
@@ -763,6 +827,13 @@ public class MainActivity extends Activity {
             server = now;
             Push.forget(this);  // notifications came from the old server
             web.loadUrl(server + "/");
+        }
+        if (Popup.queue(this).length() > 0) {  // pop-ups that Android did not let us show in the background
+            try {
+                startActivity(Popup.intent(this));
+            } catch (Exception ignored) { }
+        } else {
+            firstPopupQuestion();
         }
     }
 

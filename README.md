@@ -62,6 +62,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 **Android app (portal 3.6.0+ and app 1.2.0), details in §21**
 - **Push notifications** (app 1.1.0, portal 3.6.0): every bell notification of the signed-in user (critical, approvals, warnings, info) also pops up on the phone, with sound for critical and approval ones; a tap opens its page. *Instant* (checks every 30 s) or *every 15 minutes* (saves battery), chosen in the app menu; phones are listed and removable under *Account*.
+- **App 1.5.0** (portal 3.47.0): **notifications and reminders pop up in the middle of the screen**, also over other apps and on the lock screen. §21.10.
 - **App 1.4.0** (portal 3.45.0): **stays signed in until you sign out yourself**; an expired portal session is renewed by the app with its device token. §21.9.
 - **App 1.3.0**: **updates itself from your portal**, like the agent: the portal serves the newest APK, the app checks at every start and every 6 hours, downloads it, checks its SHA-256 and installs it (Android asks one tap the first time; on Android 12+ later updates install without a question). §21.8.
 - **App 1.2.0**: notifications arrive reliably while the app is closed (watchdog alarm, restart after swipe-away, battery question at sign-in, status screen with *Battery settings* / *App settings*); the app is now called **Baak SHOILI** on the phone.
@@ -161,6 +162,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.47.0** | 2026-12-20 | **Android app 1.5.0: notifications and reminders pop up in the middle of the screen**, also while the app is in the background, over other apps and on the lock screen (§21.10). Each new bell notification (e.g. a Baak Shutro reminder) opens a centred window with its title, whole text and time, coloured by severity, with *Open* (its page in the app), *Dismiss* and *Dismiss all* when several wait (they queue, newest first). The normal Android notification is still shown too and is removed when the pop-up is answered. App menu → *Notifications on this phone…* → *Pop-up…*: every notification (default), only critical and approvals, or off. Android lets an app in the background open a window only with **Display over other apps**: the app asks once after sign-in (and *Pop-up…* → *Allow over other apps*). Without it the pop-up still appears on a locked / sleeping phone (full-screen notification) and as soon as the app is opened. Portal: only the new APK in `static/app/` (phones on 1.3.0+ update themselves). New `android-app/src/com/baak/sal/Popup.java`; `Push.show()`, `MainActivity` (pop-up settings, one-time question, queued pop-ups on open), manifest (`SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT`, `WAKE_LOCK`, activity `Popup`), `styles.xml` (`PopupTheme`). |
 | **3.46.3** | 2026-12-20 | **Windows app 1.0.2: the pop-up shows each notification's whole text** (1.0.1 cut the text after the first line, e.g. the *Stakeholder:* line of a Shutro update, because the text was measured with a smaller font than it is drawn with). Long notifications make the pop-up taller, up to 70 % of the screen, then the list scrolls; `&` in texts is shown as typed. Portal: only `static/app/windows/` (installer + `version.json`); installed apps update themselves within 6 hours. |
 | **3.46.2** | 2026-12-20 | **Baak Shutro stakeholders: bulk select fixed, filters, bulk switch on/off.** The top tick box of 3.44.1 did nothing (its script ran before the table existed). It now ticks every row the search / filters currently show. New: drop-down filters on Description, Description 2, Description 3, Source and Active (tick values, several allowed), and bulk **Switch on**, **Switch off**, **Delete selected** (used stakeholders are switched off instead of deleted). Audit `shutro.stakeholder_bulk_toggle` / `_bulk_delete`. No database change. |
 | **3.46.1** | 2026-12-20 | **Windows app 1.0.1: notifications and reminders pop up in the middle of the screen, on top of every other program**, also while the app is hidden next to the clock (before, Windows could keep the small notification out of sight). The pop-up (`windows-app/src/AlertPopup.cs`) shows the new bell notifications newest first (red / yellow / blue bar by severity, Baak Shutro reminders included) with a sound, does not take the keyboard from the program you are typing in, stays until *Close*, and collects what arrives meanwhile. A click on an entry opens its page in the app (e.g. the reminder with *Complete* / *Postpone*); *Open notifications* opens the list. App menu → *Windows notifications*: *Pop-up in the middle of the screen*, *Pop-up sound*, *Also in the Windows notification centre* (all on). Installed apps update themselves after the portal upgrade (within 6 hours, or App menu → *App update… → Yes*). Portal: only `static/app/windows/` (installer + `version.json`). |
@@ -361,6 +363,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.47.0**: just run `sudo ./install.sh` (Android app 1.5.0; phones update themselves, then answer the *Display over other apps* question once).
 - **3.46.3**: just run `sudo ./install.sh` (Windows app 1.0.2 for self-update).
 - **3.46.2**: just run `sudo ./install.sh` (only portal code).
 - **3.46.1**: just run `sudo ./install.sh` (Windows app 1.0.1 for self-update; PCs update within 6 hours).
@@ -991,7 +994,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `tools/kb-screens/` | Picture tool for the knowledge base (§23.4), not deployed: `capture.py` signs in to a **test** portal with Playwright, creates the demo data through the real pages, takes every guide's screenshots and saves clean WebP pictures plus a `<slug>.json` with each step's control (position, kind, example value) into `portal/app/static/kb/` (3.33.0; before, the marks were drawn into the pictures) |
 | `windows-app/` | The Windows 10/11 app (§24.4): `BaakShoili.csproj`, `src/*.cs` (WinForms + WebView2), `installer/BaakShoili.nsi` (NSIS), `build.sh` (builds app + installer, `PUBLISH=1` copies to `portal/app/static/app/windows/`) |
 | `portal/app/static/app/windows/` | `BaakSHOILI-Setup.exe` + `version.json`: the Windows installer the portal serves for downloads and app self-updates (3.46.0) |
-| `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java`, `build.sh` (builds and signs the APK) |
+| `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java` (`MainActivity` WebView + bridge, `SetupActivity`, `Push` / `PushService` / `PushJob` / `WatchdogReceiver` notifications, `Popup` centre pop-up (1.5.0), `Updater` self-update, `Downloads`, `Tls`), `build.sh` (builds and signs the APK) |
 
 ### 11.2 Portal backend (`portal/app/`)
 
@@ -1733,7 +1736,7 @@ When a prefix is added, **every number of it is created in `boraddo_numbers` wit
 The Android app shows your Baak SHOILI portal on a phone with everything it has: Baak Songjom, Baakkalap (SSH, SFTP, RDP, VNC, WinBox), Baak Boraddo, Administration, the dashboard widgets and the bell. It is the portal itself in a WebView, so every portal update reaches the app at once; the app adds what a WebView cannot do alone. Needs **portal 3.4.0** or newer (older portals: password sign-in works, Google sign-in and some downloads do not) and **Android 7.0** or newer.
 
 ### 21.1 Install on a phone
-1. Copy `baaksal-1.4.0.apk` (or newer; also downloadable from your portal at `<portal>/static/app/baaksal.apk`) to the phone (email, Google Drive, USB, or a download link on your own server).
+1. Copy `baaksal-1.5.0.apk` (or newer; also downloadable from your portal at `<portal>/static/app/baaksal.apk`) to the phone (email, Google Drive, USB, or a download link on your own server).
 2. Open it on the phone. Android asks to allow installs from that app (Chrome, Files, Gmail …): *Settings → Allow from this source*, then *Install*. Play Protect may say the developer is unknown: *More details → Install anyway*.
 3. Open **Baak SHOILI**, type the portal address, e.g. `https://voicecloud.bol-online.com:14135` (or `https://10.1.1.138:14135` inside the office), *Connect*.
 4. With the self-signed certificate the app shows *Certificate not trusted* with the SHA-256 fingerprint. Compare it with the server's and tap *Trust*:
@@ -1833,6 +1836,21 @@ Other ways to sign a phone out: *Account → Phones with the Baak SHOILI app →
 |---|---|
 | The app still signs out after some hours | App 1.4.0 or newer (app menu → *About*) and portal 3.45.0 or newer (login page footer). The phone must be listed under *Account → Phones*; if it is not, open any page once in the app so it registers again |
 | *This device was signed out. Sign in again.* | The phone was removed from the list, the user signed out by hand on this phone, or the user was deactivated. Sign in once; the app stays signed in from then on |
+
+### 21.10 Pop-up in the middle of the screen (app 1.5.0, portal 3.47.0)
+Every new bell notification the phone fetches (§21.7), for example a Baak Shutro reminder or an approval request, also opens a **pop-up in the middle of the screen**: the severity (colour), title, the whole text (scrolls when long), the time, and the buttons **Open** (opens its page in the app, e.g. the task with its reminder box), **Dismiss** and, when more wait, **Dismiss all**. Pop-ups queue (newest first, at most 20); Android *Back* = *Dismiss*. Answering the pop-up also removes the Android notification, and tapping the notification removes the pop-up.
+
+- **Settings**: app menu 📱 → *Notifications on this phone…* → **Pop-up…**: *Every notification and reminder* (default), *Only critical alerts and approvals*, or *Off*. *Status* shows the choice and whether *Display over other apps* is allowed.
+- **While you use other apps**: Android lets a background app open a window only with **Display over other apps** (`SYSTEM_ALERT_WINDOW`). The app asks once after sign-in (after the battery question); later: *Pop-up…* → *Allow over other apps* → switch on for Baak SHOILI. Xiaomi / Redmi / POCO also need *App settings → Other permissions → Display pop-up windows while running in the background* and *Show on lock screen*.
+- **Locked or sleeping phone**: the notification carries a full-screen intent, so the screen turns on and the pop-up shows over the lock screen. Android 14+ may require *Settings → Apps → Baak SHOILI → Full-screen notifications* on.
+- Pop-ups that Android did not allow in the background appear as soon as the app is opened.
+- Code: `Popup.java` (activity with `PopupTheme`, queue in the app's settings `popup_queue`, mode `popup_mode`), called from `Push.show()`.
+
+| Problem | Check |
+|---|---|
+| Only the normal notification, no pop-up while using other apps | *Pop-up…* must not be *Off*, and *Status* must say *over other apps allowed*. Xiaomi: also *Display pop-up windows while running in the background*. Notifications must arrive at all (§21.7 battery settings) |
+| No pop-up on the lock screen | Android 14+: *Settings → Apps → Baak SHOILI → Full-screen notifications* on; Xiaomi: *Show on lock screen* |
+| Too many pop-ups | *Pop-up…* → *Only critical alerts and approvals*, or mute noisy hosts on the portal |
 
 ## 22. Baak Shutro: tasks, tickets and workflow (module 4)
 
