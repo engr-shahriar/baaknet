@@ -547,16 +547,30 @@ public class MainActivity extends Activity {
                 .setMessage("Reminders and alerts can pop up in the middle of the screen, also while you use other apps. "
                         + "Android needs \"Display over other apps\" for that: on the next screen switch it on for Baak SHOILI.\n\n"
                         + "Xiaomi / Redmi phones also need \"Display pop-up windows while running in the background\" under "
-                        + "App settings -> Other permissions.")
+                        + "App settings -> Other permissions." + RESTRICTED_HINT)
                 .setPositiveButton("Continue", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         askOverlay();
                     }
                 })
+                .setNeutralButton("App info", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openAppSettings();
+                    }
+                })
                 .setNegativeButton("Not now", null)
                 .show();
     }
+
+    // Android 13+ blocks "Display over other apps" for apps installed from a file ("App was denied access")
+    // until the user allows restricted settings on the app's info page.
+    static final String RESTRICTED_HINT = android.os.Build.VERSION.SDK_INT >= 33
+            ? "\n\nIf Android says \"App was denied access\" (restricted setting): tap Close, open App info "
+              + "(button below or Settings -> Apps -> Baak SHOILI), tap the ⋮ menu at the top right -> "
+              + "\"Allow restricted settings\", confirm, then come back here and switch it on again."
+            : "";
 
     private void askOverlay() {
         try {
@@ -565,6 +579,30 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             openAppSettings();
         }
+    }
+
+    private void overlayHelp() {
+        if (Popup.overlayAllowed(this)) {
+            askOverlay();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Display over other apps")
+                .setMessage("On the next screen switch on \"Display over other apps\" for Baak SHOILI." + RESTRICTED_HINT)
+                .setPositiveButton("Continue", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        askOverlay();
+                    }
+                })
+                .setNeutralButton("App info", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openAppSettings();
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
     }
 
     private void popupSettings() {
@@ -578,14 +616,14 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface d, int which) {
                         Popup.setMode(MainActivity.this, modes[which]);
                         d.dismiss();
-                        if (!"off".equals(modes[which]) && !Popup.overlayAllowed(MainActivity.this)) askOverlay();
+                        if (!"off".equals(modes[which]) && !Popup.overlayAllowed(MainActivity.this)) overlayHelp();
                     }
                 })
                 .setNeutralButton(Popup.overlayAllowed(this) ? "Over other apps: allowed" : "Allow over other apps",
                         new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        askOverlay();
+                        overlayHelp();
                     }
                 })
                 .setNegativeButton("Close", null)
