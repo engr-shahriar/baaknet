@@ -32,6 +32,7 @@ namespace BaakShoili
         string pendingCmd, pendingNav;
         string balloonLink = "/notifications";
         DateTime resumeAt = DateTime.MinValue;
+        AlertPopup popup;
         readonly TaskCompletionSource<bool> webReady = new TaskCompletionSource<bool>();
         readonly HashSet<string> askingTrust = new HashSet<string>();
 
@@ -203,6 +204,16 @@ namespace BaakShoili
             mode("Instant (checks every 30 seconds)", "instant");
             mode("Every 5 minutes", "5min");
             mode("Off", "off");
+            notif.DropDownItems.Add(new ToolStripSeparator());
+            void flag(string label, string key)
+            {
+                var i = new ToolStripMenuItem(label) { Checked = Settings.GetBool(key, true) };
+                i.Click += (s, e) => Settings.Set(key, !Settings.GetBool(key, true));
+                notif.DropDownItems.Add(i);
+            }
+            flag("Pop-up in the middle of the screen (over all programs)", "popup");
+            flag("Pop-up sound", "popup_sound");
+            flag("Also in the Windows notification centre", "popup_toast");
             notif.DropDownItems.Add(new ToolStripSeparator());
             var now = new ToolStripMenuItem("Check now");
             now.Click += (s, e) => CheckNotifications(true);
@@ -704,6 +715,16 @@ namespace BaakShoili
         void ShowItems(Push.Result r)
         {
             if (r.Items.Count == 0) return;
+            if (Settings.GetBool("popup", true))  // 1.0.1: window in the middle of the screen, over every program
+            {
+                if (popup == null || popup.IsDisposed)
+                {
+                    popup = new AlertPopup(link => { ShowWindow(); Navigate(Server + link); });
+                    popup.FormClosed += (s, e) => popup = null;
+                }
+                popup.Add(r.Items);
+                if (!Settings.GetBool("popup_toast", true)) return;
+            }
             var newest = r.Items[r.Items.Count - 1];
             bool alert = r.Items.Exists(i => i.Severity == "critical" || i.Severity == "approval");
             bool warn = r.Items.Exists(i => i.Severity == "warning");
