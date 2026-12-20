@@ -8,7 +8,7 @@
 # NuGet packages (WebView2 SDK, .NET Framework reference assemblies) come from api.nuget.org on the first build.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-1.0.1}"
+VERSION="${VERSION:-1.0.2}"
 CODE="$(echo "$VERSION" | awk -F. '{print $1*10000 + $2*100 + $3}')"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 OUT=build

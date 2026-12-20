@@ -153,13 +153,13 @@ namespace BaakShoili
         {
             var box = new Panel { Width = width, Margin = new Padding(0, 0, 0, S(8)), Cursor = Cursors.Hand, BackColor = Color.FromArgb(248, 249, 250) };
             var bar = new Panel { Dock = DockStyle.Left, Width = S(5), BackColor = SevColor(it.Severity) };
-            var title = new Label { Text = it.Title, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), AutoSize = false, Location = new Point(S(14), S(6)), Width = width - S(22) };
-            title.Height = TextRenderer.MeasureText(title.Text, title.Font, new Size(title.Width, 1000), TextFormatFlags.WordBreak).Height + 2;
-            string bodyText = it.Body.Length > 400 ? it.Body.Substring(0, 399) + "…" : it.Body;
-            var body = new Label { Text = bodyText, AutoSize = false, Location = new Point(S(14), title.Bottom + S(2)), Width = width - S(22), ForeColor = Color.FromArgb(33, 37, 41) };
-            body.Height = bodyText.Length == 0 ? 0 : TextRenderer.MeasureText(bodyText, body.Font, new Size(body.Width, 1000), TextFormatFlags.WordBreak).Height + 2;
+            var title = new Label { UseMnemonic = false, Text = it.Title, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), AutoSize = false, Location = new Point(S(14), S(6)), Width = width - S(22) };
+            title.Height = TextRenderer.MeasureText(title.Text, title.Font, new Size(title.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding).Height + S(6);
+            string bodyText = (it.Body ?? "").Replace("\r\n", "\n").Trim();  // whole text; the list scrolls when it is long
+            var body = new Label { UseMnemonic = false, Text = bodyText, Font = new Font("Segoe UI", 10f), AutoSize = false, Location = new Point(S(14), title.Bottom + S(2)), Width = width - S(22), ForeColor = Color.FromArgb(33, 37, 41) };
+            body.Height = bodyText.Length == 0 ? 0 : TextRenderer.MeasureText(bodyText, body.Font, new Size(body.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding).Height + S(6);
             string metaText = (it.Module.Length > 0 ? it.Module + " · " : "") + it.At + "   Click to open";
-            var meta = new Label { Text = metaText, AutoSize = false, Location = new Point(S(14), body.Bottom + S(2)), Width = width - S(22), Height = S(20), ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f) };
+            var meta = new Label { UseMnemonic = false, Text = metaText, AutoSize = false, Location = new Point(S(14), body.Bottom + S(2)), Width = width - S(22), Height = S(20), ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f) };
             box.Controls.Add(title);
             box.Controls.Add(body);
             box.Controls.Add(meta);
