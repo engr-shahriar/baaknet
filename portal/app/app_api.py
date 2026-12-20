@@ -23,8 +23,10 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .auth import login_user
 from .config import config
 from .core import audit, fmt_ts, get_setting, set_setting
+from .passwords import ip_limiter
 from .db import SessionLocal, get_db
 from .models import Notification, User
 from .web import client_ip, current_user, flash, form_data, templates
@@ -82,24 +84,40 @@ async def register_device(request: Request, user: User = Depends(current_user), 
     _save(db, user.id, rows)
     audit(db, user.email, "app.device.add", name, ip=client_ip(request))
     db.commit()
+    request.session["app_dev"] = dev["id"]  # 3.45.0: signing out in the app removes this phone (see logout)
     last = db.scalar(select(func.max(Notification.id)).where(Notification.user_id == user.id)) or 0
     return {"token": _signer.dumps({"u": user.id, "d": dev["id"]}), "device": dev["id"], "user": user.email, "last": last}
+
+
+def device_from_token(db: Session, token: str):
+    """(user, rows, device) for a valid device token whose phone is still listed and whose user is active, else None."""
+    try:
+        tok = _signer.loads(token.strip()) if token else None
+    except BadSignature:
+        tok = None
+    if not isinstance(tok, dict):
+        return None
+    try:
+        uid = int(tok.get("u", 0))
+    except (TypeError, ValueError):
+        return None
+    user = db.get(User, uid) if uid else None
+    if user is None or user.is_active is False:
+        return None
+    rows = devices(db, uid)
+    dev = next((d for d in rows if d.get("id") == tok.get("d")), None)
+    return (user, rows, dev) if dev is not None else None
 
 
 @router.get("/api/app/notifications")
 def app_notifications(request: Request, after: int = 0, db: Session = Depends(get_db)):
     """The phone's background check: unread notifications newer than `after` (at most 20)."""
     auth = request.headers.get("authorization", "")
-    try:
-        tok = _signer.loads(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
-    except BadSignature:
-        tok = None
-    uid = int(tok.get("u", 0)) if isinstance(tok, dict) else 0
-    user = db.get(User, uid) if uid else None
-    rows = devices(db, uid) if user else []
-    dev = next((d for d in rows if d.get("id") == tok.get("d")), None) if user else None
-    if user is None or dev is None or user.is_active is False:
+    found = device_from_token(db, auth[7:]) if auth.lower().startswith("bearer ") else None
+    if found is None:
         return JSONResponse({"detail": "device not registered"}, 401)
+    user, rows, dev = found
+    uid = user.id
     if _now() - int(dev.get("seen", 0)) > SEEN_EVERY:
         dev["seen"] = _now()
         dev["ip"] = client_ip(request)
@@ -116,24 +134,94 @@ def app_notifications(request: Request, after: int = 0, db: Session = Depends(ge
     return {"unread": unread, "last": last, "items": items, "user": user.email}
 
 
+# ---- stay signed in (3.45.0). The portal's login cookie ends after BAAKNET_SESSION_HOURS without use, which
+# signed the app out by itself. Now, when the app lands on /login while it holds a device token, it POSTs the
+# token here (form field "token", no CSRF: there is no session yet, the token itself is the secret) and gets a
+# fresh login. The phone stays signed in until the user signs out by hand (/logout removes this phone, so its
+# token stops working), an admin removes the phone on the Account page, or the user is deactivated.
+# Any app that holds a device token from POST /api/app/device can use this (the Android app, the Windows app).
+@router.post("/auth/app/resume")
+async def app_resume(request: Request, db: Session = Depends(get_db)):
+    ip = client_ip(request)
+    if ip_limiter.blocked(f"ip:{ip}"):
+        return RedirectResponse("/login?app_resume=0", 303)
+    form = await request.form()   # not form_data(): no CSRF token exists before sign-in
+    found = device_from_token(db, str(form.get("token", "")))
+    user = None
+    if found is not None:
+        user = login_user(request, db, found[0].email, method="app-resume")
+    if user is None:
+        ip_limiter.fail(f"ip:{ip}")
+        audit(db, "?", "login.denied", "app", "bad or removed app device token", ip=ip)
+        db.commit()
+        flash(request, "This device was signed out. Sign in again.", "danger")
+        return RedirectResponse("/login?app_resume=0", 303)
+    request.session["app_dev"] = found[2]["id"]
+    nxt = request.session.pop("next", "") or "/"
+    return RedirectResponse(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/", 303)
+
+
+def forget_session_device(request: Request, db: Session) -> None:
+    """/logout inside an app: remove the phone this login came from, so the app cannot sign itself in again."""
+    dev_id, uid = request.session.get("app_dev"), request.session.get("uid")
+    if not dev_id or not uid:
+        return
+    rows = devices(db, int(uid))
+    keep = [d for d in rows if d.get("id") != dev_id]
+    if len(keep) != len(rows):
+        _save(db, int(uid), keep)
+        user = db.get(User, int(uid))
+        audit(db, user.email if user else "?", "app.device.signout", str(dev_id), ip=client_ip(request))
+        db.commit()
+
+
 # ---- app self-update (app 1.3.0): the portal serves the newest APK from static/app/ (copied there by
 # android-app/build.sh PUBLISH=1). The app compares version codes, downloads it, checks the sha256, installs.
 _APP_DIR = os.path.join(os.path.dirname(__file__), "static", "app")
 
 
-@router.get("/api/app/version")
-def app_version():
-    """Public (the APK is not secret): newest Android app this portal serves."""
+# Windows app (3.46.0): windows-app/build.sh PUBLISH=1 puts the installer and its version.json in static/app/windows/.
+_PLATFORM_DIRS = {"android": _APP_DIR, "windows": os.path.join(_APP_DIR, "windows")}
+
+
+def _app_info(platform: str) -> dict | None:
+    folder = _PLATFORM_DIRS.get(platform)
+    if folder is None:
+        return None
     try:
-        with open(os.path.join(_APP_DIR, "version.json"), encoding="utf-8") as f:
+        with open(os.path.join(folder, "version.json"), encoding="utf-8") as f:
             info = json.load(f)
-        if not os.path.isfile(os.path.join(_APP_DIR, info["file"])):
+        if not os.path.isfile(os.path.join(folder, info["file"])):
             raise FileNotFoundError(info["file"])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    rel = os.path.relpath(folder, os.path.join(os.path.dirname(__file__), "static")).replace(os.sep, "/")
+    return dict(info, path=f"/static/{rel}/{info['file']}")
+
+
+@router.get("/api/app/version")
+def app_version(platform: str = "android"):
+    """Public (the app files are not secret): newest app this portal serves. ?platform=windows for the Windows app."""
+    info = _app_info(platform)
+    if info is None:
         return JSONResponse({"detail": "no app on this portal"}, 404)
     return {"version": info.get("version", ""), "code": int(info.get("code", 0)), "sha256": info.get("sha256", ""),
-            "size": int(info.get("size", 0)), "url": f"/static/app/{info['file']}?v={info.get('code', 0)}",
+            "size": int(info.get("size", 0)), "url": f"{info['path']}?v={info.get('code', 0)}",
             "notes": info.get("notes", "")}
+
+
+def app_downloads() -> list[dict]:
+    """Jinja helper (Account page): the app installers this portal serves."""
+    out = []
+    for platform, label, icon in (("windows", "Windows 10/11 app", "windows"), ("android", "Android app", "android2")):
+        info = _app_info(platform)
+        if info:
+            out.append({"label": label, "icon": icon, "version": info.get("version", ""),
+                        "url": f"{info['path']}?v={info.get('code', 0)}", "size_mb": round(int(info.get("size", 0)) / 1048576, 1)})
+    return out
+
+
+templates.env.globals["app_downloads"] = app_downloads
 
 
 @router.post("/account/app-devices/remove")
@@ -145,5 +233,5 @@ async def remove_device(request: Request, user: User = Depends(current_user), db
         _save(db, user.id, keep)
         audit(db, user.email, "app.device.remove", str(data.get("id", "")), ip=client_ip(request))
         db.commit()
-        flash(request, "Phone removed: it gets no more notifications until it signs in again.")
+        flash(request, "Device removed: it gets no more notifications until it signs in again.")
     return RedirectResponse("/account", 303)

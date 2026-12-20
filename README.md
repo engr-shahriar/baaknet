@@ -42,6 +42,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 21. [Android app](#21-android-app)
 22. [Baak Shutro: tasks, tickets and workflow (module 4)](#22-baak-shutro-tasks-tickets-and-workflow-module-4)
 23. [Knowledge base: picture guides (SOPs) per module](#23-knowledge-base-picture-guides-sops-per-module)
+24. [Windows app](#24-windows-app)
 
 ---
 
@@ -61,9 +62,10 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 **Android app (portal 3.6.0+ and app 1.2.0), details in §21**
 - **Push notifications** (app 1.1.0, portal 3.6.0): every bell notification of the signed-in user (critical, approvals, warnings, info) also pops up on the phone, with sound for critical and approval ones; a tap opens its page. *Instant* (checks every 30 s) or *every 15 minutes* (saves battery), chosen in the app menu; phones are listed and removable under *Account*.
+- **App 1.4.0** (portal 3.45.0): **stays signed in until you sign out yourself**; an expired portal session is renewed by the app with its device token. §21.9.
 - **App 1.3.0**: **updates itself from your portal**, like the agent: the portal serves the newest APK, the app checks at every start and every 6 hours, downloads it, checks its SHA-256 and installs it (Android asks one tap the first time; on Android 12+ later updates install without a question). §21.8.
 - **App 1.2.0**: notifications arrive reliably while the app is closed (watchdog alarm, restart after swipe-away, battery question at sign-in, status screen with *Battery settings* / *App settings*); the app is now called **Baak SHOILI** on the phone.
-- **`baaksal-1.2.0.apk`**: type the portal address once, then the whole portal (every module, Administration, dashboard, bell) runs in the app. Sign-in stays until the portal session ends (`BAAKNET_SESSION_HOURS`).
+- **`baaksal-1.2.0.apk`**: type the portal address once, then the whole portal (every module, Administration, dashboard, bell) runs in the app. Sign-in stays until you sign out (app 1.4.0+, §21.9).
 - **Google sign-in** opens in the phone's browser (Google blocks it inside apps) and comes back to the app with a one-time code; password sign-in works in the app itself.
 - **Self-signed certificate**: the app shows its SHA-256 fingerprint once; after *Trust* it accepts exactly that certificate (pinned per address).
 - **Downloads** (CSV exports, backups, session logs, SFTP files) are saved in *Downloads/Baak SHOILI* with *Open* / *Share*; **uploads** (CSV import, restore, SFTP) use the phone's file picker.
@@ -146,6 +148,12 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Themes**: each user picks System, Light, Dark or Midnight from the navbar.
 - **Email alerts**: sent through SMTP to configured addresses and to every user whose role has `alerts.receive`.
 - **Full audit log** of every action in the portal.
+**Windows app (portal 3.46.0+, app 1.0.0), details in §24**
+- **`BaakSHOILI-Setup.exe`** for Windows 10 / 11, downloadable from GitHub (`portal/app/static/app/windows/`) or the portal's *Account* page; installs per user without administrator rights. The whole portal in its own window, like the Android app.
+- **Runs in the notification area (system tray)**: closing or minimizing keeps it running next to the clock; starts hidden with Windows (on by default).
+- **Windows notifications** for every bell notification (Instant every 30 s / every 5 minutes / off); a click opens its page.
+- **Stays signed in** until you sign out (device token, §21.9), **updates itself from your portal** (SHA-256 checked, silent), Google sign-in through the default browser, trust-once certificate fingerprints.
+
 - **CSV import / export** of hosts, host groups and profiles (Excel / LibreOffice friendly, dry run first).
 - **Backup & restore**: full or partial portal backups (download, stored on the server, automatic every N hours), merge or replace restore with dry run, plus `backup.sh` / `restore.sh` for the whole server (database dump, `.env`, certificates) with a nightly cron option (§16).
 
@@ -153,6 +161,8 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.46.0** | 2026-12-20 | **Windows 10 / 11 app 1.0.0** (`windows-app/`, §24): **`BaakSHOILI-Setup.exe`** in the repository at `portal/app/static/app/windows/` (download it from GitHub or from *Account* on the portal), per-user install without administrator rights. The whole portal in an Edge WebView2 window with the same `window.BaakSALApp` bridge as the Android app; **minimizes / closes to the notification area** and keeps running, **starts hidden with Windows**; **Windows notifications** for the bell (same device token and `/api/app/notifications` as Android; Instant 30 s / 5 min / off; click opens the page); **stays signed in** with `POST /auth/app/resume` (3.45.0); Google sign-in through the default browser and `baaksal://`; trust-once certificate fingerprints; **self-update from the portal** (`GET /api/app/version?platform=windows`, SHA-256 checked, silent installer `/S /UPDATE`, every start + 6 h). Portal: `app_api.py` (`?platform=windows`, `app_downloads()`), `static/app.js` (push registration and app menu button for both apps, download hand-over Android only, `in-desktop-app` class), `static/sutra-console.js` (no phone key bar in the Windows app), *Account* page lists phones and PCs and has download buttons for both apps. No database change. |
+| **3.45.0** | 2026-12-20 | **The Android app stays signed in until you sign out yourself** (app **1.4.0**, §21.9). Before, the app signed itself out after `BAAKNET_SESSION_HOURS` (default 8) without use, because its login is the portal's normal login cookie. Now, when the app lands on the sign-in page while it holds the phone's device token (the one it uses for push notifications, §21.7), it posts the token to the new **`POST /auth/app/resume`** and gets a fresh login, back on the page it wanted. The app is signed out only when the user signs out by hand (*Sign out* or the app menu's *Sign out and clear app data*: `/logout` now also removes that phone from the user's list, so its token stops working), when the phone is removed under *Account → Phones*, or when the user is deactivated. Browser sessions are unchanged. Audit: `login` / `app-resume`, `app.device.signout`. Changed: `app_api.py` (`device_from_token()`, `app_resume()`, `forget_session_device()`, `register_device()` remembers `session["app_dev"]`), `auth.py` (`/logout`), `android-app` 1.4.0 (`MainActivity.resumeIfSignedOut()` / `signOutPage()`), `static/app/baaksal.apk` + `version.json` (phones on 1.3.0 update themselves). No database change. |
 | **3.44.1** | 2026-12-20 | **Baak Shutro: bulk delete of stakeholders.** On *Baak Shutro → Stakeholders* every row has a tick box (permission `shutro.stakeholders`); the top box ticks everything the search box currently shows, so *search → tick all → Delete selected* removes a whole group (e.g. one API source's clients). Stakeholders used by tasks are switched off instead of deleted, as with the single delete. Audit `shutro.stakeholder_bulk_delete`. No database change. |
 | **3.44.0** | 2026-12-20 | **Baak Boraddo: status list you can edit, new status Reserved, no request limit for a superadmin** (§20). (1) The **Status** values are now a list in *Baak Boraddo → Settings → Number statuses* (superadmin only): rename, colour, **add** (e.g. *Quarantine*) and **remove** (only when no number has it). New default list: Free, Prebooked, **Reserved**, Allotted, Discontinued. *Free* is built in. The search, filters, sorting, change form, CSV import / export, API sources and the dashboard card all follow the list; requesters without `boraddo.status_all` can still ask only for Free and Prebooked. (2) **A superadmin is not bound by *Most numbers in one request***: bulk changes from the search (including *Select all N results*), CSV imports (also ranges of any size per line, before 100,000) and change requests take any number of numbers; everybody else keeps the limit (Settings; default 10,000). Setting `boraddo_statuses` (JSON); audit `boraddo.statuses`. No database change. |
 | **3.43.3** | 2026-12-13 | **RESOLVED emails have a green banner.** The HTML part of a *RESOLVED* email (§10.4) now shows a **green** banner labelled *RESOLVED (was CRITICAL)* / *(was WARNING)* and a green *What to do* box, instead of the red / orange alert style. The subject stays the alert's subject, so it still lands in the same mail thread. Only `core.html_body()` changed; no database or agent change. |
@@ -301,6 +311,7 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 | Client service / audit | **systemd** unit, **auditd** (who-did-it) | |
 | Data formats | JSON (agent API, backups, gzip), CSV (import / export) | |
 | Android app | **Java** (Android framework only, no libraries), Android **WebView** (Chromium), Chrome **Custom Tabs** for Google sign-in, MediaStore for downloads | min Android 7.0 (API 24), target API 34; built with `aapt2`, `javac`, `dx`, `zipalign`, `apksigner` by `android-app/build.sh` (no Gradle) |
+| Windows app | **C#** WinForms on **.NET Framework 4.8**, Microsoft **Edge WebView2**, NSIS 3 installer | Windows 10 1903+ / 11; built on Linux with `dotnet build` + `makensis` by `windows-app/build.sh` |
 
 ## 4. Server (portal): new install
 
@@ -347,6 +358,8 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.46.0**: just run `sudo ./install.sh` (portal code + Windows app 1.0.0 in `static/app/windows/`). Install the Windows app on PCs once (§24.1); later versions arrive by themselves.
+- **3.45.0**: just run `sudo ./install.sh` (portal code + Android app 1.4.0; phones on app 1.3.0 update themselves, older phones install `<portal>/static/app/baaksal.apk` once by hand).
 - **3.44.1**: just run `sudo ./install.sh` (only portal code).
 - **3.44.0**: just run `sudo ./install.sh` (only portal code; the status list is created on first save).
 - **3.43.3**: just run `sudo ./install.sh` (only portal code).
@@ -970,6 +983,8 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
 | `tools/ruddho-bulk-agent/` | Workstation tool, not deployed (§8.5): `baak-bulk-agent.py` (CLI: reads the enrollment CSV, checks tokens via `/agent/install.sh`, downloads `/agent/files/*` once, SSH with paramiko, thread pool, `Job` per host, `HostKeyBook` trust-on-first-use, results CSV, state file), `remote-setup.sh` (runs on the host as root in phases `prepare`, `enroll`, `conf`, `start`, `cleanup`; prints `@@KEY value` lines the tool reads; keep it in step with `agent/install-agent.sh`), `run-windows.bat`, `requirements.txt`, `hosts-example.csv` |
 | `tools/kb-screens/` | Picture tool for the knowledge base (§23.4), not deployed: `capture.py` signs in to a **test** portal with Playwright, creates the demo data through the real pages, takes every guide's screenshots and saves clean WebP pictures plus a `<slug>.json` with each step's control (position, kind, example value) into `portal/app/static/kb/` (3.33.0; before, the marks were drawn into the pictures) |
+| `windows-app/` | The Windows 10/11 app (§24.4): `BaakShoili.csproj`, `src/*.cs` (WinForms + WebView2), `installer/BaakShoili.nsi` (NSIS), `build.sh` (builds app + installer, `PUBLISH=1` copies to `portal/app/static/app/windows/`) |
+| `portal/app/static/app/windows/` | `BaakSHOILI-Setup.exe` + `version.json`: the Windows installer the portal serves for downloads and app self-updates (3.46.0) |
 | `android-app/` | The Android app (§21.6): `AndroidManifest.xml`, `res/` (icons, theme), `src/com/baak/sal/*.java`, `build.sh` (builds and signs the APK) |
 
 ### 11.2 Portal backend (`portal/app/`)
@@ -984,7 +999,8 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
 | `rbac.py` | `MODULES` (key → title, subtitle, icon: `ruddho`, `sutra`, `boraddo`, `admin`), `PERMISSIONS` catalogue (`key: (module, description)`), `module_enabled()`, `enabled_permissions()`, `DEFAULT_ROLES`, `seed_roles()` (also the one-time renames / upgrades), `user_permissions()` (own role ∪ user-group roles) |
 | `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
-| `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()` |
+| `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()`, Android app sign-in (`/auth/app/google`, `/auth/app/redeem`), `/logout` (also removes the app device of that login, 3.45.0) |
+| `app_api.py` | Apps (Android, Windows): `POST /api/app/device` (device token), `device_from_token()`, `GET /api/app/notifications` (push), `POST /auth/app/resume` (stay signed in, 3.45.0), `forget_session_device()`, `GET /api/app/version` (self-update; `?platform=windows` for the Windows app, 3.46.0), `app_downloads()` (Account page download buttons), Account page phone / PC list |
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
 | `apiclient.py` | (3.27.0) Shared HTTP client for API sources (Boraddo numbers, Shutro stakeholders), written to the IPTSP API guide: `seal()` / `unseal()` (AES-GCM, credentials in `src["secret"]`), `conn_from_form()` (credential, filter, paging, retry, health fields; blank = keep; hidden `sealed` keeps typed values across Test), `check_url()` (no credentials in URLs), `headers_of()` (Basic + `X-API-Key`), `with_params()`, `request()` (retries for network / 5xx only, `_explain()` for HTTP errors and HTML pages), `parse_json()` (`success: false`), `health()`, `fetch_pages()`, `IPTSP_PRESET`; 3.27.1 `fetch_page()`; 3.27.2 schedule helpers `now_local()`, `sched_from_form()`, `anchor()`, `days_due()`, `sched_label()` (Jinja global). Form parts: `templates/_api_conn.html`, `templates/_api_sched.html` |
 | `core.py` | Settings store and defaults (`SETTING_DEFAULTS`, `upgrade_settings()`), `audit()`, alert recipients, email outbox and SMTP sending (3.24.3: `MAIL_MODULES`, `mail_from()`, `mail_prefix()`, `queue_email(..., module=, attach=)` (3.43.0: one text attachment, `email_outbox.attach_name` / `attach_data`, cleared once sent), `smtp_send(..., sender=)`), `queue_host_mail()` (the one builder for every host email), `queue_alert()` (agent events, `ACTION_HINTS`), `html_body()` (banner / button / coloured diff), time zone helpers `display_tz()`, `to_local()`, `fmt_ts()` (Jinja filter `ts`). **Who** helpers used everywhere: `SUBJECT_KINDS`, `subject_matches_user()` (role / group / email / domain), `parse_subject()` (reads the picker), `subject_choices()` (Jinja global for the picker lists) |
@@ -1117,6 +1133,8 @@ To test the agent safely, use a throwaway network namespace: `sudo unshare --net
 
 ## 12. Logs
 
+**Apps**: Windows app `%APPDATA%\BaakSHOILI\app.log` (§24.5); Android app status under *App menu → Notifications on this phone… → Status* (§21.7).
+
 **Server (portal)**
 ```bash
 cd /opt/baaknet
@@ -1128,6 +1146,7 @@ sudo ./baaknet-admin.sh mail-test --to you@company.com   # SMTP step by step
 sudo docker compose logs -f web                # nginx access / TLS
 sudo docker compose logs --tail=200 db         # MariaDB
 ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log ~/baaknet-letsencrypt-*.log
+sudo docker compose logs portal | grep '/api/app/'   # app pushes, self-update checks (?platform=windows), resume
 sudo tail -30 /var/log/baaknet-letsencrypt.log  # Let's Encrypt renewals (cron)
 echo | openssl s_client -connect 127.0.0.1:$(grep ^BAAKNET_PORT /opt/baaknet/.env | cut -d= -f2) 2>/dev/null | openssl x509 -noout -subject -issuer -enddate   # certificate in use
 ls -lt /opt/baaknet/backups/                   # portal backups (manual, auto, pre-restore)
@@ -1708,7 +1727,7 @@ When a prefix is added, **every number of it is created in `boraddo_numbers` wit
 The Android app shows your Baak SHOILI portal on a phone with everything it has: Baak Songjom, Baakkalap (SSH, SFTP, RDP, VNC, WinBox), Baak Boraddo, Administration, the dashboard widgets and the bell. It is the portal itself in a WebView, so every portal update reaches the app at once; the app adds what a WebView cannot do alone. Needs **portal 3.4.0** or newer (older portals: password sign-in works, Google sign-in and some downloads do not) and **Android 7.0** or newer.
 
 ### 21.1 Install on a phone
-1. Copy `baaksal-1.3.0.apk` (or newer; also downloadable from your portal at `<portal>/static/app/baaksal.apk`) to the phone (email, Google Drive, USB, or a download link on your own server).
+1. Copy `baaksal-1.4.0.apk` (or newer; also downloadable from your portal at `<portal>/static/app/baaksal.apk`) to the phone (email, Google Drive, USB, or a download link on your own server).
 2. Open it on the phone. Android asks to allow installs from that app (Chrome, Files, Gmail …): *Settings → Allow from this source*, then *Install*. Play Protect may say the developer is unknown: *More details → Install anyway*.
 3. Open **Baak SHOILI**, type the portal address, e.g. `https://voicecloud.bol-online.com:14135` (or `https://10.1.1.138:14135` inside the office), *Connect*.
 4. With the self-signed certificate the app shows *Certificate not trusted* with the SHA-256 fingerprint. Compare it with the server's and tap *Trust*:
@@ -1730,7 +1749,7 @@ Another app that catches the link gets nothing: without the verifier, which neve
 - **Menu**: the ☰ button (top left) opens the sidebar; the 📱 button (top right) has *Reload*, *Home*, *Change server*, *Sign out and clear app data* and *About*. Android *Back* goes to the previous page; twice on the first page leaves the app. Pinch to zoom wide pages.
 - **Baakkalap**: the key bar under each session has the keys a phone keyboard lacks; scroll it sideways. SSH: ⌨ shows the keyboard, *Ctrl* / *Alt* apply to the next key (Ctrl then `c` = Ctrl+C), 📋 pastes the phone's clipboard; selecting text copies it. RDP / VNC / WinBox: your finger is the mouse (tap = click, long press = right click, tap and at once touch again and move = drag), ⌨ opens the phone keyboard (what you type is sent as keys, Backspace and Enter included), plus Win, Del, Enter, *Clipboard* and *Ctrl+Alt+Del* in the status bar. Turning the phone resizes an RDP session. Sessions keep running when you switch apps, until the idle timeout, like in a browser.
 - **Downloads** (CSV exports, backups, session logs, SFTP files) go to *Downloads/Baak SHOILI*; a box offers *Open* and *Share*. **Uploads** (CSV import, backup restore, SFTP upload) open the phone's file picker.
-- **Staying signed in**: the session lasts `BAAKNET_SESSION_HOURS` (default 8), as in a browser.
+- **Staying signed in**: from app 1.4.0 (portal 3.45.0) the app stays signed in until you sign out yourself (§21.9). In a browser the session still ends after `BAAKNET_SESSION_HOURS` (default 8) without use.
 
 ### 21.4 How it works
 | Part | What it does |
@@ -1740,7 +1759,7 @@ Another app that catches the link gets nothing: without the verifier, which neve
 | `Tls` | Settings (`SharedPreferences`), SHA-256 fingerprints, pinned trust for the app's own connections (health check, downloads): system CAs first, else the pinned certificate (also when its name is an IP address) |
 | `Downloads` | Saves to *Downloads/Baak SHOILI* (MediaStore on Android 10+, the folder plus `DownloadManager` on 7–9). Plain download links are fetched by the app with the WebView's login cookie; files made in the page and POST downloads arrive from `app.js` in pieces |
 | Bridge `window.BaakSALApp` | `googleSignIn`, `changeServer`, `menu`, `toast`, `setClipboard`, `getClipboard`, `downloadBegin/Chunk/End/Fail`, `version`. Clipboard and downloads answer only while a page of the configured portal is shown |
-| Portal side | `auth.py` (`/auth/app/google`, `/auth/app/redeem`), `login.html` (Google button → app, *Change server*), `static/app.js` (downloads, app menu), `static/sutra-console.js` (key bar, touch, phone keyboard, clipboard), `base.html` + `app.css` (phone layout) |
+| Portal side | `auth.py` (`/auth/app/google`, `/auth/app/redeem`, `/logout`), `app_api.py` (device token, push, `/auth/app/resume`, app version), `login.html` (Google button → app, *Change server*), `static/app.js` (downloads, app menu), `static/sutra-console.js` (key bar, touch, phone keyboard, clipboard), `base.html` + `app.css` (phone layout) |
 
 ### 21.5 Security notes
 - The app stores only the portal address, pinned fingerprints and the WebView's cookies, all in its private storage (`allowBackup` off). Saved Baakkalap credentials stay on the server (§17.3).
@@ -1793,6 +1812,21 @@ The portal serves the newest Android app, and phones update themselves from it, 
 |---|---|
 | App does not update | App menu → *App update…* → *Check now*; the message tells why. *This portal has no app update*: the portal is older than this feature, or `static/app/version.json` is missing. *Checksum does not match*: the APK and `version.json` don't belong together (rebuild with `PUBLISH=1`). *Not installed: … conflicting / signatures*: the APK was signed with another key |
 | Update waits for a tap | The first update and every update on Android 7–11 need one tap: open the notification *… is ready, tap to install*. If Android says *For your security, your phone is not allowed to install unknown apps from this source*, tap *Settings*, allow it for Baak SHOILI, then go back |
+
+### 21.9 Staying signed in (app 1.4.0, portal 3.45.0)
+The app's login is the portal's normal login cookie, which ends after `BAAKNET_SESSION_HOURS` (default 8) without use. From app 1.4.0 the app signs itself in again:
+
+1. When a page opens in the app, the phone is registered once (§21.7) and holds a **device token** (signed user id + device id). The portal also remembers that device in the login (`session["app_dev"]`).
+2. When the cookie has expired and the app lands on `/login`, `MainActivity.resumeIfSignedOut()` posts `token=<device token>` to **`POST /auth/app/resume`** (once a minute at most). No CSRF token is needed: there is no login yet, and the token is the secret.
+3. The portal (`app_api.app_resume()`) checks the token with `device_from_token()`: valid signature, the phone is still in the user's list, the user is active. Then it signs the user in (`login_user(method="app-resume")`, audit `login`) and redirects to the page that was asked for (or the dashboard). A bad token answers `/login?app_resume=0`; the app then forgets its token and shows the normal sign-in. Failures count against the per-IP limit of the sign-in page.
+4. **Signing out by hand is final**: `/logout` (`forget_session_device()`) removes the phone that the login came from (audit `app.device.signout`), so its token stops working; the app also forgets its token when it opens `/logout`. Push notifications stop with it until the next sign-in.
+
+Other ways to sign a phone out: *Account → Phones with the Baak SHOILI app → 🗑*, or deactivate the user. Any app that holds a device token from `POST /api/app/device` can use `/auth/app/resume` (the Windows app uses the same design).
+
+| Problem | Check |
+|---|---|
+| The app still signs out after some hours | App 1.4.0 or newer (app menu → *About*) and portal 3.45.0 or newer (login page footer). The phone must be listed under *Account → Phones*; if it is not, open any page once in the app so it registers again |
+| *This device was signed out. Sign in again.* | The phone was removed from the list, the user signed out by hand on this phone, or the user was deactivated. Sign in once; the app stays signed in from then on |
 
 ## 22. Baak Shutro: tasks, tickets and workflow (module 4)
 
@@ -1900,3 +1934,87 @@ Options: `--out` (static folder, default `portal/app/static`), `--quality` (WebP
 **For users.** Press **Show me how** (or *Play*). For each step the pointer moves to the control, the picture zooms in on it and the rest dims, the step number appears on it, and the step text is shown underneath. Boxes are typed into, drop-downs open and show the chosen value, tick boxes are ticked and buttons are clicked, exactly as you will do it. *Pause* stops after the current step; ◀ / ▶ (or the arrow keys) go one step back or forward; a dot per step jumps there; *Slow / Normal / Fast* sets the speed; *Zoom in* off keeps the whole page in view. At the end: *Watch again* or *Try it now* (opens the real page). Users who set *reduce motion* on their device get the steps without the motion.
 
 **For developers.** `kb/routes.py` `player_data()` turns the guide into `{shots: [{img, w, h, caption}], steps: [{n, html, shot, marks: [{x, y, w, h, kind, value, bg, fg, fs, pl, multi}]}], result}` from `kb/sops_<module>.py` and `static/kb/<module>/<slug>.json`, and `kb/sop.html` embeds it as `<script id="kbpData">`. `static/kb-player.js` plays it: per picture it blanks (with the control's own background colour) every text box, drop-down and tick box that a later step fills, then per step: camera (`.kbp-cam` CSS transform, zoom up to 1.6×), spotlight (`.kbp-spot`), pointer (`.kbp-cursor`) and the action by `kind` (`type`, `select`, `check`, `click`, `look`). The kind and value come from the real page at capture time (`ELEM_JS` in `tools/kb-screens/capture.py`), so a new guide needs nothing extra: put the control's selector in the Shot's `marks` and its example value in `do`.
+
+## 24. Windows app
+
+**Baak SHOILI for Windows 10 / 11** (app 1.0.0, portal 3.46.0+) is the desktop version of the Android app (§21): the whole portal (every module, Administration, dashboard, bell) in its own window. It keeps running next to the clock in the notification area (system tray) when you close or minimize the window, shows the bell's notifications as Windows notifications, stays signed in until you sign out, and updates itself from your portal.
+
+### 24.1 Install on a PC
+
+1. Download **`BaakSHOILI-Setup.exe`** from one of these:
+   - GitHub: <https://github.com/engr-shahriar/baaknet/raw/main/portal/app/static/app/windows/BaakSHOILI-Setup.exe> (the file is in the repository at `portal/app/static/app/windows/BaakSHOILI-Setup.exe`)
+   - your portal: *Account* (top right) → *Phones and PCs with the Baak SHOILI app* → **Windows 10/11 app**, or directly `https://<portal>/static/app/windows/BaakSHOILI-Setup.exe`
+2. Run it. The installer is not code-signed, so Windows SmartScreen may say *Windows protected your PC*: click **More info → Run anyway** (once; self-updates are not asked again).
+3. *Next → Install → Finish* (Start Baak SHOILI). It installs **for your Windows user only, without administrator rights**, into `%LOCALAPPDATA%\Programs\Baak SHOILI`, with a Start menu and a desktop shortcut and an entry in *Settings → Apps → Installed apps*.
+4. On the first start type the **portal address** as in the browser, e.g. `https://voicecloud.bol-online.com:14135`, then sign in (password or *Continue with Google*).
+
+Silent install for many PCs (e.g. by a login script): `BaakSHOILI-Setup.exe /S`. Uninstall: *Settings → Apps → Installed apps → Baak SHOILI → Uninstall* (asks whether to delete the app's settings and sign-in too), or silently `"%LOCALAPPDATA%\Programs\Baak SHOILI\Uninstall.exe" /S`.
+
+Needs: Windows 10 (1903 or newer) or Windows 11, 64-bit or ARM64. It uses the **.NET Framework 4.8** and the **Microsoft Edge WebView2 Runtime**, both part of Windows 11 (on an old Windows 10 without WebView2 the app offers Microsoft's download page).
+
+### 24.2 Using it
+
+- **Window**: the portal as in a browser, with its own *App menu* button (window icon) next to the bell: *Reload, Home, Notifications page, Windows notifications (Instant / Every 5 minutes / Off, Check now, Status), Start with Windows, Close button keeps it running, App update…, Change server…, Sign out and clear app data, About the app, Quit*. The same menu opens with a right-click on the tray icon. `Ctrl` + mouse wheel zooms; downloads (CSV exports, backups, session logs, SFTP files) go to your *Downloads* folder as in Edge; uploads use the normal file dialog.
+- **Notification area (tray)**: closing (X) or minimizing the window hides it next to the clock (the first time a notice says so); click the icon to open it again; *Quit Baak SHOILI* in the icon's menu really ends it. The icon's tooltip shows the unread count.
+- **Start with Windows** (on by default): the app starts hidden in the notification area when you sign in to Windows (`HKCU\...\Run\BaakSHOILI` = `BaakSHOILI.exe --tray`), so notifications arrive without opening it. The page itself loads only when you open the window (saves memory).
+- **Windows notifications**: every bell notification of the signed-in user pops up as a Windows notification (red icon for critical and approval requests, yellow for warnings); clicking it opens its page in the app. When several arrive at once, one notification lists them and opens *Notifications*. *Instant* checks every 30 seconds (default), *Every 5 minutes*, or *Off*. Windows *Do not disturb* / *Focus* holds them back as for every app. The PC is listed and removable under *Account*, named after the computer (e.g. `PC-ACCOUNTS (Windows 11)`).
+- **Stays signed in** until you sign out in the app (*Sign out* in the portal or *Sign out and clear app data*), the PC is removed under *Account*, or the user is deactivated: when the portal session ends after `BAAKNET_SESSION_HOURS`, the app signs itself in again with its device token (`POST /auth/app/resume`, §21.9). The portal login is kept in the app's own WebView2 profile, also across restarts.
+- **Google sign-in** opens in your default browser (Google blocks sign-in inside apps). After choosing the account the browser asks *Open Baak SHOILI?* → **Open** (tick *Always allow* once); the app finishes the sign-in with a one-time code (PKCE, same as Android, §21.2).
+- **Self-signed certificate**: the app shows the certificate's SHA-256 fingerprint once; after *Yes* it accepts exactly that certificate for that address (also for notifications and updates). A changed certificate is asked again with a warning.
+- **Several windows**: links that open a new tab on the portal (e.g. a Baakkalap console from a Songjom host page, session logs) open in a second app window with the same sign-in; links to other sites open in your default browser.
+- **Self-update**: at every start (after 20 s) and every 6 hours the app asks the portal `GET /api/app/version?platform=windows`. When the portal offers a newer version it downloads the installer from the portal, checks its SHA-256 and size, shows *Baak SHOILI is updating*, runs it silently (`/S /UPDATE`) and opens again in a few seconds (hidden again if it was hidden). *App menu → App update…* shows the last result and checks at once. Nothing is asked and no administrator rights are needed.
+
+### 24.3 How it works
+
+- **App**: C# **WinForms** on **.NET Framework 4.8** with Microsoft **Edge WebView2** (`windows-app/`). One copy per Windows user (a named mutex); a second start, the installer (`--quit`) and the browser's `baaksal://auth?code=...` link hand their command line to the running copy over a named pipe that only that Windows user can open.
+- **Bridge**: the app puts `window.BaakSALApp` into every page of the portal's address before the portal's own scripts run (`AddScriptToExecuteOnDocumentCreated`), with the same names as the Android app (`pushRegistered`, `pushRegister`, `deviceName`, `deviceId`, `version`, `googleSignIn`, `changeServer`, `menu`, `toast`) plus `desktop: true`, `platform: 'windows'`. Calls reach the app with `chrome.webview.postMessage`; the app only accepts them from pages of the configured portal address. `static/app.js` registers the PC for push notifications and adds the *App menu* button for both apps; the download hand-over stays Android only (WebView2 downloads by itself). The Baakkalap console keeps desktop keyboard and mouse handling in the Windows app (no phone key bar).
+- **Push**: the same device token and endpoints as Android (`POST /api/app/device` once per signed-in user, then `GET /api/app/notifications?after=<id>` with `Authorization: Bearer <token>`), polled by a timer while the app runs, shown with the tray icon's Windows notification.
+- **Settings**: `%APPDATA%\BaakSHOILI\app.ini` (server, device token, notification mode, trusted certificate fingerprints `pin:<host>:<port>`, window position); WebView2 profile (cookies, cache) in `%LOCALAPPDATA%\BaakSHOILI\WebView2`; log `%APPDATA%\BaakSHOILI\app.log`. `baaksal://` is registered per user under `HKCU\Software\Classes\baaksal` (by the installer and at every start).
+- **Installer**: NSIS 3 (`windows-app/installer/BaakShoili.nsi`), per-user (`RequestExecutionLevel user`), closes a running copy first (`BaakSHOILI.exe --quit`, waits until the exe is free), and after a silent self-update starts the app again with `--updated`.
+- **Portal**: `GET /api/app/version?platform=windows` reads `portal/app/static/app/windows/version.json` (the Android app keeps `?platform=android`, the default); *Account* lists the installers this portal serves with download buttons.
+
+### 24.4 Build the installer (developers)
+
+On Linux Mint 22 / Ubuntu 24.04 (no Windows needed; both packages are in apt):
+```bash
+sudo apt-get install -y dotnet-sdk-8.0 nsis
+cd windows-app
+VERSION=1.0.1 ./build.sh               # -> build/BaakSHOILI-Setup-1.0.1.exe
+VERSION=1.0.1 PUBLISH=1 ./build.sh     # also copies it + version.json to portal/app/static/app/windows/
+git add ../portal/app/static/app/windows && git commit -m "Windows app 1.0.1"
+```
+- `build.sh` runs `dotnet build` (target `net48`; the NuGet packages `Microsoft.Web.WebView2` and `Microsoft.NETFramework.ReferenceAssemblies` come from api.nuget.org on the first build), then `makensis`, and prints the SHA-256.
+- **Bump `VERSION` for every release** (version code = major·10000 + minor·100 + patch, e.g. 1.0.1 → 10001): installed apps update only to a higher code. `PUBLISH=1` + a portal upgrade (`sudo ./install.sh`) is all it takes; every running app updates within 6 hours.
+- The installer is not code-signed. With a code-signing certificate, sign `bin/Release/net48/BaakSHOILI.exe` and the setup exe with `osslsigncode` before publishing to avoid the SmartScreen question.
+- Test the portal side in a desktop browser: define a fake `window.BaakSALApp = {desktop: true, ...}` with the developer tools before the page loads (the app menu button appears, `pushRegister` is called once after sign-in).
+
+| File (`windows-app/`) | What it does |
+|---|---|
+| `BaakShoili.csproj` | Project: `net48` WinForms exe `BaakSHOILI.exe`, WebView2 SDK, icon, manifest; `AppVersion` is set by `build.sh` |
+| `App.config` | .NET Framework 4.8 runtime, per-monitor DPI for sharp text on scaled screens |
+| `res/app.manifest` | Runs as the user (no UAC), Windows 10/11 compatibility, DPI awareness |
+| `res/baakshoili.ico` | App, tray and installer icon (from the Android launcher icon) |
+| `src/Program.cs` | Start, one copy per user (mutex), named pipe for second starts / `baaksal://` / `--quit` / `--tray` / `--updated`, `app.log` |
+| `src/MainForm.cs` | The window: WebView2 set-up, `window.BaakSALApp` script and messages, link routing (portal in the app, other sites in the browser, `/auth/google` → browser sign-in), stay signed in (`ResumeIfSignedOut`), certificate trust, pop-up windows, tray icon and menu, notifications, update flow, error screen |
+| `src/SetupForm.cs` | Portal address dialog (first start, *Change server*) |
+| `src/Push.cs` | Device token storage and the notification check (`/api/app/notifications`) |
+| `src/Updater.cs` | Update check (`/api/app/version?platform=windows`), download, SHA-256 check, silent installer start |
+| `src/Net.cs` | HTTP for background work with the trust-once certificate pins, JSON |
+| `src/Settings.cs` | `%APPDATA%\BaakSHOILI\app.ini` |
+| `src/Startup.cs` | Per-user registry: `baaksal://` link, *Start with Windows*, Windows version name |
+| `installer/BaakShoili.nsi` | NSIS installer / uninstaller (per user, shortcuts, Apps entry, silent `/S`, self-update `/UPDATE`) |
+| `build.sh` | Builds app + installer, `PUBLISH=1` copies them to the portal |
+
+### 24.5 Troubleshooting
+
+| Problem | Check / fix |
+|---|---|
+| *Windows protected your PC* when installing | The installer is not code-signed: *More info → Run anyway*. Self-updates are downloaded by the app and are not asked |
+| No Windows notifications | App menu → *Windows notifications → Status*: mode not *Off*, a signed-in user is shown, last check is recent. The app must run (icon next to the clock; *Start with Windows* on). Windows *Settings → System → Notifications*: notifications on, *Baak SHOILI* allowed, *Do not disturb* off. The PC must be listed under *Account* on the portal; if not, open any page in the app once |
+| The icon is not next to the clock | Windows 11 hides tray icons: *Settings → Personalization → Taskbar → Other system tray icons → Baak SHOILI* on, or drag it out of the `^` area |
+| Google sign-in ends in the browser and nothing happens | The browser must be allowed to open *Baak SHOILI* (answer *Open*). Start the sign-in from the app (not from a browser tab) and finish it within 15 minutes. Restarting the app re-registers `baaksal://` |
+| *The portal could not be opened* | Address (App menu → *Change server…*), network / VPN, portal running. Certificate refused: say *Yes* to the fingerprint question only for your portal's certificate |
+| The app still signs out after some hours | Portal 3.45.0 or newer, and the PC listed under *Account*. Signing out by hand is final by design: sign in again |
+| App does not update | App menu → *App update…* shows the last result. The portal must be 3.46.0+ and serve a higher version (`curl -s https://<portal>/api/app/version?platform=windows`) |
+| Blank window / *page engine could not start* | Install or repair the *Microsoft Edge WebView2 Runtime* (<https://go.microsoft.com/fwlink/p/?LinkId=2124703>); Windows 11 has it built in |
+| More details | `%APPDATA%\BaakSHOILI\app.log`; reset the app: quit it, delete `%APPDATA%\BaakSHOILI` and `%LOCALAPPDATA%\BaakSHOILI` |

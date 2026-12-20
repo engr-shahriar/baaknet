@@ -19,15 +19,18 @@
   <button class="btn btn-baak">Save password</button>
 </form></div></div></div>
 {% endif %}
-{% set phones = app_devices_for(user) %}
-<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-phone"></i> Phones with the Baak SHOILI app</div><div class="card-body">
+{% set phones = app_devices_for(user) %}{% set apps = app_downloads() %}
+<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-phone"></i> Phones and PCs with the Baak SHOILI app</div><div class="card-body">
+  {% if apps %}<div class="d-flex flex-wrap gap-2 mb-3">{% for a in apps %}
+    <a class="btn btn-sm btn-outline-secondary" href="{{ a.url }}" download><i class="bi bi-{{ a.icon }}"></i> {{ a.label }} {{ a.version }} <span class="text-secondary">({{ a.size_mb }} MB)</span></a>{% endfor %}
+  </div>{% endif %}
   {% if phones %}
-  <p class="small text-secondary mb-2">These phones show your bell notifications as Android notifications. Remove a lost or old phone here.</p>
-  <table class="table table-sm small mb-0"><thead><tr><th>Phone</th><th>Added</th><th>Last check</th><th></th></tr></thead><tbody>
+  <p class="small text-secondary mb-2">These phones and PCs show your bell notifications as Android / Windows notifications and stay signed in until you sign out in the app. Remove a lost or old one here.</p>
+  <table class="table table-sm small mb-0"><thead><tr><th>Device</th><th>Added</th><th>Last check</th><th></th></tr></thead><tbody>
   {% for d in phones|reverse %}<tr><td>{{ d.name }}</td><td>{{ d.created_s }}</td><td>{{ d.seen_s }}{% if d.ip %} <span class="text-secondary">({{ d.ip }})</span>{% endif %}</td>
-    <td class="text-end"><form method="post" action="/account/app-devices/remove" class="d-inline" onsubmit="return confirm('Remove this phone? It gets no more notifications.')">{{ csrf_field() }}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-outline-danger btn-sm" type="submit"><i class="bi bi-trash"></i></button></form></td></tr>{% endfor %}
+    <td class="text-end"><form method="post" action="/account/app-devices/remove" class="d-inline" onsubmit="return confirm('Remove this device? It gets no more notifications and is signed out.')">{{ csrf_field() }}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-outline-danger btn-sm" type="submit"><i class="bi bi-trash"></i></button></form></td></tr>{% endfor %}
   </tbody></table>
-  {% else %}<p class="small text-secondary mb-0">None yet. Sign in with the Baak SHOILI Android app (README §21) to get your notifications on the phone.</p>{% endif %}
+  {% else %}<p class="small text-secondary mb-0">None yet. Install the Baak SHOILI app on Android or Windows (README §21 and §22) and sign in to get your notifications there.</p>{% endif %}
 </div></div></div>
 </div>
 {% endblock %}

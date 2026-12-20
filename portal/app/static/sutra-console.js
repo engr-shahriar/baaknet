@@ -22,7 +22,7 @@
   // ------------------------------------------------------------------ phones / tablets / the Android app (3.4.0)
   // A key bar under the screen gives the keys a phone keyboard lacks (Esc, Tab, Ctrl, Alt, arrows ...).
   const APP = window.BaakSALApp || null;
-  const TOUCH = !!APP || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const TOUCH = (!!APP && !APP.desktop) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   function keyBar(keys, act) {
     const bar = document.createElement('div');
     bar.className = 'sutra-keybar';

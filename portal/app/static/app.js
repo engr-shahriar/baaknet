@@ -337,13 +337,36 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   load(); setInterval(load, 30000);
 })();
 
-// ---- Android app (3.4.0). The Baak SHOILI app shows this portal in a WebView and adds window.BaakSALApp.
-// A WebView cannot save files made in the page or answers to POST forms, so those (export / download forms, SFTP
-// files) are fetched here and handed to the app in pieces; the app saves them in the phone's Downloads folder.
+// ---- Baak SHOILI apps. The Android app (3.4.0) and the Windows app (3.46.0, APP.desktop) show this portal in a
+// WebView and add window.BaakSALApp. Both register for push notifications and get the app menu button below.
+// Android only: a WebView cannot save files made in the page or answers to POST forms, so those (export / download
+// forms, SFTP files) are fetched here and handed to the app in pieces; the app saves them in the phone's Downloads
+// folder. The Windows app (Edge WebView2) downloads by itself, like a browser.
 (function () {
   const APP = window.BaakSALApp;
-  if (!APP || !APP.downloadBegin) return;
+  if (!APP) return;
   document.documentElement.classList.add('in-app');
+  if (APP.desktop) document.documentElement.classList.add('in-desktop-app');
+  // push notifications (3.6.0): register this phone / PC once per signed-in user; the app then checks in the background
+  const me = document.querySelector('meta[name="baak-user"]'), csrf = document.querySelector('meta[name="csrf-token"]');
+  if (APP.pushRegister && APP.pushRegistered && me && me.content && csrf && !APP.pushRegistered(me.content)) {
+    const fd = new FormData();
+    fd.append('csrf_token', csrf.content);
+    fd.append('name', APP.deviceName ? APP.deviceName() : 'Android phone');
+    fd.append('device', APP.deviceId ? APP.deviceId() : '');
+    fetch('/api/app/device', { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null)).then(j => { if (j && j.token) APP.pushRegister(j.token, j.device, j.user, String(j.last)); }).catch(() => {});
+  }
+  // the app's own menu (reload, change server, ...) next to the bell
+  const right = document.querySelector('.nb-right');
+  if (right && APP.menu) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn-sm btn-outline-light'; b.title = 'App menu';
+    b.innerHTML = APP.desktop ? '<i class="bi bi-window"></i>' : '<i class="bi bi-phone"></i>';
+    b.addEventListener('click', () => APP.menu());
+    right.appendChild(b);
+  }
+  if (!APP.downloadBegin) return;  // the rest is for the Android app only
   const CHUNK = 393216;  // 384 KB per piece (base64 over the bridge)
   const nameFrom = (resp, url) => {
     const cd = resp.headers.get('Content-Disposition') || '';
@@ -382,24 +405,6 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
     e.preventDefault();
     fetch(a.href).then(r => r.blob()).then(b => save(b, a.getAttribute('download') || 'download'));
   }, true);
-  // push notifications (3.6.0): register this phone once per signed-in user; the app then checks in the background
-  const me = document.querySelector('meta[name="baak-user"]'), csrf = document.querySelector('meta[name="csrf-token"]');
-  if (APP.pushRegister && me && me.content && csrf && !APP.pushRegistered(me.content)) {
-    const fd = new FormData();
-    fd.append('csrf_token', csrf.content);
-    fd.append('name', APP.deviceName ? APP.deviceName() : 'Android phone');
-    fd.append('device', APP.deviceId ? APP.deviceId() : '');
-    fetch('/api/app/device', { method: 'POST', body: fd, credentials: 'same-origin' })
-      .then(r => (r.ok ? r.json() : null)).then(j => { if (j && j.token) APP.pushRegister(j.token, j.device, j.user, String(j.last)); }).catch(() => {});
-  }
-  // the app's own menu (reload, change server, ...) next to the bell
-  const right = document.querySelector('.nb-right');
-  if (right && APP.menu) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'btn btn-sm btn-outline-light'; b.title = 'App menu'; b.innerHTML = '<i class="bi bi-phone"></i>';
-    b.addEventListener('click', () => APP.menu());
-    right.appendChild(b);
-  }
   document.addEventListener('submit', e => {
     const f = e.target;
     if (e.defaultPrevented || f.dataset.appPlain || (f.method || '').toLowerCase() !== 'post') return;

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Baak SHOILI for Windows 10/11. .NET Framework 4.8 is part of Windows 10 1903+ and 11, so nothing extra
+       is installed; the page engine is Microsoft Edge WebView2 (built into Windows 11). Built by build.sh. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AssemblyName>BaakSHOILI</AssemblyName>
+    <RootNamespace>BaakShoili</RootNamespace>
+    <ApplicationIcon>res\baakshoili.ico</ApplicationIcon>
+    <ApplicationManifest>res\app.manifest</ApplicationManifest>
+    <Version>$(AppVersion)</Version>
+    <AppVersion Condition="'$(AppVersion)' == ''">1.0.0</AppVersion>
+    <Product>Baak SHOILI</Product>
+    <AssemblyTitle>Baak SHOILI</AssemblyTitle>
+    <Description>Baak SHOILI</Description>
+    <Company>BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)</Company>
+    <Copyright>BAAK</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Net.Http" />
+    <EmbeddedResource Include="res\baakshoili.ico" LogicalName="baakshoili.ico" />
+  </ItemGroup>
+</Project>

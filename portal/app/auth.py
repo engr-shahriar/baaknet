@@ -228,6 +228,8 @@ async def local_login(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/logout")
-def logout(request: Request):
+def logout(request: Request, db: Session = Depends(get_db)):
+    from .app_api import forget_session_device   # 3.45.0: signing out in the app is final (no auto sign-in)
+    forget_session_device(request, db)
     request.session.clear()
     return RedirectResponse("/login", 303)

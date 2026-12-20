@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             pageUrl = url;
+            if (signOutPage(url)) Push.forget(MainActivity.this);  // signed out by hand: no automatic sign-in
             bar.setVisibility(View.VISIBLE);
             hideError();
         }
@@ -160,6 +161,7 @@ public class MainActivity extends Activity {
             pageUrl = url;
             bar.setVisibility(View.GONE);
             CookieManager.getInstance().flush();
+            resumeIfSignedOut(url);
         }
 
         @Override
@@ -244,6 +246,43 @@ public class MainActivity extends Activity {
             return true;
         }
         return true;
+    }
+
+    // ------------------------------------------------------------------ stay signed in (app 1.4.0, portal 3.45.0)
+    // The portal's login cookie ends after some hours without use. When the app lands on the sign-in page while it
+    // still holds this phone's device token, it signs itself in again with POST /auth/app/resume. Only a sign-out
+    // by hand (/logout, the app menu's "Clear app data") or removing the phone on the Account page ends that.
+    private long resumeAt = 0;
+
+    private boolean signOutPage(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            return sameServer(u) && "/logout".equals(u.getPath());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void resumeIfSignedOut(String url) {
+        Uri u;
+        try {
+            u = Uri.parse(url);
+        } catch (Exception e) {
+            return;
+        }
+        if (!sameServer(u) || !"/login".equals(u.getPath())) return;
+        if ("0".equals(u.getQueryParameter("app_resume"))) {  // the portal no longer knows this phone
+            Push.forget(this);
+            return;
+        }
+        String token = Tls.prefs(this).getString("push_token", "");
+        if (token.length() == 0 || !server.equals(Tls.prefs(this).getString("push_server", ""))) return;
+        long now = System.currentTimeMillis();
+        if (now - resumeAt < 60000L) return;  // at most once a minute, so a failing portal cannot loop
+        resumeAt = now;
+        try {
+            web.postUrl(server + "/auth/app/resume", ("token=" + URLEncoder.encode(token, "UTF-8")).getBytes("UTF-8"));
+        } catch (Exception ignored) { }
     }
 
     // ------------------------------------------------------------------ Google sign-in in the phone's browser
