@@ -309,6 +309,21 @@ async def stakeholders_save(request: Request, user: User = Depends(_any), db: Se
     act = data.get("action", "save")
     sid = int(data.get("id") or 0)
     s = db.get(ShStakeholder, sid) if sid else None
+    if act == "bulk_delete":
+        ids = [int(x) for x in str(data.get("ids", "")).split(",") if x.strip().isdigit()][:100000]
+        gone = off = 0
+        for st in db.scalars(select(ShStakeholder).where(ShStakeholder.id.in_(ids))) if ids else []:
+            if db.scalar(select(func.count()).select_from(ShTask).where(ShTask.stakeholder == st.name)):
+                if st.active:
+                    st.active, st.updated_at = False, utcnow()
+                off += 1
+            else:
+                db.delete(st)
+                gone += 1
+        log(db, request, user, "shutro.stakeholder_bulk_delete", f"{gone} deleted, {off} switched off")
+        db.commit()
+        flash(request, f"Deleted {gone} stakeholder(s)." + (f" {off} used by tasks: switched off instead." if off else ""), "warning" if off else "success")
+        return back("/shutro/stakeholders")
     if act == "delete" and s:
         used = db.scalar(select(func.count()).select_from(ShTask).where(ShTask.stakeholder == s.name)) or 0
         if used:

@@ -9,15 +9,26 @@
 </div>
 <p class="small text-secondary">The <b>Stakeholder</b> list of every task. Stakeholders come from this list (typed in), from CSV files, or from API / curl sources below that are pulled on a schedule. A stakeholder that tasks use is switched off instead of deleted.</p>
 <div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control" data-table-filter="#stTable" data-unit="stakeholder(s)" placeholder="Search stakeholders"><span class="input-group-text small text-secondary" data-filter-count="#stTable"></span></div>
+{% if can_manage %}<form method="post" action="/shutro/stakeholders" id="stBulk" class="d-flex align-items-center gap-2 mb-2">{{ csrf_field() }}<input type="hidden" name="action" value="bulk_delete"><input type="hidden" name="ids" id="stIds">
+  <button class="btn btn-sm btn-outline-danger" id="stBulkBtn" disabled><i class="bi bi-trash"></i> Delete selected</button><span class="small text-secondary" id="stBulkInfo">Tick rows, or the top box to select everything shown by the search.</span></form>
+<script>(function(){var all=document.getElementById('stAll'),btn=document.getElementById('stBulkBtn'),info=document.getElementById('stBulkInfo'),f=document.getElementById('stBulk');
+function boxes(){return [].slice.call(document.querySelectorAll('.st-sel'));}
+function shown(b){var r=b.closest('tr');return r&&r.offsetParent!==null;}
+function upd(){var n=boxes().filter(function(b){return b.checked;}).length;btn.disabled=!n;if(n)info.textContent=n+' selected';}
+all.addEventListener('change',function(){boxes().forEach(function(b){if(shown(b))b.checked=all.checked;});upd();});
+document.getElementById('stTable').addEventListener('change',function(e){if(e.target.classList.contains('st-sel'))upd();});
+f.addEventListener('submit',function(e){var ids=boxes().filter(function(b){return b.checked;}).map(function(b){return b.value;});
+if(!ids.length||!confirm('Delete '+ids.length+' stakeholder(s)? Those used by tasks are switched off instead.')){e.preventDefault();return;}
+document.getElementById('stIds').value=ids.join(',');});})();</script>{% endif %}
 <div class="card mb-4"><div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="stTable" data-sortable data-columns="shutro-stakeholders">
-<thead><tr><th>Name</th><th>Description</th><th>Description 2</th><th>Description 3</th><th>Source</th><th>Tasks</th><th>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
-{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}"><td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td>
+<thead><tr>{% if can_manage %}<th data-nosort style="width:1%"><input type="checkbox" class="form-check-input" id="stAll" title="Select all shown"></th>{% endif %}<th>Name</th><th>Description</th><th>Description 2</th><th>Description 3</th><th>Source</th><th>Tasks</th><th>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}">{% if can_manage %}<td><input type="checkbox" class="form-check-input st-sel" value="{{ s.id }}"></td>{% endif %}<td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td>
   <td class="small">{{ src_names.get(s.source) and ('API: ' ~ src_names.get(s.source)) or {'manual': 'typed in', 'csv': 'CSV'}.get(s.source, s.source) }}</td>
   <td>{{ counts.get(s.name, 0) }}</td><td>{{ 'yes' if s.active else 'no' }}</td>
   {% if can_manage %}<td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#stModal" data-st='{{ {"id": s.id, "name": s.name, "description": s.description, "description2": s.description2 or "", "description3": s.description3 or ""}|tojson }}'><i class="bi bi-pencil"></i></button>
     <form method="post" action="/shutro/stakeholders" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="toggle" class="btn btn-sm btn-outline-secondary" title="Switch on / off"><i class="bi bi-toggle-{{ 'on' if s.active else 'off' }}"></i></button>
     <button name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete {{ s.name }}?')"><i class="bi bi-trash"></i></button></form></td>{% endif %}</tr>
-{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="9" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 
 <h2 class="h5"><i class="bi bi-cloud-download"></i> API / curl sources</h2>
