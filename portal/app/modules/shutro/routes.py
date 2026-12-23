@@ -6,15 +6,15 @@ import json
 import logging
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...core import audit
 from ...db import get_db
-from ...models import ShChange, ShStakeholder, ShTask, ShUpdate, ShWidget, User, utcnow
-from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render
-from . import mail
+from ...models import ShAttachment, ShChange, ShStakeholder, ShTask, ShUpdate, ShWidget, User, utcnow
+from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render
+from . import attach, mail
 from .common import (EDIT_FIELDS, FIELD_LABELS, GROUPS, MATRIX, MATRIX_BADGES, MATRIX_SHORT, SNOOZE_MINUTES, SORTS,
                      STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, default_start, fmt_d, leads_task,
                      fmt_dt, iso_local, log_change, parse_local, perms_of, short_user, snapshot, sort_key, user_label,
@@ -323,7 +323,10 @@ def task_page(tid: int, request: Request, user: User = Depends(_any), db: Sessio
     hist = db.scalars(select(ShChange).where(ShChange.task_id == t.id).order_by(ShChange.at.desc(), ShChange.id.desc())).all()
     return render(request, "shutro/task.html", _ctx(
         t=t, new=False, users=users(db), stake_info=stakeholder_info(db), stakeholders=stakeholder_names(db, t.stakeholder), editable=can_edit(user, t),
-        deletable=can_delete(user, t), can_update=can_update(user, t), updates=ups, history=hist))
+        deletable=can_delete(user, t), can_update=can_update(user, t), updates=ups, history=hist,
+        files=(fl := attach.by_update(db, t.id)),
+        files_json={k: json.dumps([{"id": a.id, "name": a.filename} for a in v]) for k, v in fl.items()}, att_mb=attach.limits(db)[0], att_most=attach.limits(db)[1],
+        att_types=", ".join(sorted(attach.TYPES)), att_image=attach.is_image))
 
 
 @router.post("/tasks/{tid}")
@@ -357,6 +360,7 @@ async def task_delete(tid: int, request: Request, user: User = Depends(_any), db
     if not can_delete(user, t):
         raise PermissionDenied("You may not delete this task (shutro.delete, or shutro.create and be its creator).")
     log(db, request, user, "shutro.task_delete", t.taskid, t.agenda)
+    attach.drop_for_task(db, t.id)
     db.delete(t)
     db.commit()
     flash(request, f"Task {t.taskid} deleted.")
@@ -369,19 +373,23 @@ async def update_add(tid: int, request: Request, user: User = Depends(_any), db:
     t = _task(db, tid, user)
     if not can_update(user, t):
         raise PermissionDenied("Missing permission: shutro.update")
-    data = await form_data(request)
+    data, fl = await form_with_files(request, multi=True)
     body = str(data.get("body", "")).replace("\r\n", "\n").strip()
-    if not body:
+    got = fl.get("files") or []
+    if not body and not got:
         flash(request, "The update is empty.", "warning")
         return back(f"/shutro/tasks/{tid}")
     u = ShUpdate(task_id=t.id, body=body[:200000], created_by=user.email)
     db.add(u)
     db.flush()
-    log_change(db, t, user.email, "update_add", "", "", body[:500])
+    saved, bad = attach.save_files(db, t, u, got, user.email)
+    log_change(db, t, user.email, "update_add", "", "", (body[:450] + (f"\n[files: {', '.join(a.filename for a in saved)}]" if saved else "")).strip())
     t.updated_at, t.updated_by = utcnow(), user.email
     mail.update(db, t, u, "added", user.email)
     db.commit()
-    flash(request, "Update added.")
+    flash(request, "Update added." + (f" {len(saved)} file(s) attached." if saved else ""))
+    for b in bad:
+        flash(request, b, "warning")
     return back(f"/shutro/tasks/{tid}#updates")
 
 
@@ -398,17 +406,34 @@ def _upd(db: Session, uid: int, user: User) -> tuple[ShUpdate, ShTask]:
 @router.post("/updates/{uid}")
 async def update_edit(uid: int, request: Request, user: User = Depends(_any), db: Session = Depends(get_db)):
     u, t = _upd(db, uid, user)
-    data = await form_data(request)
+    data, fl = await form_with_files(request, multi=True)
     body = str(data.get("body", "")).replace("\r\n", "\n").strip()
-    if not body or body == u.body:
+    got = fl.get("files") or []
+    drop = [int(x) for x in (data.get("drop") if isinstance(data.get("drop"), list) else [data.get("drop")]) if str(x or "").isdigit()]
+    if not body and not got and not u.body:
+        flash(request, "The update is empty.", "info")
+        return back(f"/shutro/tasks/{t.id}#updates")
+    removed = []
+    for a in db.scalars(select(ShAttachment).where(ShAttachment.update_id == u.id, ShAttachment.id.in_(drop))) if drop else []:
+        removed.append(a.filename)
+        db.delete(a)
+    saved, bad = attach.save_files(db, t, u, got, user.email)
+    if body == u.body and not saved and not removed:
         flash(request, "Nothing changed." if body else "The update is empty.", "info")
         return back(f"/shutro/tasks/{t.id}#updates")
     old = u.body
     u.body, u.edited_at, u.edited_by = body[:200000], utcnow(), user.email
-    log_change(db, t, user.email, "update_edit", "", old[:500], body[:500])
+    extra = ""
+    if saved:
+        extra += f"\n[added: {', '.join(a.filename for a in saved)}]"
+    if removed:
+        extra += f"\n[removed: {', '.join(removed)}]"
+    log_change(db, t, user.email, "update_edit", "", old[:500], (body[:450] + extra).strip())
     mail.update(db, t, u, "edited", user.email, old_body=old)
     db.commit()
     flash(request, "Update saved.")
+    for b in bad:
+        flash(request, b, "warning")
     return back(f"/shutro/tasks/{t.id}#updates")
 
 
@@ -418,10 +443,26 @@ async def update_delete(uid: int, request: Request, user: User = Depends(_any), 
     await form_data(request)
     log_change(db, t, user.email, "update_del", "", u.body[:500], "")
     mail.update(db, t, u, "deleted", user.email)
+    attach.drop_for_update(db, u.id)
     db.delete(u)
     db.commit()
     flash(request, "Update deleted.")
     return back(f"/shutro/tasks/{t.id}#updates")
+
+
+@router.get("/attachments/{aid}")
+def attachment_get(aid: int, request: Request, dl: int = 0, user: User = Depends(_any), db: Session = Depends(get_db)):
+    """Whoever may see the task may open its files. Images show inline, everything else downloads (never run in the page)."""
+    a = db.get(ShAttachment, aid)
+    if a is None:
+        raise PermissionDenied("No such file.")
+    _task(db, a.task_id, user)
+    inline = attach.is_image(a) and not dl
+    safe = a.filename.replace('"', "'").encode("ascii", "replace").decode()
+    return Response(a.data, media_type=a.mime or "application/octet-stream", headers={
+        "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename=\"{safe}\"; filename*=UTF-8''" + __import__("urllib.parse").parse.quote(a.filename),
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+        "Cache-Control": "private, max-age=3600"})
 
 
 # ================================================================== boards: widgets + drag and drop

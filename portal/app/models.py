@@ -4,12 +4,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from sqlalchemy import (Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Table, Text, UniqueConstraint)
+from sqlalchemy import (Boolean, Column, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Table, Text, UniqueConstraint)
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
 
+LongBlob = LargeBinary().with_variant(mysql.LONGBLOB(), "mysql").with_variant(mysql.LONGBLOB(), "mariadb")
 LongText = Text().with_variant(mysql.MEDIUMTEXT(), "mysql").with_variant(mysql.MEDIUMTEXT(), "mariadb")
 
 
@@ -894,6 +895,21 @@ class ShUpdate(Base):
     created_by: Mapped[str] = mapped_column(String(255), default="")
     edited_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     edited_by: Mapped[str] = mapped_column(String(255), default="")
+
+
+class ShAttachment(Base):
+    """File attached to a task update (3.50.0): document, image or screenshot kept in the database (so backups and
+    restores carry it). Deleted together with its update / task."""
+    __tablename__ = "sh_attachments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("sh_tasks.id", ondelete="CASCADE"), index=True)
+    update_id: Mapped[int | None] = mapped_column(ForeignKey("sh_updates.id", ondelete="CASCADE"), nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    mime: Mapped[str] = mapped_column(String(100), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[bytes] = mapped_column(LongBlob, default=b"", deferred=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(255), default="")
 
 
 class ShChange(Base):

@@ -72,9 +72,12 @@
 <div class="list-group list-group-flush">
 {% for u in updates %}<div class="list-group-item">
   <div class="d-flex justify-content-between gap-2 small text-secondary mb-1"><span><b>{{ u.created_by }}</b> · {{ u.created_at|ts }}{% if u.edited_at %} · edited {{ u.edited_at|ts }} by {{ u.edited_by }}{% endif %}</span>
-  {% if can_update %}<span class="text-nowrap"><button class="btn btn-sm btn-link p-0 me-2" data-bs-toggle="modal" data-bs-target="#updModal" data-upd-id="{{ u.id }}" data-upd-body="{{ u.body }}"><i class="bi bi-pencil"></i> Edit</button>
+  {% if can_update %}<span class="text-nowrap"><button class="btn btn-sm btn-link p-0 me-2" data-bs-toggle="modal" data-bs-target="#updModal" data-upd-id="{{ u.id }}" data-upd-body="{{ u.body }}" data-upd-files='{{ files_json.get(u.id, '[]') }}'><i class="bi bi-pencil"></i> Edit</button>
     {{ post_button('/shutro/updates/' ~ u.id ~ '/delete', 'Delete', 'btn-link btn-sm p-0 text-danger', confirm='Delete this update?', icon='trash') }}</span>{% endif %}</div>
-  <div class="sh-update">{{ u.body }}</div></div>
+  <div class="sh-update">{{ u.body }}</div>
+  {% if files.get(u.id) %}<div class="d-flex flex-wrap gap-2 mt-2">{% for a in files[u.id] %}
+    {% if att_image(a) %}<a href="/shutro/attachments/{{ a.id }}" target="_blank" class="border rounded p-1 text-center small text-decoration-none" title="{{ a.filename }}"><img src="/shutro/attachments/{{ a.id }}" loading="lazy" style="max-height:90px;max-width:160px;display:block" alt="{{ a.filename }}"><span class="text-secondary">{{ a.filename|truncate(24) }}</span></a>
+    {% else %}<a href="/shutro/attachments/{{ a.id }}" class="btn btn-sm btn-outline-secondary" title="{{ a.size // 1024 or 1 }} KB"><i class="bi bi-paperclip"></i> {{ a.filename }}</a>{% endif %}{% endfor %}</div>{% endif %}</div>
 {% else %}<div class="list-group-item text-secondary small">No update yet.</div>{% endfor %}
 </div></div>
 
@@ -86,9 +89,12 @@
 </tbody></table></div></div>
 
 <div class="modal fade" id="updModal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
-<form method="post" action="/shutro/tasks/{{ t.id }}/updates" data-new-action="/shutro/tasks/{{ t.id }}/updates">{{ csrf_field() }}
+<form method="post" enctype="multipart/form-data" action="/shutro/tasks/{{ t.id }}/updates" data-new-action="/shutro/tasks/{{ t.id }}/updates">{{ csrf_field() }}
   <div class="modal-header"><h5 class="modal-title"><i class="bi bi-chat-left-text"></i> <span data-title>Add update</span> · {{ t.taskid }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-  <div class="modal-body"><textarea name="body" rows="10" class="form-control" required placeholder="What happened, what is next..."></textarea>
+  <div class="modal-body"><textarea name="body" rows="10" class="form-control" placeholder="What happened, what is next... (Ctrl+V pastes a screenshot)"></textarea>
+    <div id="updOld" class="mt-2"></div>
+    <div class="mt-2"><label class="form-label small mb-1"><i class="bi bi-paperclip"></i> Attach documents, images, screenshots</label><input type="file" name="files" multiple class="form-control form-control-sm"><div class="form-text" id="updPicked"></div>
+      <div class="form-text">Up to {{ att_most }} files, {{ att_mb }} MB each ({{ att_types }}). Everyone who can see the task can open them; emails only name the files.</div></div>
     <div class="form-text">Saved with the time and your name; the lead and the creator get an email.</div></div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Save update</button></div>
 </form></div></div></div>

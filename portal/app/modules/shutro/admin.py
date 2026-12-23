@@ -21,7 +21,7 @@ from ...config import config
 from ...db import get_db
 from ...models import ShDigest, ShStakeholder, ShTask, User, utcnow
 from ...web import PermissionDenied, form_data, form_with_files, flash, render
-from . import mail
+from . import attach, mail
 from .common import MATRIX, STATUSES, local_now, perms_of, sort_key, users
 from .routes import _any, back, log
 
@@ -513,7 +513,27 @@ def settings_page(request: Request, user: User = Depends(_any), db: Session = De
         "statuses": STATUSES, "matrix": MATRIX, "users": users(db), "days": DAYS,
         "push_choices": push_choices(db),
         "mail_from": get_setting(db, "mail_from_shutro"), "mail_prefix": get_setting(db, "mail_prefix_shutro"),
-        "smtp_from": get_setting(db, "smtp_from")})
+        "smtp_from": get_setting(db, "smtp_from"),
+        "att_mb": attach.limits(db)[0], "att_files": attach.limits(db)[1], "att_usage": attach.usage(db)})
+
+
+@router.post("/settings/attachments")
+async def settings_attachments(request: Request, user: User = Depends(_any), db: Session = Depends(get_db)):
+    """3.50.0: limits for files attached to task updates."""
+    _need(user, "shutro.settings")
+    data = await form_data(request)
+    def num(k, lo, hi, dflt):
+        try:
+            return max(lo, min(hi, int(str(data.get(k, "")).strip())))
+        except ValueError:
+            return dflt
+    mb, most = num("att_mb", 1, 90, attach.DEFAULT_MB), num("att_files", 1, 50, attach.DEFAULT_FILES)
+    set_setting(db, "shutro_att_mb", str(mb))
+    set_setting(db, "shutro_att_files", str(most))
+    log(db, request, user, "shutro.settings", f"attachments {mb} MB, {most} files")
+    db.commit()
+    flash(request, f"Attachment limits saved: {mb} MB per file, {most} files per save.")
+    return back("/shutro/settings#attachments")
 
 
 @router.post("/settings")

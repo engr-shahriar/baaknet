@@ -14,6 +14,8 @@ from .models import AuditLog, EmailOutbox, Notification, Setting, User, utcnow
 from .rbac import user_permissions
 
 SETTING_DEFAULTS: dict[str, str] = {
+    "shutro_att_mb": "10",               # 3.50.0: largest file attached to a Shutro task update (MB)
+    "shutro_att_files": "10",            # 3.50.0: most files per save
     "default_role": "Viewer",
     "notify_emails": "",                 # comma separated extra recipients
     "notify_admins": "true",             # users holding alerts.receive

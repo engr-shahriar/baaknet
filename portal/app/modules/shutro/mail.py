@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ...config import config
 from ...core import fmt_ts, get_setting, notify, queue_email, set_setting, subject_matches_user
 from ...models import ShTask, ShUpdate, User, utcnow
+from . import attach
 from .common import FIELD_LABELS, MATRIX, STATUSES, fmt_d, fmt_dt, value_text
 
 EVENTS = {
@@ -204,8 +205,11 @@ def update_tables(db: Session, task: ShTask) -> tuple[list, list]:
     def when(u):
         w = f"At {fmt_ts(u.created_at, short=True)}\nby {u.created_by}"
         return w + (f"\n(edited {fmt_ts(u.edited_at, short=True)} by {u.edited_by})" if u.edited_at else "")
-    up_t = [(when(u), u.body) for u in ups]
-    up_h = [(_cell(when(u)), _cell(u.body)) for u in ups]
+    def full(u):
+        fl = attach.names(db, u.id)
+        return u.body + (f"\nAttached: {', '.join(fl)}" if fl else "")
+    up_t = [(when(u), full(u)) for u in ups]
+    up_h = [(_cell(when(u)), _cell(full(u))) for u in ups]
     return [((f"Updates ({len(ups)})", "Value"), up_t)], [((f"Updates ({len(ups)})", "Value"), up_h)]
 
 
@@ -240,6 +244,10 @@ def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_b
         val_h = f'<span style="color:#cf222e">(deleted)</span> <span style="text-decoration:line-through">{_cell(upd.body)}</span>'
     else:
         val_t, val_h = upd.body, _cell(upd.body)
+    fl = attach.names(db, upd.id) if action != "deleted" else []
+    if fl:   # 3.50.0: names only, the files stay in the portal (open the task link)
+        val_t += f"\nAttached: {', '.join(fl)}"
+        val_h += f"<br><b>Attached:</b> {_cell(', '.join(fl))}"
     head = [("Taskid", task.taskid), ("Stakeholder", task.stakeholder), ("Agenda", task.agenda),
             ("Status", STATUSES.get(task.status, task.status))]
     _send(db, "update", task, _people(task), f"{task.taskid}: update {action}", f"Update {action} by {by}.",

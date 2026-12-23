@@ -85,9 +85,32 @@
       const f = m.querySelector('form');
       f.action = b.dataset.updId ? `/shutro/updates/${b.dataset.updId}` : f.dataset.newAction;
       f.body.value = b.dataset.updBody || '';
+      f.files.value = '';
+      const old = m.querySelector('#updOld'), list = JSON.parse(b.dataset.updFiles || '[]');   // 3.50.0: files already attached
+      old.innerHTML = list.length ? '<div class="small fw-semibold mb-1">Attached (tick to remove)</div>' + list.map(x =>
+        '<label class="d-block small"><input type="checkbox" class="form-check-input me-1" name="drop" value="' + x.id + '">' +
+        x.name.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])) + '</label>').join('') : '';
+      f.body.required = false;
       m.querySelector('[data-title]').textContent = b.dataset.updId ? 'Edit update' : 'Add update';
       setTimeout(() => f.body.focus(), 300);
     }
+  });
+})();
+
+// 3.50.0: paste a screenshot (Ctrl+V) into the update box = attach it; the chosen file names are listed
+(function () {
+  const f = document.querySelector('#updModal form');
+  if (!f) return;
+  const inp = f.files, note = f.querySelector('#updPicked');
+  const show = () => { note.textContent = inp.files.length ? inp.files.length + ' file(s): ' + [...inp.files].map(x => x.name).join(', ') : ''; };
+  inp.addEventListener('change', show);
+  f.body.addEventListener('paste', e => {
+    const imgs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(x => x.type.startsWith('image/'));
+    if (!imgs.length) return;
+    const dt = new DataTransfer();
+    [...inp.files].forEach(x => dt.items.add(x));
+    imgs.forEach((x, i) => dt.items.add(new File([x], 'screenshot-' + new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19) + (i ? '-' + i : '') + '.png', {type: x.type})));
+    inp.files = dt.files; show(); e.preventDefault();
   });
 })();
 
