@@ -236,7 +236,7 @@ SOPS = [
 
     SOP("admin", "twofa", "Turn on two-step verification at login",
         "Force every password / Google sign-in to confirm a one-time code emailed to the user. It is on by "
-        "default and needs email (SMTP) to work. This page also explains the hidden built-in owner account.",
+        "default and needs email (SMTP) to work.",
         perms=["settings.manage"], pages=["/admin/settings"], level="advanced",
         need=["Email (SMTP) set up and tested first — see *Set up email (SMTP) and send a test*. With no SMTP the "
               "portal cannot send codes, so two-step verification stays off until you configure it."],
@@ -257,11 +257,6 @@ SOPS = [
                "trusted browsers under **Account → Remembered devices**.",
         tips=["The **.env break-glass `admin`** skips the code when email cannot be delivered, so you can always get "
               "in to fix SMTP. When SMTP works, its code goes to the first superadmin email.",
-              "**Built-in owner:** every install also carries a permanent, hidden owner superadmin "
-              "(`emailofshahriar@gmail.com`, or whatever `BAAKNET_BUILTIN_SUPERADMIN` is set to). It never shows in "
-              "**Users** and cannot be deleted or demoted. First sign-in: type that email with any password on the "
-              "login page to be emailed a temporary password, or use *Continue with Google* as that address. It still "
-              "passes two-step verification.",
               "All sign-in and code events are in the **Audit log** (`login`, `login.2fa.sent/ok/bad`)."],
         related=["admin/email-settings", "start/2fa"]),
 
