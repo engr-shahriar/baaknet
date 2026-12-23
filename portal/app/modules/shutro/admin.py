@@ -514,7 +514,7 @@ def settings_page(request: Request, user: User = Depends(_any), db: Session = De
         "push_choices": push_choices(db),
         "mail_from": get_setting(db, "mail_from_shutro"), "mail_prefix": get_setting(db, "mail_prefix_shutro"),
         "smtp_from": get_setting(db, "smtp_from"),
-        "att_mb": attach.limits(db)[0], "att_files": attach.limits(db)[1], "att_usage": attach.usage(db)})
+        "att_mb": attach.limits(db)[0], "att_files": attach.limits(db)[1], "att_mail": get_setting(db, "shutro_att_mail_mb") or "5", "att_usage": attach.usage(db)})
 
 
 @router.post("/settings/attachments")
@@ -530,6 +530,7 @@ async def settings_attachments(request: Request, user: User = Depends(_any), db:
     mb, most = num("att_mb", 1, 90, attach.DEFAULT_MB), num("att_files", 1, 50, attach.DEFAULT_FILES)
     set_setting(db, "shutro_att_mb", str(mb))
     set_setting(db, "shutro_att_files", str(most))
+    set_setting(db, "shutro_att_mail_mb", str(num("att_mail", 0, 30, attach.DEFAULT_MAIL_MB)))
     log(db, request, user, "shutro.settings", f"attachments {mb} MB, {most} files")
     db.commit()
     flash(request, f"Attachment limits saved: {mb} MB per file, {most} files per save.")

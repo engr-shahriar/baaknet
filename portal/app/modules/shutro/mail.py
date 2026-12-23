@@ -167,7 +167,7 @@ def push_targets(db: Session, people: list[str], s: dict, by: str = "") -> list[
 
 
 def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intro: str, tables_t, tables_h,
-          by: str = "", bell_people: list[str] | None = None, **subject_extra) -> None:
+          by: str = "", bell_people: list[str] | None = None, files: list | None = None, **subject_extra) -> None:
     s = settings(db)[event]
     bell = push_targets(db, to if bell_people is None else bell_people, s, by)
     if bell:
@@ -184,7 +184,7 @@ def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intr
         own = fill(s["intro"].replace("\r\n", "\n").strip(), task, by=by, **subject_extra)
         intro = own + ("\n\n" + intro if intro else "")
     queue_email(db, _subject(s["subject"], task, by=by, **subject_extra), text_page(title, intro, tables_t, url),
-                to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc, module="shutro")
+                to=to, html=html_page(title, intro, tables_h, url), cc=cc, bcc=bcc, module="shutro", files=files or None)
 
 
 def _leads(task: ShTask) -> list[str]:
@@ -226,7 +226,7 @@ def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False, only:
           by=by, bell_people=list(people))
 
 
-def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_body: str = "") -> None:
+def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_body: str = "", new_files: list | None = None) -> None:
     """action: added | edited | deleted."""
     when = fmt_ts(upd.edited_at or upd.created_at, short=True) if action == "edited" else fmt_ts(
         upd.created_at, short=True)
@@ -245,15 +245,16 @@ def update(db: Session, task: ShTask, upd: ShUpdate, action: str, by: str, old_b
     else:
         val_t, val_h = upd.body, _cell(upd.body)
     fl = attach.names(db, upd.id) if action != "deleted" else []
-    if fl:   # 3.50.0: names only, the files stay in the portal (open the task link)
-        val_t += f"\nAttached: {', '.join(fl)}"
-        val_h += f"<br><b>Attached:</b> {_cell(', '.join(fl))}"
+    send_files, linked = attach.for_email(db, upd, new_files or []) if action != "deleted" else ([], [])
+    if fl:   # 3.50.0 names; 3.52.0: files added by this save are attached to the email, big ones only linked
+        val_t += f"\nFiles: {', '.join(fl)}" + (f"\nAttached to this email: {', '.join(n for n, _, _ in send_files)}" if send_files else "") + (f"\nToo large to attach, open the task: {', '.join(linked)}" if linked else "")
+        val_h += f"<br><b>Files:</b> {_cell(', '.join(fl))}" + (f"<br><b>Attached to this email:</b> {_cell(', '.join(n for n, _, _ in send_files))}" if send_files else "") + (f"<br><b>Too large to attach, open the task:</b> {_cell(', '.join(linked))}" if linked else "")
     head = [("Taskid", task.taskid), ("Stakeholder", task.stakeholder), ("Agenda", task.agenda),
             ("Status", STATUSES.get(task.status, task.status))]
     _send(db, "update", task, _people(task), f"{task.taskid}: update {action}", f"Update {action} by {by}.",
           [(("Update", "Value"), [(key_t, val_t)]), (("Task", ""), head)],
           [(("Update", "Value"), [(key_h, val_h)]), (("Task", ""), [(k, _cell(v)) for k, v in head])],
-          by=by, action=action)
+          by=by, action=action, files=send_files)
 
 
 def changes(db: Session, task: ShTask, by: str, diff: list[tuple[str, str, str]]) -> None:

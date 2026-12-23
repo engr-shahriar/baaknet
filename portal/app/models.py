@@ -236,6 +236,7 @@ class EmailOutbox(Base):
     module: Mapped[str] = mapped_column(String(16), default="core")     # 3.24.3: picks From + subject prefix
     attach_name: Mapped[str | None] = mapped_column(String(255), nullable=True)   # 3.43.0: one text attachment (CSV)
     attach_data: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    attach_files: Mapped[str | None] = mapped_column(LongText, nullable=True)   # 3.52.0: JSON [{name, mime, b64}] binary files
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|sent|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")

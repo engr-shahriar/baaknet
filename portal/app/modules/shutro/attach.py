@@ -22,7 +22,7 @@ DOCS = {"pdf": "application/pdf", "txt": "text/plain", "log": "text/plain", "csv
 TYPES = {**IMAGES, **DOCS}
 MAGIC = {"png": b"\x89PNG", "jpg": b"\xff\xd8\xff", "jpeg": b"\xff\xd8\xff", "gif": b"GIF8", "pdf": b"%PDF", "bmp": b"BM",
          "zip": b"PK", "docx": b"PK", "xlsx": b"PK", "pptx": b"PK", "odt": b"PK", "ods": b"PK", "odp": b"PK"}
-DEFAULT_MB, DEFAULT_FILES = 10, 10
+DEFAULT_MB, DEFAULT_FILES, DEFAULT_MAIL_MB = 10, 10, 5
 
 
 def limits(db: Session) -> tuple[int, int]:
@@ -95,6 +95,23 @@ def names(db: Session, uid: int) -> list[str]:
 def usage(db: Session) -> tuple[int, int]:
     n, total = db.execute(select(func.count(), func.coalesce(func.sum(ShAttachment.size), 0))).one()
     return int(n or 0), int(total or 0)
+
+
+def for_email(db: Session, upd: ShUpdate, new: list[ShAttachment]) -> tuple[list[tuple[str, str, bytes]], list[str]]:
+    """Files saved with this update/edit that go into the notification email: (attached [(name, mime, bytes)], names too big to attach).
+    Total cap = setting shutro_att_mail_mb (default 5 MB, at most the per-file limit x files); smaller files first fit."""
+    try:
+        cap = max(0, min(30, int(get_setting(db, "shutro_att_mail_mb") or DEFAULT_MAIL_MB))) * 1024 * 1024
+    except (TypeError, ValueError):
+        cap = DEFAULT_MAIL_MB * 1024 * 1024
+    out, linked, used = [], [], 0
+    for a in sorted(new, key=lambda x: x.size):
+        if used + (a.size or 0) <= cap:
+            out.append((a.filename, a.mime or "application/octet-stream", bytes(a.data)))
+            used += a.size or 0
+        else:
+            linked.append(a.filename)
+    return out, linked
 
 
 def delete_attachment(db: Session, a: ShAttachment) -> int:

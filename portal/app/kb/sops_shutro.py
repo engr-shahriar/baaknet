@@ -90,7 +90,7 @@ SOPS = [
             Shot(None, login=RIPA, do=OPEN_TASK, marks={4: "#updates .card-body, #updates .list-group, #updates > div:nth-child(2)"}),
             "The update is listed with the time and your name; its files show under it (pictures as small previews, other files as buttons). Use **Edit** or **Delete** on it if you made a mistake; in **Edit** tick a file to remove it or add more.",
         ],
-        tips=["Files are limited in size and number (default 10 MB each, 10 per save; a superadmin changes it in Shutro settings). Emails only name the files; open the task to see them."],
+        tips=["Files are limited in size and number (default 10 MB each, 10 per save; a superadmin changes it in Shutro settings). The update email attaches the files you just added (up to 5 MB in total, bigger ones are only named; open the task for them)."],
         related=["edit-task"]),
 
     SOP("shutro", "edit-task", "Change a task's status, priority or lead",

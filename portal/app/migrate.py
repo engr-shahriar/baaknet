@@ -20,6 +20,7 @@ ADDED_COLUMNS = {
         "module": "VARCHAR(16) NOT NULL DEFAULT 'core'",   # 3.24.3: per module From + subject prefix
         "attach_name": "VARCHAR(255) NULL",   # 3.43.0: one text attachment (host report CSV)
         "attach_data": "MEDIUMTEXT NULL",
+        "attach_files": "MEDIUMTEXT NULL",    # 3.52.0: JSON list of binary files (Shutro update files)
     },
     "br_script_runs": {
         "email_mode": "VARCHAR(16) NOT NULL DEFAULT 'all'",   # 3.22.0: all | host | compare

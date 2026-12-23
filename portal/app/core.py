@@ -1,7 +1,9 @@
 """Shared helpers: settings store, audit log, email outbox, email/domain matching."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import json
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -15,7 +17,8 @@ from .rbac import user_permissions
 
 SETTING_DEFAULTS: dict[str, str] = {
     "shutro_att_mb": "10",               # 3.50.0: largest file attached to a Shutro task update (MB)
-    "shutro_att_files": "10",            # 3.50.0: most files per save
+    "shutro_att_files": "10",
+    "shutro_att_mail_mb": "5",           # 3.52.0: files of one update sent as email attachments up to this total (MB); the rest is linked            # 3.50.0: most files per save
     "default_role": "Viewer",
     "notify_emails": "",                 # comma separated extra recipients
     "notify_admins": "true",             # users holding alerts.receive
@@ -316,8 +319,10 @@ def mail_from(db: Session, module: str = "core") -> str:
 
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
                 html: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
-                module: str = "core", attach: tuple[str, str] | None = None) -> None:
-    """attach (3.43.0): (file name, text) of one text attachment, e.g. a CSV.
+                module: str = "core", attach: tuple[str, str] | None = None,
+                files: list[tuple[str, str, bytes]] | None = None) -> None:
+    """files (3.52.0): [(name, mime, bytes)] binary attachments (Shutro update files); kept as JSON until sent.
+    attach (3.43.0): (file name, text) of one text attachment, e.g. a CSV.
     html: the email's own HTML part (3.22.0, e.g. a table); without it the HTML part is made from the text.
     cc / bcc (3.23.0): bcc goes to the envelope only. module (3.24.3): picks the From address and the
     subject prefix (Settings -> Email per module)."""
@@ -329,7 +334,8 @@ def queue_email(db: Session, subject: str, body: str, to: list[str] | None = Non
     subject = f"{pre} {subject}" if pre else subject
     db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html, module=module,
                        cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None,
-                       attach_name=attach[0][:255] if attach else None, attach_data=attach[1] if attach else None))
+                       attach_name=attach[0][:255] if attach else None, attach_data=attach[1] if attach else None,
+                       attach_files=json.dumps([{"name": n, "mime": m, "b64": base64.b64encode(b).decode()} for n, m, b in files]) if files else None))
 
 
 def smtp_configured(db: Session) -> bool:
@@ -415,7 +421,7 @@ def _link(escaped: str) -> str:
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None,
               cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None,
-              attach: tuple[str, str] | None = None) -> None:
+              attach: tuple[str, str] | None = None, files: list[dict] | None = None) -> None:
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -440,6 +446,9 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
         sub = "csv" if name.lower().endswith(".csv") else "plain"
         msg.add_attachment(("\ufeff" + data if sub == "csv" else data).encode("utf-8"), maintype="text", subtype=sub,
                            filename=name)
+    for f in files or []:   # 3.52.0: binary files (images, PDFs, ...)
+        mt, _, st = (f.get("mime") or "application/octet-stream").partition("/")
+        msg.add_attachment(base64.b64decode(f["b64"]), maintype=mt or "application", subtype=st or "octet-stream", filename=f["name"])
     ctx = ssl.create_default_context()
     try:
         if mode == "ssl":
@@ -467,9 +476,11 @@ def process_outbox(db: Session, limit: int = 50) -> int:
             smtp_send(db, (row.to_addrs or "").split(","), row.subject, row.body, row.html,
                       (row.cc_addrs or "").split(","), (row.bcc_addrs or "").split(","),
                       sender=mail_from(db, row.module or "core"),
-                      attach=(row.attach_name, row.attach_data or "") if row.attach_name else None)
+                      attach=(row.attach_name, row.attach_data or "") if row.attach_name else None,
+                      files=json.loads(row.attach_files) if row.attach_files else None)
             row.status, row.sent_at = "sent", utcnow()
             row.attach_data = None   # 3.43.0: the report keeps its own copy
+            row.attach_files = None  # 3.52.0: the portal keeps the originals
             sent += 1
         except Exception as exc:  # noqa: BLE001
             row.attempts += 1

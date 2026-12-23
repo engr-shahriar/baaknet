@@ -385,7 +385,7 @@ async def update_add(tid: int, request: Request, user: User = Depends(_any), db:
     saved, bad = attach.save_files(db, t, u, got, user.email)
     log_change(db, t, user.email, "update_add", "", "", (body[:450] + (f"\n[files: {', '.join(a.filename for a in saved)}]" if saved else "")).strip())
     t.updated_at, t.updated_by = utcnow(), user.email
-    mail.update(db, t, u, "added", user.email)
+    mail.update(db, t, u, "added", user.email, new_files=saved)
     db.commit()
     flash(request, "Update added." + (f" {len(saved)} file(s) attached." if saved else ""))
     for b in bad:
@@ -429,7 +429,7 @@ async def update_edit(uid: int, request: Request, user: User = Depends(_any), db
     if removed:
         extra += f"\n[removed: {', '.join(removed)}]"
     log_change(db, t, user.email, "update_edit", "", old[:500], (body[:450] + extra).strip())
-    mail.update(db, t, u, "edited", user.email, old_body=old)
+    mail.update(db, t, u, "edited", user.email, old_body=old, new_files=saved)
     db.commit()
     flash(request, "Update saved.")
     for b in bad:

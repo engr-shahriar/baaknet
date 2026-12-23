@@ -30,9 +30,10 @@
 
 <h2 class="h5" id="attachments"><i class="bi bi-paperclip"></i> Files on task updates</h2>
 <form method="post" action="/shutro/settings/attachments" class="card mb-4">{{ csrf_field() }}<div class="card-body row g-2 align-items-end">
-  <div class="col-sm-3"><label class="form-label small">Largest file (MB, 1-90)</label><input type="number" min="1" max="90" name="att_mb" value="{{ att_mb }}" class="form-control form-control-sm"></div>
-  <div class="col-sm-3"><label class="form-label small">Most files per save (1-50)</label><input type="number" min="1" max="50" name="att_files" value="{{ att_files }}" class="form-control form-control-sm"></div>
-  <div class="col-sm-4 small text-secondary">Now stored: {{ att_usage[0] }} file(s), {{ (att_usage[1] / 1048576) | round(1) }} MB in the database. Files go with their update or task when it is deleted.</div>
+  <div class="col-sm-2"><label class="form-label small">Largest file (MB, 1-90)</label><input type="number" min="1" max="90" name="att_mb" value="{{ att_mb }}" class="form-control form-control-sm"></div>
+  <div class="col-sm-2"><label class="form-label small">Most files per save (1-50)</label><input type="number" min="1" max="50" name="att_files" value="{{ att_files }}" class="form-control form-control-sm"></div>
+  <div class="col-sm-3"><label class="form-label small">Attach to the email up to (MB, 0 = never)</label><input type="number" min="0" max="30" name="att_mail" value="{{ att_mail }}" class="form-control form-control-sm"></div>
+  <div class="col-sm-3 small text-secondary">Now stored: {{ att_usage[0] }} file(s), {{ (att_usage[1] / 1048576) | round(1) }} MB in the database. Files go with their update or task when it is deleted.</div>
   <div class="col-sm-2 text-end"><button class="btn btn-sm btn-baak">Save</button></div></div></form>
 <h2 class="h5" id="digests"><i class="bi bi-calendar-week"></i> Scheduled task-list emails</h2>
 <p class="small text-secondary">A list of the chosen tasks (a clean table) emailed on the chosen days at the chosen time ({{ 'portal time zone' }}).</p>
