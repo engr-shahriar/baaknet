@@ -82,6 +82,15 @@ ADDED_COLUMNS = {
         "listing_wanted_at": "DATETIME NULL",
         "diag_json": "MEDIUMTEXT NULL",
         "diag_wanted_json": "TEXT NULL",
+        "security_json": "MEDIUMTEXT NULL",                   # 3.53.0 hardening report
+        "security_at": "DATETIME NULL",
+        "security_wanted_at": "DATETIME NULL",
+    },
+    "br_host_reports": {   # 3.53.0 hardening report
+        "kind": "VARCHAR(16) NOT NULL DEFAULT 'host'",
+        "options_json": "TEXT NULL",
+        "files_json": "MEDIUMTEXT NULL",
+        "summary": "VARCHAR(255) NOT NULL DEFAULT ''",
     },
     "boraddo_requests": {
         "awaiting": "VARCHAR(16) NOT NULL DEFAULT ''",        # 3.31.0

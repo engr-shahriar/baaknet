@@ -8,6 +8,7 @@
   {{ csv_menu('hosts', '#hostTable', '/ruddho/hosts', 'hosts') }}
   <a class="btn btn-outline-primary" href="/ruddho/bulk-enroll" title="Enrollment CSV for many hosts, for the bulk agent installer"><i class="bi bi-cloud-download"></i> Bulk enrollment</a>
   <a class="btn btn-outline-primary" href="/ruddho/reports" title="CSV report on online / offline / pending hosts with the columns you choose, sent by email"><i class="bi bi-file-earmark-spreadsheet"></i> Host report</a>
+  <a class="btn btn-outline-primary" href="/ruddho/hardening" title="Hardening checks with suggestions, user accounts and last logins of the hosts, sent by email"><i class="bi bi-clipboard2-check"></i> Hardening report</a>
   {% if 'ruddho.hosts.manage' in perms %}<button class="btn btn-baak" data-bs-toggle="collapse" data-bs-target="#addHost"><i class="bi bi-plus-lg"></i> Add host</button>{% endif %}
   </div>
 </div>

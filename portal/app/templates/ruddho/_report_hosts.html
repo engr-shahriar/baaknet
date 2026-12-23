@@ -1,0 +1,18 @@
+{# 3.53.0: host picker of the Host report and the Hardening report #}
+  <div class="card mb-3"><div class="card-header"><i class="bi bi-hdd-network"></i> 1. Which hosts</div><div class="card-body">
+    <div class="fw-semibold small mb-1">Status</div>
+    <div class="d-flex flex-wrap gap-3 mb-3" id="repStatus">
+      {% for s, cls in [('online', 'success'), ('offline', 'danger'), ('pending', 'secondary')] %}
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="st_{{ s }}" id="st_{{ s }}" value="1" checked>
+        <label class="form-check-label" for="st_{{ s }}"><span class="badge text-bg-{{ cls }}">{{ s }}</span> <span class="text-secondary small">({{ counts[s] }})</span></label></div>
+      {% endfor %}
+    </div>
+    <div class="fw-semibold small mb-1">Host groups <span class="text-secondary fw-normal">(optional)</span></div>
+    <select name="group_ids[]" class="form-select form-select-sm mb-3" multiple data-pick-filter="Search host groups…" size="4" id="repGroups">
+      {% for g in groups %}<option value="{{ g.id }}">{{ g.name }} ({{ g.hosts|length }})</option>{% endfor %}</select>
+    <div class="fw-semibold small mb-1">Single hosts <span class="text-secondary fw-normal">(optional)</span></div>
+    <select name="host_ids[]" class="form-select form-select-sm" multiple data-pick-filter="Search hosts: name or IP…" size="6" id="repHosts">
+      {% for h in hosts %}<option value="{{ h.id }}">{{ h.name }} ({{ h.ip }}) · {{ h.status }}</option>{% endfor %}</select>
+    <div class="form-text">No group and no host picked = all hosts you can see ({{ hosts|length }}). Otherwise the hosts of the
+      picked groups plus the picked hosts. The status ticks apply to all of them.</div>
+  </div></div>

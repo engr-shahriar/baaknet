@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-clipboard2-check"></i> Hardening report #{{ rep.id }}</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hardening"><i class="bi bi-arrow-left"></i> All reports</a>
+</div>
+<p class="text-secondary small mb-3">{{ rep.scope_text }} · {{ rep.host_count }} host(s) · requested {{ rep.created_at|ts }} by {{ rep.created_by }}{% if rep.summary %} · <b>{{ rep.summary }}</b>{% endif %}</p>
+{% set colors = {'WARN': 'warning', 'PASS': 'success', 'UNKNOWN': 'secondary'} %}{% set sev = {'high': 'danger', 'medium': 'warning', 'low': 'info'} %}
+{% for p, t in tables.items() %}
+<div class="card mb-3" id="{{ p }}"><div class="card-header d-flex align-items-center gap-2"><span class="me-auto"><i class="bi bi-{{ {'checks': 'shield-check', 'users': 'people', 'logins': 'box-arrow-in-right'}[p] }}"></i> {{ parts[p][0] }}</span>
+  <a class="btn btn-outline-primary btn-sm" href="/ruddho/hardening/{{ rep.id }}/{{ p }}.csv"><i class="bi bi-download"></i> CSV</a></div>
+<div class="card-body pb-0">
+  <div class="input-group input-group-sm mb-2"><span class="input-group-text"><i class="bi bi-search"></i></span>
+    <input class="form-control" data-table-filter="#tbl-{{ p }}" data-unit="line(s)" placeholder="Search (comma = any of several)"></div>
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-facets="#tbl-{{ p }}"><span class="text-secondary"><i class="bi bi-funnel"></i> Filter by</span></div>
+</div>
+{% set facets = {'checks': ['Host', 'Area', 'Result', 'Severity'], 'users': ['Host', 'Can log in', 'Sudo (admin)', 'Password'], 'logins': ['Host', 'Type']}[p] %}
+<div class="table-responsive"><table class="table table-sm mb-0 align-top small" id="tbl-{{ p }}">
+<thead><tr>{% for h in t.head %}<th{% if h in facets %} data-facet{% endif %}>{{ h }}</th>{% endfor %}</tr></thead><tbody>
+{% for r in t.rows %}<tr>{% for v in r %}{% set h = t.head[loop.index0] %}<td{% if h in ('IP', 'Collected', 'When', 'Last login') %} class="text-nowrap"{% endif %}>
+{%- if p == 'checks' and h == 'Result' %}<span class="badge text-bg-{{ colors.get(v, 'secondary') }}">{{ v }}</span>{% elif p == 'checks' and h == 'Severity' and v %}<span class="badge text-bg-{{ sev.get(v, 'secondary') }}">{{ v }}</span>{% else %}{{ v }}{% endif -%}
+</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+{% if t.more %}<div class="card-footer small text-secondary">{{ t.more }} more line(s) in the CSV.</div>{% endif %}
+</div>
+{% endfor %}
+{% endblock %}

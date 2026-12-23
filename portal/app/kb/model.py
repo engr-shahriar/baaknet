@@ -82,7 +82,7 @@ class SOP:
 # Actions (tuples) understood by the capture tool:
 #   ("goto", url) ("click", sel) ("fill", sel, text) ("select", sel, value-or-label) ("check", sel) ("uncheck", sel)
 #   ("press", sel, key) ("hover", sel) ("wait", ms) ("waitfor", sel) ("eval", js) ("scroll", sel)
-#   ("upload", sel, filename, text) ("fake_agent", host_name) ("agent_sync", host_name)
+#   ("upload", sel, filename, text) ("fake_agent", host_name) ("agent_sync", host_name) ("reload_until", sel)
 def click(sel): return ("click", sel)
 def fill(sel, text): return ("fill", sel, text)
 def select(sel, value): return ("select", sel, value)

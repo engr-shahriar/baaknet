@@ -22,6 +22,7 @@ import mimetypes
 import os
 import re
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -78,6 +79,28 @@ num   pkts bytes target          prot opt in  out  source      destination
 1     9120  812K BR_BASE_TOP_IN  all  --  *   *    0.0.0.0/0   0.0.0.0/0
 2       35  2100 BR_BASE_END_IN  all  --  *   *    0.0.0.0/0   0.0.0.0/0
 """
+
+
+def demo_security() -> dict:
+    """Security facts of a simulated host for the hardening report (what the agent's security_facts() sends)."""
+    ago = lambda days=0, hours=0: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400 - hours * 3600))  # noqa: E731
+    user = lambda name, uid, last, **kw: {"name": name, "uid": uid, "comment": "", "shell": "/bin/bash", "login": True, "password": "set",  # noqa: E731
+                                          "password_changed": ago(40)[:10], "password_max_days": 180, "sudo": False, "docker": False,
+                                          "last_login": last, **kw}
+    here = {"at": ago(hours=3), "from": "10.10.1.5", "tty": "pts/0"}
+    return {"v": 1, "at": ago(), "os": {"id": "ubuntu", "version_id": "24.04", "pretty_name": "Ubuntu 24.04.1 LTS"},
+            "accounts": {"shadow": True, "uid0": [], "empty_password": [], "weak_password": [], "nopasswd": ["deploy"],
+                         "users": [user("root", 0, None, password="locked", sudo=True), user("ripa", 1000, here, sudo=True),
+                                   user("deploy", 1001, {"at": ago(120), "from": "10.10.1.9", "tty": "pts/1"}, sudo=True)]},
+            "logins": {"known": True, "now": [], "recent": [dict(here, user="ripa"), {"at": ago(120), "user": "deploy", "from": "10.10.1.9", "tty": "pts/1"}],
+                       "failed": {"days": 7, "count": 312, "more": False, "sources": 9, "top_from": [["203.0.113.50", 240]], "top_user": [["root", 200]]}},
+            "sshd": {"source": "sshd -T", "port": "22", "permitrootlogin": "yes", "passwordauthentication": "yes", "maxauthtries": "6",
+                     "x11forwarding": "no", "permitemptypasswords": "no"},
+            "listening": [{"proto": "tcp", "port": 22, "addr": "*", "process": "sshd"}, {"proto": "tcp", "port": 3306, "addr": "*", "process": "mariadbd"}],
+            "files": [{"path": "/etc/shadow", "mode": "0640", "uid": 0, "group": "shadow"}], "writable": {"count": 0, "list": [], "looked": 98000, "cut": False},
+            "ipv6": {"public": []}, "reboot": "", "updates": {"manager": "apt", "total": 14, "security": 5, "lists_at": ago(1), "auto": True},
+            "sysctl": {"net.ipv4.tcp_syncookies": "1", "net.ipv4.conf.all.accept_source_route": "0", "net.ipv4.conf.all.accept_redirects": "0",
+                       "kernel.randomize_va_space": "2"}, "procs": ["auditd", "chronyd", "rsyslogd"], "mac": {"apparmor": "on"}, "timesync": "yes"}
 
 
 def demo_output(cmd: str) -> str:
@@ -215,6 +238,15 @@ class Capture:
     def do_type(self, text):
         self.page.keyboard.type(text, delay=20)
 
+    def do_reload_until(self, sel, seconds=70):
+        """Reload the page until sel is there (e.g. a report the worker makes: run "python -m app.worker" as well)."""
+        for _ in range(seconds // 2):
+            if self.page.locator(sel).first.is_visible():
+                return
+            self.page.wait_for_timeout(2000)
+            self.page.reload()
+        self.loc(sel).wait_for(state="visible")
+
     def do_hover(self, sel):
         self.loc(sel).hover()
 
@@ -264,12 +296,16 @@ class Capture:
         hdr = {"X-Agent-Id": ag["id"], "Authorization": "Bearer " + ag["key"]}
         events = ag.pop("events", [])
         results: list = []
+        security = None
         for _ in range(3):   # get the desired state / commands, then report them done
             body = {"hostname": host_name.lower(), "os": "Ubuntu 24.04.1 LTS", "agent_version": self.a.agent_version,
                     "revision": ag["rev"], "status": status, "ruleset": DEMO_RULESET, "listing": DEMO_LISTING,
                     "events": events, "command_results": results}
+            if security:
+                body["security"] = security
             resp = self._post("/api/agent/sync", body, hdr)
             events, results = [], []
+            security = demo_security() if resp.get("want_security") else None
             if resp.get("revision") is not None:
                 ag["rev"] = int(resp["revision"])
             for c in resp.get("run_commands") or []:
@@ -378,7 +414,7 @@ def main():
     ap.add_argument("--chrome", default="", help="path of an installed Chrome / Chromium (optional)")
     ap.add_argument("--cdn-dir", default="", help="offline copy of the npm packages the pages load from cdn.jsdelivr.net")
     ap.add_argument("--quality", type=int, default=74, help="WebP quality (default 74)")
-    ap.add_argument("--agent-version", default="1.22.0", help="version the simulated demo agents report")
+    ap.add_argument("--agent-version", default="1.23.0", help="version the simulated demo agents report")
     ap.add_argument("--strict", action="store_true", help="stop at the first failed action")
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright

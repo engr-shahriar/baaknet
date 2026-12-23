@@ -370,6 +370,10 @@ class Host(Base):
     # network views on demand (agent 1.11.0+): {"ifconfig": {"text", "at"}, "route": {...}} and {"ifconfig": "<wanted at>"}
     diag_json: Mapped[str | None] = mapped_column(LongText, nullable=True)
     diag_wanted_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 3.53.0 hardening report (agent 1.23.0+): the newest facts, asked for by a report (modules/ruddho/hardening.py)
+    security_json: Mapped[str | None] = mapped_column(LongText, nullable=True, deferred=True)
+    security_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    security_wanted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     # Managed INPUT baseline (see agent BR_BASE_TOP_IN / BR_BASE_END_IN)
     baseline_drop: Mapped[str] = mapped_column(String(8), default="auto")  # auto | always | off
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -398,11 +402,13 @@ class Host(Base):
 
 
 class HostReport(Base):
-    """3.43.0 host report: a CSV (one host per line, chosen columns) built by the worker and emailed."""
+    """3.43.0 host report: a CSV (one host per line, chosen columns) built by the worker and emailed.
+    3.53.0 kind "hardening": columns_json = the parts (checks, users, logins), files_json = {part: CSV text}."""
     __tablename__ = "br_host_reports"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
     created_by: Mapped[str] = mapped_column(String(255), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="host", index=True)   # host | hardening (3.53.0)
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)   # queued | done | failed
     scope_text: Mapped[str] = mapped_column(String(1000), default="")   # what was picked, in words
     host_ids_json: Mapped[str] = mapped_column(LongText, default="[]")  # hosts the requester may see, fixed at request
@@ -411,6 +417,9 @@ class HostReport(Base):
     emails: Mapped[str] = mapped_column(Text, default="")
     host_count: Mapped[int] = mapped_column(Integer, default=0)
     csv_text: Mapped[str | None] = mapped_column(LongText, nullable=True)
+    options_json: Mapped[str | None] = mapped_column(Text, nullable=True)      # 3.53.0
+    files_json: Mapped[str | None] = mapped_column(LongText, nullable=True, deferred=True)   # 3.53.0
+    summary: Mapped[str] = mapped_column(String(255), default="")               # 3.53.0
     error: Mapped[str] = mapped_column(Text, default="")
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 

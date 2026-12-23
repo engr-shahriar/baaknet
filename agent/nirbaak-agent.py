@@ -13,6 +13,7 @@ Usage:
   nirbaak-agent.py enroll --url https://portal:8443 --token TOKEN [--ca FILE | --insecure]
   nirbaak-agent.py run          # service loop (systemd)
   nirbaak-agent.py status       # print local inspection as JSON
+  nirbaak-agent.py security     # print what a hardening report collects (read-only)
   nirbaak-agent.py version      # print the agent version
 
 Self-upgrade (1.9.0+): every sync tells the agent which agent version the portal serves and its
@@ -23,6 +24,7 @@ restarts in place. If the new version keeps failing it puts the .prev file back.
 import argparse
 import datetime
 import difflib
+import glob
 import hashlib
 import ipaddress
 import json
@@ -36,6 +38,8 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -44,7 +48,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.22.0"
+VERSION = "1.23.0"
+# 1.23.0: security facts (accounts, logins, sshd, open ports, updates ...) for the portal's hardening report, collected
+#         read-only and only when a report asks for them (want_security): security_facts()
 # 1.22.0: raw rules ("raw": the match / action part of an iptables command) in policies and baseline. Each one is
 #         checked (raw_args), tried on this host first (try_raw) and left out with a warning when iptables refuses it.
 # 1.21.0: baseline "docker": chain BR_BASE_DOCKER first in DOCKER-USER - Docker-published ports are reached only by
@@ -363,6 +369,497 @@ def diag_output(name):
         text = (p.stdout or "") + (("\n" + p.stderr) if p.stderr and p.returncode != 0 else "")
         return "# %s\n%s" % (" ".join(cmd), text.rstrip())
     return "# none of these commands is installed: %s" % ", ".join(" ".join(c) for c in DIAG_COMMANDS.get(name, []))
+
+
+# ------------------------------------------------------------------ security facts (1.23.0)
+# Read-only. The agent only collects facts; the portal judges them (portal/app/modules/ruddho/hardening.py), so a check
+# can change without a new agent. Password hashes, keys and file contents are never read into the payload.
+WW_DIRS = ("/etc", "/boot", "/bin", "/sbin", "/lib/systemd", "/usr/bin", "/usr/sbin", "/usr/lib/systemd", "/usr/libexec",
+           "/usr/local", "/opt", "/srv", "/var/www", "/var/spool/cron")   # where a file anyone can change is dangerous
+WW_MAX_FILES, WW_SECONDS, WW_LIST = 400000, 60, 50   # the search stops at these; it then says so
+LOGIN_DAYS = 7                   # failed logins are counted over this many days
+SYSCTLS = ("net.ipv4.tcp_syncookies", "net.ipv4.conf.all.accept_redirects", "net.ipv4.conf.all.send_redirects",
+           "net.ipv4.conf.all.accept_source_route", "net.ipv4.conf.all.rp_filter", "net.ipv4.ip_forward",
+           "kernel.randomize_va_space", "fs.protected_hardlinks", "fs.protected_symlinks")
+SSHD_KEYS = ("port", "permitrootlogin", "passwordauthentication", "permitemptypasswords", "maxauthtries", "x11forwarding",
+             "clientaliveinterval", "protocol", "allowusers", "allowgroups", "kbdinteractiveauthentication",
+             "challengeresponseauthentication")
+WATCHED_PROCS = ("fail2ban-server", "sshguard", "crowdsec", "auditd", "rsyslogd", "syslog-ng", "chronyd", "ntpd",
+                 "systemd-timesyn", "openntpd", "dockerd")
+
+
+def _out(cmd, timeout=30):
+    """(return code, stdout) of a read-only command in English; (-1, "") when it cannot run."""
+    exe = shutil.which(cmd[0], path=COMMAND_PATH)
+    if not exe:
+        return -1, ""
+    try:
+        p = subprocess.run([exe] + cmd[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, env=dict(os.environ, PATH=COMMAND_PATH, LANG="C", LC_ALL="C"))
+        return p.returncode, p.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return -1, ""
+
+
+def _lines(path):
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def _iso(ts):
+    try:
+        return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+# utmp / lastlog records: 32-bit times on x86, ARM 32, ppc64; 64-bit times on aarch64 and other newer 64-bit ports
+_WIDE = struct.calcsize("P") == 8 and platform.machine() not in ("x86_64", "ppc64", "ppc64le", "mips64", "sparc64", "i686", "s390x")
+UTMP = struct.Struct("=hxxi32s4s32s256shhqqq4i20s4x" if _WIDE else "=hxxi32s4s32s256shhiii4i20s")
+LASTLOG = struct.Struct("=q32s256s" if _WIDE else "=i32s256s")
+
+
+def _cstr(b):
+    return b.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def utmp_records(path, tail=8 * 1024 * 1024):
+    """(type, user, tty, from, time) of the newest records of a wtmp / btmp file, and True when older ones were skipped."""
+    out, cut = [], False
+    try:
+        with open(path, "rb") as fh:
+            size = fh.seek(0, 2)
+            size -= size % UTMP.size
+            start = max(0, size - tail // UTMP.size * UTMP.size)
+            cut = start > 0
+            fh.seek(start)
+            data = fh.read(size - start)
+    except OSError:
+        return out, cut
+    for off in range(0, len(data), UTMP.size):
+        f = UTMP.unpack_from(data, off)
+        out.append((f[0], _cstr(f[4]), _cstr(f[2]), _cstr(f[5]), f[9]))
+    return out, cut
+
+
+def _sqlite(paths, sql):
+    """Rows of the login databases of newer systems (lastlog2, wtmpdb); [] when there are none."""
+    for path in paths:
+        if not os.path.exists(path):
+            continue
+        try:
+            import sqlite3
+            con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=3)
+            try:
+                return con.execute(sql).fetchall()
+            finally:
+                con.close()
+        except Exception:  # noqa: BLE001 - no sqlite3 module, another table layout, ...
+            continue
+    return []
+
+
+def login_facts(users):
+    """Newest logins, the last login of each account in users ({name: uid}), failed logins of the last days."""
+    now, recent, last = time.time(), [], {}
+
+    def seen(name, ts, src, tty):
+        if name in users and ts > last.get(name, (0,))[0]:
+            last[name] = (ts, src, tty)
+
+    known = False
+    for path in ("/var/log/wtmp.1", "/var/log/wtmp"):
+        known = known or os.path.exists(path)
+        for typ, user, tty, src, ts in utmp_records(path)[0]:
+            if typ == 7 and user and 0 < ts <= now + 86400:
+                recent.append((ts, user, src, tty))
+                seen(user, ts, src, tty)
+    for user, usec, tty, src in _sqlite(("/var/lib/wtmpdb/wtmp.db",), "SELECT User, Login, TTY, RemoteHost FROM wtmp "
+                                        "WHERE Type = 3 ORDER BY Login DESC LIMIT 500"):
+        known = True
+        recent.append((int(usec or 0) // 1000000, user or "", src or "", tty or ""))
+        seen(user, int(usec or 0) // 1000000, src or "", tty or "")
+    try:
+        with open("/var/log/lastlog", "rb") as fh:
+            known = True
+            for name, uid in users.items():
+                fh.seek(uid * LASTLOG.size)
+                rec = fh.read(LASTLOG.size)
+                if len(rec) == LASTLOG.size:
+                    ts, tty, src = LASTLOG.unpack(rec)
+                    if 0 < ts <= now + 86400:
+                        seen(name, ts, _cstr(src), _cstr(tty))
+    except OSError:
+        pass
+    for user, ts, tty, src in _sqlite(("/var/lib/lastlog/lastlog2.db",), "SELECT Name, Time, TTY, RemoteHost FROM Lastlog2"):
+        known = True
+        seen(user, int(ts or 0), src or "", tty or "")
+    recent = sorted(set(recent), reverse=True)[:30]
+    out = {"known": known, "recent": [{"at": _iso(t), "user": u[:64], "from": s[:128], "tty": y[:32]} for t, u, s, y in recent],
+           "now": _logged_in()[:30]}
+    if os.path.exists("/var/log/btmp"):
+        since, n, src_n, user_n, cut = now - LOGIN_DAYS * 86400, 0, {}, {}, False
+        for path in ("/var/log/btmp.1", "/var/log/btmp"):
+            recs, c = utmp_records(path)
+            cut = cut or bool(c and recs and recs[0][4] > since)
+            for _t, user, _tty, src, ts in recs:
+                if since <= ts <= now + 86400:
+                    n += 1
+                    src_n[src or "local"] = src_n.get(src or "local", 0) + 1
+                    user_n[user or "?"] = user_n.get(user or "?", 0) + 1
+        top = lambda d: [[k[:128], v] for k, v in sorted(d.items(), key=lambda x: -x[1])[:5]]  # noqa: E731
+        user_n = {k: v for k, v in user_n.items() if v > 2 or k in users}   # a password typed as user name stays here
+        out["failed"] = {"days": LOGIN_DAYS, "count": n, "more": cut, "sources": len(src_n), "top_from": top(src_n), "top_user": top(user_n)}
+    return out, {k: {"at": _iso(v[0]), "from": v[1][:128], "tty": v[2][:32]} for k, v in last.items()}
+
+
+def account_facts():
+    """People's accounts (not system ones), who may use sudo, other uid 0 accounts, accounts with an empty password."""
+    uid_min, max_days = 1000, None
+    for line in _lines("/etc/login.defs"):
+        f = line.split()
+        if len(f) >= 2 and f[1].isdigit():
+            if f[0] == "UID_MIN":
+                uid_min = int(f[1])
+            elif f[0] == "PASS_MAX_DAYS":
+                max_days = int(f[1])
+    shadow = {}
+    for line in _lines("/etc/shadow"):
+        f = line.split(":")
+        if len(f) > 4:
+            pw = "empty" if f[1] == "" else "locked" if f[1][:1] in "!*" else "set"
+            if pw == "set" and (f[1].startswith("$1$") or not f[1].startswith(("$", "_"))):
+                pw = "weak"   # MD5 or DES: quickly guessed when the file leaks. Only this word is reported, never the hash
+            shadow[f[0]] = (pw, int(f[2]) if f[2].isdigit() else None, int(f[4]) if f[4].isdigit() else None)
+    groups, gids = {}, {}
+    for line in _lines("/etc/group"):
+        f = line.split(":")
+        if len(f) > 3:
+            gids[f[2]] = f[0]
+            for u in f[3].split(","):
+                if u.strip():
+                    groups.setdefault(u.strip(), set()).add(f[0])
+    sudo_users, sudo_groups, nopasswd, aliases, rules = set(), set(), [], {}, []
+    for path in ["/etc/sudoers"] + sorted(glob.glob("/etc/sudoers.d/*")):
+        if path.endswith("~") or "." in os.path.basename(path):
+            continue   # sudo skips these too
+        for line in "\n".join(_lines(path)).replace("\\\n", " ").splitlines():
+            line = re.sub(r"\s*,\s*", ",", line.split("#", 1)[0].strip())
+            if line.startswith("User_Alias"):
+                for part in line[10:].split(":"):
+                    k, _, v = part.partition("=")
+                    aliases[k.strip()] = v.strip().split(",")
+                continue
+            m = re.match(r"^(%?[^\s=]+)\s+[^=]+=(.*)$", line)
+            if m and not m.group(1).startswith(("Defaults", "Runas_Alias", "Host_Alias", "Cmnd_Alias", "Cmd_Alias")):
+                rules.append((m.group(1).split(","), "NOPASSWD" in m.group(2)))
+    for whos, nopw in rules:
+        for who in [x for w in whos for x in aliases.get(w, [w])]:
+            if who.startswith("!") or not who:
+                continue
+            (sudo_groups if who.startswith("%") else sudo_users).add(who.lstrip("%"))
+            if nopw and who not in nopasswd:
+                nopasswd.append(who)
+    users, uid0, empty, weak, noshell = [], [], [], [], ("nologin", "false", "sync", "shutdown", "halt")
+    for line in _lines("/etc/passwd"):
+        f = line.split(":")
+        if len(f) < 7 or not f[2].isdigit():
+            continue
+        name, uid, shell = f[0], int(f[2]), f[6]
+        login = os.path.basename(shell) not in noshell
+        pw, changed, expires = shadow.get(name, ("unknown", None, None))
+        if uid == 0 and name != "root":
+            uid0.append(name)
+        if pw == "empty" and login:
+            empty.append(name)
+        if pw == "weak":
+            weak.append(name)
+        if name != "root" and (uid < uid_min or uid >= 65534):
+            continue
+        mine = groups.get(name, set()) | ({gids[f[3]]} if f[3] in gids else set())
+        users.append({"name": name, "uid": uid, "comment": f[4].split(",")[0][:80], "shell": shell[:64], "login": login,
+                      "password": pw, "password_changed": _iso(changed * 86400)[:10] if changed else "",
+                      "password_max_days": expires, "sudo": name == "root" or name in sudo_users or bool(mine & sudo_groups),
+                      "docker": "docker" in mine})
+    return {"uid_min": uid_min, "pass_max_days": max_days, "users": users[:300], "user_count": len(users), "uid0": uid0,
+            "empty_password": empty, "weak_password": weak[:50], "shadow": bool(shadow), "nopasswd": nopasswd[:50]}
+
+
+def sshd_facts():
+    """Effective sshd options (sshd -T), else what sshd_config says; None when no SSH server is installed."""
+    if not (shutil.which("sshd", path=COMMAND_PATH) or os.path.exists("/etc/ssh/sshd_config")):
+        return None
+    for cmd in (["sshd", "-T"], ["sshd", "-T", "-C", "user=root,host=localhost,addr=127.0.0.1"]):
+        rc, text = _out(cmd, 15)
+        if rc == 0 and text:
+            break
+    else:
+        rows, seen = [], set()
+
+        def read(path, depth=0):
+            for line in _lines(path):
+                f = line.split("#", 1)[0].replace("=", " ", 1).split(None, 1)
+                if len(f) < 2:
+                    continue
+                if f[0].lower() == "match":
+                    return
+                if f[0].lower() == "include" and depth < 3:
+                    for pat in f[1].split():
+                        for sub in sorted(glob.glob(pat if pat.startswith("/") else "/etc/ssh/" + pat)):
+                            read(sub, depth + 1)
+                elif f[0].lower() not in seen or f[0].lower() == "port":
+                    seen.add(f[0].lower())
+                    rows.append("%s %s" % (f[0].lower(), f[1].strip().strip('"')))
+        read("/etc/ssh/sshd_config")
+        text, rc = "\n".join(rows), -1
+    out = {"source": "sshd -T" if rc == 0 else "sshd_config"}
+    for line in text.splitlines():
+        k, _, v = line.strip().partition(" ")
+        k = k.lower()
+        if k in SSHD_KEYS:
+            out[k] = (out[k] + " " + v if k in out and k in ("port", "allowusers", "allowgroups") else v)[:300]
+    return out
+
+
+def _addr(hexaddr):
+    ip, port = hexaddr.split(":")
+    raw = b"".join(struct.pack("=I", int(ip[i:i + 8], 16)) for i in range(0, len(ip), 8))
+    addr = ipaddress.ip_address(raw)
+    return (getattr(addr, "ipv4_mapped", None) or addr), int(port, 16)
+
+
+def listening_facts():
+    """TCP / UDP ports open on an address other hosts can reach: [{proto, port, addr, process}]."""
+    found, inodes = {}, {}
+    for proto, state in (("tcp", "0A"), ("tcp6", "0A"), ("udp", "07"), ("udp6", "07")):
+        for line in _lines("/proc/net/" + proto)[1:]:
+            f = line.split()
+            try:
+                if f[3] != state or int(f[2].split(":")[1], 16):   # listening, no peer
+                    continue
+                addr, port = _addr(f[1])
+            except (IndexError, ValueError):
+                continue
+            if addr.is_loopback:
+                continue
+            key = (proto[:3], port, "*" if addr.is_unspecified else str(addr))
+            found.setdefault(key, set()).add(f[9])
+    want = set().union(*found.values()) if found else set()
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            fds = os.listdir(d + "/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                t = os.readlink("%s/fd/%s" % (d, fd))
+            except OSError:
+                continue
+            if t.startswith("socket:[") and t[8:-1] in want and t[8:-1] not in inodes:
+                inodes[t[8:-1]] = (_lines(d + "/comm") or ["?"])[0]
+    out = [{"proto": p, "port": n, "addr": a, "process": ", ".join(sorted({inodes[i] for i in ino if i in inodes}))[:60]}
+           for (p, n, a), ino in sorted(found.items(), key=lambda x: (x[0][1], x[0][0], x[0][2]))]
+    return out[:200]
+
+
+def update_facts():
+    """Pending package updates as far as the package lists on this host know (nothing is downloaded or installed)."""
+    out = {"manager": "", "total": None, "security": None}
+    if shutil.which("apt-get", path=COMMAND_PATH):
+        out["manager"] = "apt"
+        rc, text = _out(["apt-get", "-s", "-q", "-o", "Debug::NoLocking=1", "dist-upgrade"], 120)
+        if rc == 0:
+            inst = [x for x in text.splitlines() if x.startswith("Inst ")]
+            out["total"], out["security"] = len(inst), sum(1 for x in inst if re.search(r"-security|Debian-Security", x))
+        times = []
+        for path in ["/var/lib/apt/periodic/update-success-stamp"] + glob.glob("/var/lib/apt/lists/*Release"):
+            try:
+                times.append(os.path.getmtime(path))
+            except OSError:
+                pass
+        out["lists_at"] = _iso(max(times)) if times else ""
+        conf = "\n".join(x for p in glob.glob("/etc/apt/apt.conf.d/*") for x in _lines(p) if not x.strip().startswith(("//", "#")))
+        val = re.findall(r'APT::Periodic::Unattended-Upgrade\s+"(\w+)"', conf)
+        out["auto"] = bool(val and val[-1] not in ("0", "")) and bool(shutil.which("unattended-upgrade", path=COMMAND_PATH))
+    else:
+        tool = next((t for t in ("dnf", "yum") if shutil.which(t, path=COMMAND_PATH)), None)
+        if tool:
+            out["manager"] = tool
+            rc, text = _out([tool, "-q", "-C", "check-update"], 120)
+            if rc in (0, 100):
+                body = text.split("\nObsoleting", 1)[0]
+                out["total"] = len(re.findall(r"^\S+\.(?:noarch|x86_64|i[3-6]86|aarch64|ppc64le|s390x)\s+\S+\s+\S+", body, re.M)) if rc == 100 else 0
+                rc2, sec = _out([tool, "-q", "-C", "updateinfo", "list", "security"], 120)
+                pk = set(re.findall(r"\s(\S+-\S+\.(?:noarch|x86_64|i[3-6]86|aarch64|ppc64le|s390x))\s*$", sec, re.M))
+                if out["total"] == 0 or (rc2 == 0 and pk):   # CentOS repositories carry no security marks: then unknown
+                    out["security"] = min(len(pk), out["total"])
+            out["auto"] = any(_out(["systemctl", "is-enabled", u], 10)[1].strip() == "enabled" for u in
+                              ("dnf-automatic.timer", "dnf-automatic-install.timer", "dnf5-automatic.timer", "yum-cron.service"))
+    return out
+
+
+def reboot_needed():
+    """'' or why this host should be rebooted."""
+    if os.path.exists("/run/reboot-required"):
+        pkgs = sorted(set(_lines("/run/reboot-required.pkgs")))
+        return "updated: " + ", ".join(pkgs)[:200] if pkgs else "an update asks for it"
+    rc, text = _out(["rpm", "-q", "--last", "kernel-core"], 20)
+    if rc != 0:
+        rc, text = _out(["rpm", "-q", "--last", "kernel"], 20)
+    if rc == 0 and text.strip():
+        newest = re.sub(r"^kernel(-core)?-", "", text.split()[0])
+        if newest != platform.release() and platform.release().rsplit(".", 1)[0] in text:
+            return "kernel %s is installed, %s is running" % (newest, platform.release())
+    return ""
+
+
+def file_facts():
+    """Mode and owner of the files that matter most."""
+    out = []
+    for path in ["/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow", "/etc/sudoers", "/etc/ssh/sshd_config", "/etc/crontab"] \
+            + sorted(glob.glob("/etc/ssh/ssh_host_*_key")):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out.append({"path": path, "mode": "%04o" % (st.st_mode & 0o7777), "uid": st.st_uid, "group": gids_name(st.st_gid)})
+    return out
+
+
+def gids_name(gid):
+    try:
+        import grp
+        return grp.getgrgid(gid).gr_name
+    except (KeyError, ImportError):
+        return str(gid)
+
+
+def writable_facts():
+    """Files and folders any user may change (o+w, not sticky folders) under WW_DIRS. Looks at modes only, stays on
+    the file system of each folder, follows no links and pauses often, so a busy server does not notice."""
+    found, n, looked, cut, end, seen = [], 0, 0, False, time.time() + WW_SECONDS, set()
+    for top in WW_DIRS:
+        real = os.path.realpath(top)
+        if not os.path.isdir(real) or any(real == s or real.startswith(s + "/") for s in seen):
+            continue
+        seen.add(real)
+        dev, stack = os.stat(real).st_dev, [real]
+        while stack and not cut:
+            d = stack.pop()
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            for name in names:
+                path = os.path.join(d, name)
+                looked += 1
+                if looked % 500 == 0:
+                    time.sleep(0.01)
+                    if looked >= WW_MAX_FILES or time.time() > end:
+                        cut = True
+                        break
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                isdir = stat.S_ISDIR(st.st_mode)
+                if (isdir or stat.S_ISREG(st.st_mode)) and st.st_mode & 0o002 and not (isdir and st.st_mode & 0o1000):
+                    n += 1
+                    if len(found) < WW_LIST:
+                        found.append(path.encode("utf-8", "replace").decode("utf-8")[:300] + ("/" if isdir else ""))
+                if isdir and st.st_dev == dev:
+                    stack.append(path)
+    return {"count": n, "list": found, "looked": looked, "cut": cut}
+
+
+def ipv6_facts():
+    """Public IPv6 addresses and whether ip6tables stops new connections (Baak Songjom rules are IPv4 only)."""
+    pub = []
+    for line in _lines("/proc/net/if_inet6"):
+        f = line.split()
+        if len(f) >= 6 and f[3] == "00" and f[5] != "lo":
+            a = ipaddress.ip_address(bytes(bytearray(int(f[0][i:i + 2], 16) for i in range(0, 32, 2))))
+            if a.is_global:
+                pub.append(str(a))
+    out = {"public": pub[:10]}
+    if pub:
+        rc, text = _out(["ip6tables", "-S"], 20)
+        if rc == 0:
+            out["filtered"] = bool(re.search(r"^-P INPUT DROP", text, re.M) or re.search(CATCHALL_RE.pattern, text, re.M))
+            if not out["filtered"]:   # nftables / firewalld: only tables that see IPv6 count
+                fam, chain_in = "", False
+                for line in _out(["nft", "list", "ruleset"], 20)[1].splitlines():
+                    if line.startswith("table "):
+                        fam, chain_in = line.split()[1], False
+                    elif line.strip().startswith("chain "):
+                        chain_in = False
+                    if "hook input" in line:
+                        chain_in = True
+                    if fam in ("inet", "ip6") and chain_in and (
+                            "policy drop" in line or re.match(r"^\s*(counter packets \d+ bytes \d+ )?(drop|reject)\b", line)):
+                        out["filtered"] = True
+    return out
+
+
+def security_facts(updates=None):
+    """Everything for the portal's hardening report. A part that fails is left out; it never stops the others."""
+    out = {"v": 1, "at": now_iso(), "kernel": platform.release()}
+
+    def part(key, fn):
+        try:
+            out[key] = fn()
+        except Exception as exc:  # noqa: BLE001 - an odd host must not stop the agent
+            log.warning("security facts: %s failed: %r", key, exc)
+            out.setdefault("failed_parts", []).append(key)
+
+    rel = {}
+    for line in _lines("/etc/os-release"):
+        k, eq, v = line.partition("=")
+        if eq and k in ("ID", "VERSION_ID", "PRETTY_NAME", "ID_LIKE", "NAME"):
+            rel[k.lower()] = v.strip().strip('"')
+    if not rel:   # CentOS 6
+        rel = {"pretty_name": (_lines("/etc/redhat-release") or [""])[0]}
+        m = re.search(r"release (\d+)", rel["pretty_name"])
+        if m:
+            rel.update(id="centos", version_id=m.group(1))
+    out["os"] = rel
+    part("accounts", account_facts)
+
+    def logins():
+        users = {u["name"]: u["uid"] for u in (out.get("accounts") or {}).get("users", [])}
+        res, last = login_facts(users)
+        for u in (out.get("accounts") or {}).get("users", []):
+            u["last_login"] = last.get(u["name"])
+        return res
+    part("logins", logins)
+    part("sshd", sshd_facts)
+    part("listening", listening_facts)
+    part("files", file_facts)
+    part("writable", writable_facts)
+    part("ipv6", ipv6_facts)
+    part("reboot", reboot_needed)
+    out["updates"] = updates
+    out["sysctl"] = {k: v[0].strip() for k in SYSCTLS for v in [_lines("/proc/sys/" + k.replace(".", "/"))] if v}
+    procs = {(_lines(p) or [""])[0] for p in glob.glob("/proc/[0-9]*/comm")}
+    out["procs"] = [p for p in WATCHED_PROCS if p in procs]
+
+    def mac():
+        if os.path.exists("/sys/fs/selinux/enforce"):
+            return {"selinux": "enforcing" if (_lines("/sys/fs/selinux/enforce") or ["0"])[0].strip() == "1" else "permissive"}
+        if (_lines("/sys/module/apparmor/parameters/enabled") or ["N"])[0].strip() == "Y":
+            return {"apparmor": "on"}
+        return {}
+    part("mac", mac)
+
+    def timesync():
+        rc, text = _out(["timedatectl"], 15)
+        m = re.search(r"(?:NTP|System clock) synchronized:\s*(yes|no)", text)
+        return m.group(1) if rc == 0 and m else ""
+    part("timesync", timesync)
+    return out
 
 
 def iptables_version():
@@ -1243,6 +1740,8 @@ class Agent:
         self.cmd_lock = threading.Lock()
         self.cmd_results = []      # finished pushed commands, sent with the next sync
         self.cmd_running = set()
+        self.security = None       # 1.23.0: collected facts, sent with the next sync (cmd_lock)
+        self.security_busy = False
         if self.state.get("portal_ips"):
             PORTAL["cached_ips"] = list(self.state["portal_ips"])
         if conf["url"].startswith("https"):
@@ -1698,6 +2197,32 @@ class Agent:
                 self.cmd_running.discard(cid)
         threading.Thread(target=work, name="cmd-%d" % cid, daemon=True).start()
 
+    def collect_security(self):
+        """1.23.0: a hardening report asked (want_security): collect the facts in a thread (package data can take a
+        minute; the rule watch goes on). The portal asks at every sync until it has them, so ask-while-busy is ignored."""
+        with self.cmd_lock:
+            if self.security_busy or self.security is not None:
+                return
+            self.security_busy = True
+
+        def work():
+            facts = {"v": 1, "at": now_iso(), "error": "refused: allow_security is false in %s" % CONF_FILE}
+            try:
+                if self.conf.get("allow_security") is not False:
+                    log.info("collecting security facts for a hardening report")
+                    try:
+                        updates = update_facts()
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("security facts: updates failed: %r", exc)
+                        updates = None
+                    facts = security_facts(updates)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("security facts failed")
+                facts["error"] = "could not collect: %s" % exc
+            with self.cmd_lock:
+                self.security, self.security_busy = facts, False
+        threading.Thread(target=work, name="security", daemon=True).start()
+
     def sync(self, st, timeout=30):
         events = list(self.state["events"])
         payload = {"agent_version": VERSION, "hostname": socket.getfqdn(), "os": os_info(),
@@ -1722,13 +2247,17 @@ class Agent:
                     payload["diag"][name] = "# could not run %s: %s" % (name, exc)
         with self.cmd_lock:
             results, self.cmd_results = self.cmd_results, []
+            facts, self.security = self.security, None
         if results:
             payload["command_results"] = results
+        if facts is not None:
+            payload["security"] = facts
         try:
             resp = self.post("/api/agent/sync", payload, timeout=timeout)
         except Exception:
             with self.cmd_lock:
                 self.cmd_results = results + self.cmd_results   # send them again next time
+                self.security = self.security or facts
             raise
         for item in resp.get("run_commands") or []:
             if isinstance(item, dict):
@@ -1749,6 +2278,8 @@ class Agent:
         self.upgrade_info = resp.get("agent")
         if isinstance(resp.get("settings"), dict):
             self.settings.update({k: v for k, v in resp["settings"].items() if k in DEFAULT_SETTINGS})
+        if resp.get("want_security"):
+            self.collect_security()
         if isinstance(resp.get("geo"), dict):
             self.geo_sync(resp["geo"])
         if isinstance(resp.get("portal"), dict):
@@ -1877,7 +2408,7 @@ class Agent:
                     urgent = any(e.get("type") in URGENT_EVENTS or e.get("severity") == "critical"
                                  for e in self.state["events"])
                     with self.cmd_lock:
-                        urgent = urgent or bool(self.cmd_results)   # a pushed command finished: send its output now
+                        urgent = urgent or bool(self.cmd_results) or self.security is not None   # finished: send it now
                     if (urgent and backoff == 0) or time.time() - self.last_sync >= poll:
                         again = self.sync(st)
                         backoff = 0
@@ -1940,6 +2471,7 @@ def main():
     e.add_argument("--insecure", action="store_true", help="do not verify the portal TLS certificate")
     sub.add_parser("run")
     sub.add_parser("status")
+    sub.add_parser("security")
     sub.add_parser("version")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -1956,6 +2488,8 @@ def main():
         st.pop("norm")
         st["state"] = {k: v for k, v in read_json(STATE_FILE, {}).items() if k not in ("events", "desired")}
         print(json.dumps(st, indent=2, default=str))
+    elif args.cmd == "security":
+        print(json.dumps(security_facts(update_facts()), indent=1))
     elif args.cmd == "run":
         conf = read_json(CONF_FILE, None)
         if not conf or not conf.get("agent_id"):

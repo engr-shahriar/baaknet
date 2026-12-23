@@ -242,7 +242,7 @@ CATEGORIES: list[Cat] = [
            module="ruddho"),
     RowCat("script_runs", "Preset script runs", "the list of runs; same age as their output", Field("keep_host_commands_days", "days"),
            ScriptRun, ScriptRun.created_at, lambda db: [ScriptRun.finished_at.is_not(None)], module="ruddho"),
-    RowCat("host_reports", "Host reports (CSV)", "the CSV files for download again", Field("keep_host_reports_days", "days"),
+    RowCat("host_reports", "Host and hardening reports (CSV)", "the CSV files for download again", Field("keep_host_reports_days", "days"),
            HostReport, HostReport.created_at, lambda db: [HostReport.status != "queued"], module="ruddho"),
     RowCat("change_requests", "Decided firewall change requests", "approved, rejected, cancelled", Field("keep_change_requests_days", "days"),
            ChangeRequest, func.coalesce(ChangeRequest.decided_at, ChangeRequest.updated_at),

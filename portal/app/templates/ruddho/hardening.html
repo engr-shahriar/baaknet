@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 mb-0"><i class="bi bi-clipboard2-check"></i> Hardening report</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-arrow-left"></i> Target hosts</a>
+</div>
+<p class="text-secondary small mb-3">The agents look at the hosts you pick (they only read, nothing is changed) and the portal emails you the result as CSV
+files, usually within 2 minutes. You can also read it here{% if keep_days %} for {{ keep_days }} days{% endif %}.</p>
+{% if old %}<div class="alert alert-warning small py-2">These hosts need agent {{ need_version }} (agents upgrade themselves); until then their report only has the firewall
+and operating system checks: {% for h in old[:30] %}<a href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if old|length > 30 %} and {{ old|length - 30 }} more{% endif %}</div>{% endif %}
+
+<form method="post" action="/ruddho/hardening" id="hardForm">{{ csrf_field() }}
+<div class="row g-3">
+<div class="col-xl-6">
+  {% include "ruddho/_report_hosts.html" %}
+</div>
+<div class="col-xl-6">
+  <div class="card mb-3"><div class="card-header"><i class="bi bi-list-check"></i> 2. What to report</div><div class="card-body" id="hardParts">
+    {% for k, p in parts.items() %}<div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="part_{{ k }}" id="part_{{ k }}" value="1" {% if k in chosen %}checked{% endif %}>
+      <label class="form-check-label" for="part_{{ k }}"><b>{{ p[0] }}</b><div class="text-secondary small">{{ p[2] }}</div></label></div>{% endfor %}
+    <div class="form-check border-top pt-2"><input class="form-check-input" type="checkbox" name="only_warn" id="only_warn" value="1" {% if only_warn %}checked{% endif %}>
+      <label class="form-check-label small" for="only_warn">Hardening checks: leave out what passed</label></div>
+  </div></div>
+  <div class="card mb-3"><div class="card-header"><i class="bi bi-envelope"></i> 3. Send to</div><div class="card-body">
+    <input name="emails" class="form-control" value="{{ emails }}" required placeholder="you@company.com, noc@company.com" id="hardEmails">
+    <div class="form-text">One or more email addresses, comma between. The report names accounts and weak points of your servers: send it only to people who need it.</div>
+    <button class="btn btn-baak mt-3" id="hardSubmit"><i class="bi bi-send"></i> Check and email</button>
+  </div></div>
+</div>
+</div>
+</form>
+
+<div class="card"><div class="card-header"><i class="bi bi-clock-history"></i> Recent reports</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="hardRecent">
+<thead><tr><th>#</th><th>Requested</th><th>By</th><th>Hosts</th><th>Status</th><th>Findings</th><th>Sent to</th><th></th></tr></thead><tbody>
+{% for r in reports %}
+<tr id="r{{ r.id }}"><td>{{ r.id }}</td><td class="text-nowrap small">{{ r.created_at|ts }}</td><td class="small">{{ r.created_by }}</td>
+  <td class="small">{{ r.scope_text }}<div class="text-secondary">{{ r.statuses.replace(',', ', ') }}</div></td>
+  <td>{% if r.status == 'done' %}<span class="badge text-bg-success">{{ r.host_count }} host(s)</span>{% elif r.status == 'failed' %}<span class="badge text-bg-danger" title="{{ r.error }}">failed</span>{% else %}<span class="badge text-bg-secondary">checking the hosts…</span>{% endif %}</td>
+  <td class="small">{{ r.summary }}<div class="text-secondary">{{ part_names(r)|join(', ') }}</div></td>
+  <td class="small">{{ r.emails.replace(',', ', ') }}</td>
+  <td class="text-end text-nowrap">{% if r.status == 'done' %}<a class="btn btn-primary btn-sm" href="/ruddho/hardening/{{ r.id }}"><i class="bi bi-eye"></i> Open</a>
+    {% for p in part_keys(r) %}<a class="btn btn-outline-primary btn-sm" href="/ruddho/hardening/{{ r.id }}/{{ p }}.csv" title="{{ parts[p][0] }} (CSV)"><i class="bi bi-download"></i> {{ p }}</a> {% endfor %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="text-secondary small">No report yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

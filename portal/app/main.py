@@ -80,6 +80,7 @@ if "ruddho" in config.installed_modules:
         {"section": "ruddho", "label": "Whitelist policies", "url": "/ruddho/profiles", "perm_any": ["ruddho.profiles.view", "ruddho.scoped"], "icon": "shield-check"},
         {"section": "ruddho", "label": "Firewall events", "url": "/ruddho/events", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "bell"},
         {"section": "ruddho", "label": "Host report", "url": "/ruddho/reports", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "file-earmark-spreadsheet"},
+        {"section": "ruddho", "label": "Hardening report", "url": "/ruddho/hardening", "perm_any": ["ruddho.hosts.view", "ruddho.scoped"], "icon": "clipboard2-check"},
         {"section": "ruddho", "label": "Approvals", "url": "/ruddho/approvals", "perm_any": ["ruddho.approver"], "icon": "check2-square"},
         {"section": "ruddho", "label": "Preset scripts", "url": "/ruddho/scripts", "perm_any": ["ruddho.scripts.manage", "ruddho.scripts.run"], "icon": "file-earmark-play"},
         {"section": "ruddho", "label": "Global baseline", "url": "/ruddho/baseline", "perm_any": ["ruddho.baseline.global", "ruddho.hosts.view", "ruddho.baseline.override"], "icon": "bricks"},

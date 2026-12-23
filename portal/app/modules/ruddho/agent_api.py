@@ -191,6 +191,20 @@ def diag_pending(host: Host) -> list[str]:
     return [n for n, at in wanted.items() if n in DIAG_NAMES and (n not in have or have[n].get("at", "") < at)]
 
 
+SECURITY_AGENT_MIN = (1, 23, 0)   # security facts for the hardening report (3.53.0)
+SECURITY_PICKUP_MINUTES = 30      # a host that did not answer by then is not asked any more
+
+
+def agent_supports_security(host: Host) -> bool:
+    return bool(host.agent_version) and version_tuple(host.agent_version) >= SECURITY_AGENT_MIN
+
+
+def security_pending(host: Host) -> bool:
+    at = host.security_wanted_at
+    return bool(at and agent_supports_security(host) and (host.security_at is None or host.security_at < at)
+                and utcnow() - at < dt.timedelta(minutes=SECURITY_PICKUP_MINUTES))
+
+
 COMMAND_AGENT_MIN = (1, 12, 0)    # Run command on the host page (3.10.0)
 COMMAND_PICKUP_MINUTES = 10       # a command the agent did not pick up by then is dropped (never runs late)
 COMMAND_MAX_TIMEOUT = 600
@@ -297,6 +311,11 @@ async def sync(request: Request, db: Session = Depends(get_db)):
             if name in DIAG_NAMES and isinstance(text, str):
                 have[name] = {"text": text[:500_000], "at": utcnow().isoformat()}
         host.diag_json = json.dumps(have)
+    if isinstance(data.get("security"), dict):   # 3.53.0: too big = not stored (never cut JSON)
+        text = json.dumps(data["security"])
+        if len(text) > 2_000_000:
+            text = json.dumps({"error": "the answer was too big"})
+        host.security_json, host.security_at = text, utcnow()
     for res in (data.get("command_results") or [])[:50]:
         if not isinstance(res, dict):
             continue
@@ -346,6 +365,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     want = diag_pending(host)
     if want:
         resp["want_diag"] = want
+    if security_pending(host):
+        resp["want_security"] = True
     cmds = _commands_for_agent(db, host)
     if cmds:
         resp["run_commands"] = cmds
