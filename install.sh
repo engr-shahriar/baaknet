@@ -518,6 +518,10 @@ fi
 
 APP_VERSION="$(sed -n 's/^ *self.version = "\(.*\)"/\1/p' "$SRC_DIR/portal/app/config.py" | head -1)"
 set_env BAAKNET_VERSION "${APP_VERSION:-1.0.0}"   # also the image tag: docker compose images shows it
+# 3.51.0: numbers set in the portal under Settings -> Storage & retention (written by the portal, so digits only)
+conf_num() { local v; v="$(sed -n "s/^$1=\([0-9]\{1,6\}\)\$/\1/p" "$INSTALL_DIR/backups/retention.conf" 2>/dev/null | head -1 || true)"; echo "${v:-$2}"; }
+set_env BAAKNET_LOG_MAX_SIZE "$(conf_num DOCKER_LOG_MAX_MB 10)m"   # container logs: size of one file ...
+set_env BAAKNET_LOG_FILES "$(conf_num DOCKER_LOG_FILES 5)"         # ... and files per container
 set_env BAAKNET_MODULES "$MODULES"
 if [ -n "${MODULES_INITIAL+x}" ]; then set_env BAAKNET_MODULES_INITIAL "${MODULES_INITIAL:-none}"; fi
 if [ -n "${WINBOX_INITIAL:-}" ]; then set_env BAAKNET_WINBOX_INITIAL "$WINBOX_INITIAL"; fi
@@ -559,6 +563,25 @@ for i in $(seq 1 60); do
   [ "$i" = 60 ] && { docker compose ps; docker compose logs --tail=80; die "Portal did not become healthy in 3 minutes"; }
   sleep 3
 done
+
+step "Removing old installer logs and portal images"
+KEEP_LOGS="$(conf_num INSTALL_LOGS_KEEP 10)" KEEP_IMAGES="$(conf_num IMAGE_VERSIONS_KEEP 2)" REMOVED=0
+if [ "$KEEP_LOGS" -gt 0 ]; then
+  while IFS= read -r f; do rm -f -- "$REAL_HOME/$f" && REMOVED=$((REMOVED + 1)); done < <(
+    find "$REAL_HOME" -maxdepth 1 -type f -name 'baaknet-installation-*.log' -printf '%f\n' 2>/dev/null \
+      | grep -E '^baaknet-installation-[0-9]{8}-[0-9]{6}\.log$' | sort -r | tail -n +$((KEEP_LOGS + 1)) || true)
+fi
+ok "installer logs: $REMOVED removed (keep $([ "$KEEP_LOGS" -gt 0 ] && echo "$KEEP_LOGS" || echo all))"
+REMOVED=0
+if [ "$KEEP_IMAGES" -gt 0 ]; then
+  for repo in baaknet/portal baaknet/winbox-gw; do   # only this product's images, never the running version
+    for tag in $(docker image ls "$repo" --format '{{.Tag}}' 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+                   | grep -vxF "${APP_VERSION:-1.0.0}" | sort -rV | tail -n +"$KEEP_IMAGES" || true); do
+      if docker image rm "$repo:$tag" >/dev/null 2>&1; then REMOVED=$((REMOVED + 1)); fi   # no -f: one in use stays
+    done
+  done
+fi
+ok "old portal images: $REMOVED removed (keep $([ "$KEEP_IMAGES" -gt 0 ] && echo "$KEEP_IMAGES versions" || echo all))"
 
 if [ "$WINBOX" = "true" ]; then
   step "WinBox gateway (downloads WinBox for Linux from mikrotik.com on first start)"

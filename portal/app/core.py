@@ -77,6 +77,35 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sutra_log_keep_days": "90",         # delete session logs older than N days (0 = keep)
     "sutra_log_keep_count": "2000",      # keep at most N session logs, oldest deleted first (0 = no limit)
     "sutra_session_alert": "10",         # email session admins when one user has N+ sessions open at once (0 = off)
+    "sutra_log_keep_mb": "5120",         # 3.51.0: all session logs together at most N MB, oldest deleted first (0 = no limit)
+    # 3.51.0 storage retention (retention.py, Settings -> Storage & retention): days / newest files to keep, 0 = forever
+    "retention_enabled": "true",         # the daily clean-up; off = nothing is deleted
+    "retention_time": "03:30",           # portal time zone
+    "keep_audit_days": "365",
+    "keep_notifications_days": "90",
+    "keep_outbox_sent_days": "30",
+    "keep_outbox_failed_days": "90",
+    "keep_restore_backups": "10",        # safety copies made before a restore
+    "keep_manual_backups": "0",
+    "keep_events_info_days": "90",
+    "keep_events_alert_days": "365",
+    "keep_host_commands_days": "90",
+    "keep_host_reports_days": "30",
+    "keep_change_requests_days": "365",
+    "keep_sutra_sessions_days": "365",
+    "keep_boraddo_requests_days": "0",
+    "keep_shutro_history_days": "0",
+    "keep_shutro_files_days": "0",       # files on finished tasks, days after completion
+    "db_compact": "monthly",             # off | weekly | monthly: give freed table space back to the disk (OPTIMIZE TABLE)
+    "db_compact_min_mb": "100",          # only tables with at least this much unused space
+    # used by install.sh / backup.sh on the server (backups/retention.conf)
+    "keep_server_backups": "0",          # 0 = the number given to backup.sh (--keep, default 14)
+    "keep_install_logs": "10",
+    "keep_image_versions": "2",
+    "docker_log_max_mb": "10",
+    "docker_log_files": "5",
+    "retention_request": "", "retention_running": "", "retention_history": "[]",   # internal
+    "retention_last_slot": "", "retention_last_compact": "",                       # internal
     # Hosts shared by Baak Songjom and Baakkalap (hostsync.py)
     "host_sync": "names",                # off | names (same IP = same name) | full (names + add missing hosts both ways)
     "host_sync_names": "{}",             # internal: last synced name per IP

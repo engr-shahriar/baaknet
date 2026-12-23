@@ -1,0 +1,33 @@
+{% from "_subject_picker.html" import subject_picker %}
+{% set sev_cls = {'critical': 'danger', 'warning': 'warning', 'approval': 'primary', 'info': 'info', 'success': 'success'} %}
+<div class="card mb-3" id="notifyRules"><div class="card-header"><i class="bi bi-bell"></i> Notification rules <span class="small text-secondary">who gets which host notifications, by severity and host / host group</span></div>
+<div class="card-body small text-secondary pb-0">Each rule adds people to Baak Songjom host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
+  They come on top of <i>Extra notification emails</i> and the <code>alerts.receive</code> switches above (turn those off to rely on the rules only). A person matched by several rules gets one notification.</div>
+<div class="table-responsive"><table data-columns="admin-notify-rules" data-sortable class="table table-sm mb-0 align-middle mt-2">
+<thead><tr><th>Who</th><th>Severities</th><th>Hosts</th><th>Channel</th><th></th></tr></thead><tbody>
+{% for r in rules %}<tr class="{{ '' if r.enabled else 'opacity-50' }}">
+  <td><span class="badge bg-body-secondary text-body border">{{ {'role': 'Role', 'group': 'User group', 'email': 'User', 'domain': 'Domain'}.get(r.subject_kind, r.subject_kind) }}</span> {{ r.subject_value }}</td>
+  <td>{% for x in r.severities.split(',') %}<span class="badge text-bg-{{ sev_cls.get(x, 'secondary') }}">{{ x }}</span> {% endfor %}</td>
+  <td class="small">{% if r.host_scope == 'groups' %}groups: {% for i in r.ids('group_ids') %}{{ host_groups[i].name if i in host_groups else '#' ~ i ~ ' (deleted)' }}{{ ', ' if not loop.last }}{% endfor %}
+    {% elif r.host_scope == 'hosts' %}hosts: {% for i in r.ids('host_ids') %}{{ hosts_by_id[i].name if i in hosts_by_id else '#' ~ i ~ ' (deleted)' }}{{ ', ' if not loop.last }}{% endfor %}{% else %}all hosts{% endif %}</td>
+  <td>{{ channels[r.channel] }}</td>
+  <td class="text-end text-nowrap"><form method="post" action="/admin/settings/notify-rules" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ r.id }}">
+    <button name="action" value="toggle" class="btn btn-sm btn-outline-secondary">{{ 'Pause' if r.enabled else 'Resume' }}</button>
+    <button name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this rule?')"><i class="bi bi-trash"></i></button></form></td></tr>
+{% else %}<tr><td colspan="5" class="text-secondary small p-3">No rule yet.</td></tr>{% endfor %}
+</tbody></table></div>
+<form method="post" action="/admin/settings/notify-rules" class="card-body border-top row g-2 align-items-start">{{ csrf_field() }}
+  <div class="col-lg-3"><label class="form-label small mb-1">Who</label>{{ subject_picker() }}</div>
+  <div class="col-lg-3"><label class="form-label small mb-1">Severities</label><div class="d-flex flex-wrap gap-2">{% for x in rule_sevs %}
+    <label class="form-check-label small"><input type="checkbox" class="form-check-input" name="severities[]" value="{{ x }}" {% if x in ['critical', 'warning'] %}checked{% endif %}> <span class="badge text-bg-{{ sev_cls[x] }}">{{ x }}</span></label>{% endfor %}</div></div>
+  <div class="col-lg-4"><label class="form-label small mb-1">Hosts</label>
+    <select name="host_scope" class="form-select form-select-sm mb-1" id="ruleScope"><option value="all">All hosts</option>{% if host_groups %}<option value="groups">Hosts in these host groups…</option>{% endif %}{% if hosts_by_id %}<option value="hosts">These hosts…</option>{% endif %}</select>
+    <div class="apply-list border rounded d-none" id="ruleGroups" style="max-height:10em">{% for g in host_groups.values() %}<label class="apply-item d-flex gap-2 px-2 py-1 border-bottom small" data-name="{{ g.name|lower }}"><input type="checkbox" class="form-check-input" name="group_ids[]" value="{{ g.id }}">{{ g.name }}</label>{% endfor %}</div>
+    <div class="d-none" id="ruleHostsBox"><input class="form-control form-control-sm mb-1" placeholder="filter..." data-filter="#ruleHosts">
+    <div class="apply-list border rounded" id="ruleHosts" style="max-height:10em">{% for h in hosts_by_id.values() %}<label class="apply-item d-flex gap-2 px-2 py-1 border-bottom small" data-name="{{ (h.name ~ ' ' ~ h.ip)|lower }}"><input type="checkbox" class="form-check-input" name="host_ids[]" value="{{ h.id }}">{{ h.name }} <code>{{ h.ip }}</code></label>{% endfor %}</div></div></div>
+  <div class="col-lg-2"><label class="form-label small mb-1">Channel</label><select name="channel" class="form-select form-select-sm mb-2">{% for k, v in channels.items() %}<option value="{{ k }}" {% if k == 'both' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+    <button class="btn btn-baak btn-sm w-100"><i class="bi bi-plus-lg"></i> Add rule</button></div>
+</form></div>
+<script>(function () { const s = document.getElementById('ruleScope'); if (!s) return;
+  const f = () => { document.getElementById('ruleGroups').classList.toggle('d-none', s.value !== 'groups'); document.getElementById('ruleHostsBox').classList.toggle('d-none', s.value !== 'hosts'); };
+  s.addEventListener('change', f); f(); })();</script>

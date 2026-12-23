@@ -1,0 +1,25 @@
+<div class="card mb-3" id="certificate"><div class="card-header"><i class="bi bi-shield-lock"></i> HTTPS certificate <span class="small text-secondary">install your own (e.g. a company wildcard) without the shell</span></div>
+<div class="card-body small">
+{% if not tls.https %}<div class="text-secondary">This portal runs without HTTPS (<code>BAAKNET_TLS_MODE=http</code>), so there is no certificate here.</div>
+{% else %}
+{% set ci = tls.info %}
+{% if ci.error %}<div class="text-danger mb-2">{{ ci.error }}</div>{% else %}
+<div class="mb-2"><b>In use now:</b> {{ ci.subject }} <span class="text-secondary">for {{ ci.names|join(', ') or '-' }}</span><br>
+  issued by {{ ci.issuer }}{% if ci.self_signed %} <span class="badge text-bg-warning">self-signed: browsers warn</span>{% else %} <span class="badge text-bg-success">trusted CA</span>{% endif %},
+  valid until {{ ci.not_after.strftime('%Y-%m-%d') }} <span class="badge {{ 'text-bg-danger' if ci.days_left < 15 else 'text-bg-secondary' }}">{{ ci.days_left }} days left</span>
+  {% if not ci.covers_portal %}<span class="badge text-bg-danger">does not cover {{ tls.host }}</span>{% endif %}</div>{% endif %}
+{% if user.is_superadmin %}
+{% if not tls.can_write %}<div class="alert alert-warning py-2">The portal cannot write to its certificate folder yet. Run <code>sudo ./install.sh</code> once from the new release folder (it makes the folder writable for the portal and lets the web server reload certificates by itself), then come back here.</div>{% endif %}
+<form method="post" action="/admin/settings/certificate" enctype="multipart/form-data" class="row g-2">{{ csrf_field() }}
+  <div class="col-md-6"><label class="form-label mb-0">Certificate file(s) <span class="text-secondary">(PEM: <code>.pem</code>, <code>.crt</code>; select several with Ctrl; a fullchain file alone is enough)</span></label>
+    <input type="file" name="certs" multiple class="form-control form-control-sm" accept=".pem,.crt,.cer,.txt" required></div>
+  <div class="col-md-6"><label class="form-label mb-0">Private key file <span class="text-secondary">(PEM, no password; e.g. <code>*_private_key.txt</code>)</span></label>
+    <input type="file" name="key" class="form-control form-control-sm" accept=".pem,.key,.txt" required></div>
+  <div class="col-12 text-secondary">The portal checks that the key belongs to the certificate, that it is not expired, whether it covers <code>{{ tls.host or 'this address' }}</code>, and puts the intermediate certificates behind it in the right order. Nothing leaves this server and the key is never shown again. The web server reloads the certificate within about 30 seconds; open sessions are not cut. Agents must reach the portal by a name the certificate covers (a wildcard does not cover an IP address): agents that use an IP address go offline until they are pointed to the name. Keep a Let's Encrypt renewal cron job off when you use your own certificate.</div>
+  <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="force" id="certForce"><label class="form-check-label" for="certForce">Install even if it does not verify against the public root certificates (company / private CA only: all agents and browsers must trust that CA, otherwise the agents go offline)</label></div></div>
+  <div class="col-12"><button class="btn btn-baak btn-sm" {% if not tls.can_write %}disabled{% endif %}><i class="bi bi-upload"></i> Install certificate</button>
+    {% if tls.backup %}<button class="btn btn-outline-secondary btn-sm ms-2" name="action" value="revert" formnovalidate onclick="return confirm('Go back to the previous certificate?')"><i class="bi bi-arrow-counterclockwise"></i> Back to the previous certificate</button>{% endif %}</div>
+</form>
+{% else %}<div class="text-warning-emphasis">Only a superadmin can change the certificate.</div>{% endif %}
+{% endif %}
+</div></div>

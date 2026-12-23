@@ -6,7 +6,7 @@
 </div>
 <p class="text-secondary small mb-3">Pick the hosts and the information you want. The portal makes a CSV file (one host per line,
 one column per item you tick) and emails it to the addresses below within a minute. Values are what each agent reported at its
-last sync. You can also download it here for {{ keep_days }} days.</p>
+last sync. You can also download it here{% if keep_days %} for {{ keep_days }} days{% endif %}.</p>
 
 <form method="post" action="/ruddho/reports" id="reportForm">{{ csrf_field() }}
 <div class="row g-3">

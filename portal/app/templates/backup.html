@@ -29,7 +29,7 @@ For a complete server backup (database dump + <code>.env</code> + certificates) 
 </form></div></div>
 
 <div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-hdd"></i> Backups stored on the server</span><span class="small text-secondary"><code>/opt/baaknet/backups</code></span></div>
-<div class="card-body small py-2">Automatic backup every <b>{{ auto_hours or 0 }}</b> h (0 = off), keeping {{ auto_keep }}; last: {{ auto_last or 'never' }}. Change it in <a href="/admin/settings">Settings → Agent monitoring</a>.
+<div class="card-body small py-2">Automatic backup every <b>{{ auto_hours or 0 }}</b> h (0 = off), keeping {{ auto_keep }}; last: {{ auto_last or 'never' }}. Change it in <a href="/admin/settings/backups">Settings → Backups</a>.
 {% if not dir_ok %}<div class="text-danger mt-1">{{ backup_dir }} is not writable: run <code>sudo ./install.sh</code> again (it creates <code>/opt/baaknet/backups</code> owned by uid 10001).</div>{% endif %}</div>
 <div class="table-responsive"><table class="table table-sm mb-0 align-middle"><tbody>
 {% for f in files %}<tr><td class="small"><code>{{ f.name }}</code></td><td class="small text-nowrap">{{ f.mtime|ts }}</td><td class="small text-nowrap">{{ '%.1f'|format(f.size / 1024) }} KB</td>

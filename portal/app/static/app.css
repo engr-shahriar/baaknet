@@ -365,3 +365,16 @@ pre { white-space: pre-wrap; word-break: break-all; }
   .kb-shot img { max-height: none; }
   .kb-mark, .kb-mark b { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* settings pages (3.51.0) */
+.set-group { font-size: .8rem; font-weight: 600; color: var(--bs-secondary-color); margin: 1rem .6rem .25rem; }
+.set-mod { font-size: .85rem; font-weight: 600; margin: .5rem .6rem .1rem; color: var(--mod); }
+.set-link { display: block; padding: .35rem .6rem; border-radius: .4rem; color: var(--bs-body-color); text-decoration: none; font-size: .92rem; }
+.set-link:hover { background: var(--bs-secondary-bg); }
+.set-link.active { background: var(--baak); color: #fff; }
+.set-link i, .set-mod i { display: inline-block; width: 1.3rem; }
+.set-sub { margin-left: 1.3rem; }
+.set-num { width: 11rem; }
+.set-num + .set-num { margin-top: .25rem; }
+.set-keep .table-group th { background: var(--bs-tertiary-bg); color: var(--mod, inherit); }
+[id^="s-"], [id^="cat-"], #delivery, #notifyRules, #history { scroll-margin-top: 72px; }

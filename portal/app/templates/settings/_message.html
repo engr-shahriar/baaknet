@@ -1,0 +1,18 @@
+<div class="card mb-3" id="sendMessage"><div class="card-header"><i class="bi bi-megaphone"></i> Send a message <span class="small text-secondary">to users, user groups or roles, as a bell notification, an email or both</span></div>
+<form method="post" action="/admin/settings/message" class="card-body row g-2">{{ csrf_field() }}
+  <div class="col-lg-4"><label class="form-label small mb-1">To <span class="text-secondary">(Ctrl+click for several)</span></label>
+    <select name="to[]" class="form-select form-select-sm" multiple size="9" required>
+      {% if msg_choices.roles %}<optgroup label="Roles">{% for r in msg_choices.roles %}<option value="role:{{ r.name }}">Role: {{ r.name }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if msg_choices.groups %}<optgroup label="User groups">{% for g in msg_choices.groups %}<option value="group:{{ g.name }}">User group: {{ g.name }} ({{ g.members|length }})</option>{% endfor %}</optgroup>{% endif %}
+      <optgroup label="Users">{% for u in msg_choices.users %}<option value="email:{{ u.email }}">{{ u.name or u.email }}{% if u.name and u.name != u.email %} · {{ u.email }}{% endif %}</option>{% endfor %}</optgroup>
+    </select></div>
+  <div class="col-lg-8 row g-2 m-0 p-0">
+    <div class="col-md-8"><label class="form-label small mb-1">Title</label><input name="title" class="form-control form-control-sm" required maxlength="200" placeholder="e.g. Maintenance tonight 23:00"></div>
+    <div class="col-md-2"><label class="form-label small mb-1">Severity</label><select name="severity" class="form-select form-select-sm">{% for x in rule_sevs %}<option value="{{ x }}" {% if x == 'info' %}selected{% endif %}>{{ x }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label small mb-1">Send as</label><select name="channel" class="form-select form-select-sm">{% for k, v in channels.items() %}<option value="{{ k }}" {% if k == 'both' %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="col-12"><label class="form-label small mb-1">Text</label><textarea name="body" rows="4" class="form-control form-control-sm" maxlength="20000"></textarea></div>
+    <div class="col-md-8"><input name="link" class="form-control form-control-sm" maxlength="255" placeholder="optional link, e.g. /ruddho/hosts/12 or https://…"></div>
+    <div class="col-md-4"><button class="btn btn-baak btn-sm w-100" onclick="return confirm('Send this message now?')"><i class="bi bi-send"></i> Send</button></div>
+    <div class="col-12 form-text">Goes to every active user who matches (a role also reaches users who get it through a user group). Your name is added at the end. Logged in the audit log.</div>
+  </div>
+</form></div>

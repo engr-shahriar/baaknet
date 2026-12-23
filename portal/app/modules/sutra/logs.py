@@ -1,5 +1,5 @@
 """Session log files: <host>-<YYYYmmdd-HHMMSS>.log (time in the portal time zone, e.g. UTC+6),
-one per SSH session, rotated by age and count (Settings)."""
+one per SSH / Telnet session; old ones are deleted by retention.py (age, count, total size)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -47,19 +47,3 @@ def plain_text(raw: bytes) -> bytes:
             break
         out = new
     return out.replace(b"\x07", b"")
-
-
-def rotate(keep_days: int, keep_count: int) -> int:
-    """Delete logs older than keep_days (0 = no age limit) and beyond the newest keep_count (0 = no limit)."""
-    d = log_dir()
-    files = sorted((os.path.join(d, f) for f in os.listdir(d) if NAME_RE.match(f)), key=os.path.getmtime, reverse=True)
-    cutoff = dt.datetime.now().timestamp() - keep_days * 86400 if keep_days > 0 else None
-    removed = 0
-    for i, f in enumerate(files):
-        if (keep_count > 0 and i >= keep_count) or (cutoff is not None and os.path.getmtime(f) < cutoff):
-            try:
-                os.remove(f)
-                removed += 1
-            except OSError:
-                pass
-    return removed

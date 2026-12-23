@@ -1,5 +1,5 @@
 """Knowledge base: Getting started and Administration (common to every module)."""
-from .model import SOP, Shot, check, click, fill, goto, js, select, wait
+from .model import SOP, Shot, check, click, fill, goto, js, select
 
 DEMO_PW = "DemoPass12345"   # password of the demo users the capture tool creates on a TEST portal
 
@@ -212,45 +212,44 @@ SOPS = [
 
     SOP("admin", "email-settings", "Set up email (SMTP) and send a test",
         "The portal sends alerts, approval requests and task emails through your mail server. Set it once here.",
-        perms=["settings.manage"], pages=["/admin/settings"],
+        perms=["settings.manage"], pages=["/admin/settings/email"],
         need=["Your mail server name and port, and (if it needs one) its user name and password. Ask your mail administrator."],
         steps=[
-            Shot("/admin/settings", do=[fill("input[name=smtp_host]", "mx.example.com"), fill("input[name=smtp_port]", "25"),
+            Shot("/admin/settings/email", do=[fill("input[name=smtp_host]", "mx.example.com"), fill("input[name=smtp_port]", "25"),
                                         fill("input[name=smtp_from]", "Baak SHOILI <shoili@example.com>")],
                  marks={1: "nav:/admin/settings", 2: "input[name=smtp_host]", 3: "input[name=smtp_port]", 4: "select[name=smtp_tls]",
                         5: ["input[name=smtp_user]", "input[name=smtp_password]"], 6: "input[name=smtp_from]"}),
-            "Open **Administration → Settings** and scroll down to the **SMTP** box.",
+            "Open **Administration → Settings** and click **Email (SMTP)** in the list.",
             "Type the **SMTP host** (your mail server).",
             "Type the **SMTP port**: usually 25, 587 (STARTTLS) or 465 (SSL/TLS).",
             "Pick the **Connection security** your mail server uses.",
             "If the server needs a login, type its **username** and **password**. Leave both empty if it does not.",
             "Type the **From** address people will see, e.g. `Baak SHOILI <shoili@company.com>`.",
-            Shot(None, marks={7: "form[action='/admin/settings'] button.btn-baak", 8: "form[action='/admin/settings/test-email'] button"},
+            Shot(None, marks={7: "#settingsForm button.btn-baak", 8: "form[action='/admin/settings/test-email'] button"},
                  do=[js("document.querySelector('form[action=\"/admin/settings/test-email\"]').scrollIntoView({block:'center'})")]),
-            "Scroll to the end of the settings form and click **Save settings**.",
+            "Click **Save settings**.",
             "In **Email delivery**, click **Send test email**. It goes to the alert recipients shown below the button.",
         ],
         result="The test email arrives, and the **Email delivery** table shows it as *sent*.",
         tips=["*Relay access denied*: your mail server does not accept mail from the portal's IP address. Ask the mail administrator to allow it, or use a user name and password.",
-              "Each module can have its own From address and subject prefix in the box **Email per module**."]),
+              "Each module can have its own From address and subject prefix on its own settings page, e.g. **Settings → Baak Songjom → Alerts & emails**. The table **Sender per module** shows them all."]),
 
     SOP("admin", "twofa", "Turn on two-step verification at login",
         "Force every password / Google sign-in to confirm a one-time code emailed to the user. It is on by "
         "default and needs email (SMTP) to work.",
-        perms=["settings.manage"], pages=["/admin/settings"], level="advanced",
+        perms=["settings.manage"], pages=["/admin/settings/security"], level="advanced",
         need=["Email (SMTP) set up and tested first — see *Set up email (SMTP) and send a test*. With no SMTP the "
               "portal cannot send codes, so two-step verification stays off until you configure it."],
         steps=[
-            Shot("/admin/settings", do=[js("var e=document.querySelector(\"input[name=twofa_enabled]\");"
-                 "if(e)e.closest('.card,section,fieldset,div').scrollIntoView({block:'center'})")],
+            Shot("/admin/settings/security",
                  marks={1: "nav:/admin/settings", 2: "input[name=twofa_enabled]",
-                        3: "input[name=twofa_code_minutes]", 4: "input[name=twofa_remember_days]"}),
-            "Open **Administration → Settings** and find the **Login** section.",
+                        3: "input[name=twofa_code_minutes]", 4: "input[name=twofa_remember_days]", 5: "#settingsForm button.btn-baak"}),
+            "Open **Administration → Settings** and click **Sign-in & security**.",
             "Keep **Force an email verification code …** ticked (it is on by default).",
             "Set **A sign-in code stays valid for** (minutes) — 10 is a good default.",
             "Set **Remember this device … (days)** — how long a trusted browser may skip the code. Use **0** to never "
             "offer *Remember this device*.",
-            "Click **Save settings** at the bottom. From now on everyone gets a code by email after their password "
+            "Click **Save settings**. From now on everyone gets a code by email after their password "
             "or Google sign-in.",
         ],
         result="Users see an *Enter your sign-in code* page after the first factor. They can see and revoke their "
@@ -262,15 +261,14 @@ SOPS = [
 
     SOP("admin", "send-message", "Send a message to users",
         "Tell a role, a user group or some people something (e.g. *maintenance tonight*), as a bell notification, an email or both.",
-        perms=["settings.manage"], pages=["/admin/settings"],
+        perms=["settings.manage"], pages=["/admin/settings/message"],
         steps=[
-            Shot("/admin/settings#sendMessage", do=[js("document.getElementById('sendMessage').scrollIntoView()"),
-                                                     js("(() => { const s = document.querySelector('select[name=\"to[]\"]'); [...s.options].forEach(o => o.selected = /Network Operator/.test(o.text)); })()"),
+            Shot("/admin/settings/message", do=[js("(() => { const s = document.querySelector('select[name=\"to[]\"]'); [...s.options].forEach(o => o.selected = /Network Operator/.test(o.text)); })()"),
                                                      fill("#sendMessage input[name=title]", "Maintenance tonight 23:00"),
                                                      fill("#sendMessage textarea[name=body]", "The portal will be unavailable for 15 minutes.")],
                  marks={1: "select[name='to[]']", 2: "#sendMessage input[name=title]", 3: ["#sendMessage select[name=severity]", "#sendMessage select[name=channel]"],
                         4: "#sendMessage textarea[name=body]", 5: "#sendMessage button.btn-baak"}),
-            "Open **Administration → Settings**, box **Send a message**. In **To**, pick roles, groups or people (Ctrl+click for several).",
+            "Open **Administration → Settings → Send a message**. In **To**, pick roles, groups or people (Ctrl+click for several).",
             "Type a short **Title**.",
             "Pick the **Severity** (colour in the bell) and **Send as**: bell, email or both.",
             "Type the message **Text**.",
@@ -280,15 +278,39 @@ SOPS = [
 
     SOP("admin", "modules", "Switch a module on or off",
         "Turn a whole module (Baak Songjom, Baakkalap, Baak Boraddo, Baak Shutro) on or off without reinstalling.",
-        perms=["settings.manage"], pages=["/admin/settings"], level="advanced",
+        perms=["settings.manage"], pages=["/admin/settings/modules"], level="advanced",
         steps=[
-            Shot("/admin/settings#modules", do=[js("document.getElementById('modules').scrollIntoView()")],
+            Shot("/admin/settings/modules",
                  marks={1: "#modules .form-switch", 2: "#modules button.btn-baak"}),
-            "Open **Administration → Settings**, box **Modules**. Move the switch of a module **on** or **off**.",
+            "Open **Administration → Settings → Modules on / off**. Move the switch of a module **on** or **off**.",
             "Click **Save modules**.",
         ],
         result="The module's menu appears or disappears for everyone. Its data is kept while it is off.",
         tips=["Baak Songjom agents keep their rules and keep reporting even while the module is off."]),
+
+    SOP("admin", "storage", "Set how long data is kept and free storage",
+        "Logs, emails, events, backups and history are cleaned up every night. See what takes space, choose how long each "
+        "kind of data is kept, and check what would be deleted before you save.",
+        perms=["settings.manage"], pages=["/admin/settings/storage"], level="advanced",
+        steps=[
+            Shot("/admin/settings/storage", marks={1: "nav:/admin/settings", 2: "main .row.g-3.mb-3",
+                                                   3: "#s-retention_time", 4: "#s-keep_audit_days"},
+                 do=[fill("#s-keep_audit_days", "180")]),
+            "Open **Administration → Settings** and click **Storage & retention**.",
+            "The boxes at the top show the free disk space and the size of the database, the backups and the session logs.",
+            "Choose the **time** of the daily clean-up, when few people work in the portal.",
+            "In the table, type how long to **keep** each kind of data. **0** keeps it forever. The last column shows what the next clean-up removes.",
+            Shot(None, marks={5: "#previewBtn", 6: "#storageForm button.btn-baak", 7: "#history .btn-outline-danger"},
+                 do=[js("document.getElementById('history').scrollIntoView({block:'center'})")]),
+            "Click **Preview without saving** to see how much would go with your numbers. Nothing is deleted.",
+            "Click **Save settings**. The next daily clean-up uses the new numbers.",
+            "Need space now? Click **Clean up now** and confirm. Deleted data cannot be brought back, so make a backup first if you may need it.",
+        ],
+        result="**Last clean-ups** lists what was removed, when and by whom. The audit log has it too.",
+        tips=["The database files do not shrink when rows are deleted; the space is used again for new data. **Compact database now** gives it back to the disk.",
+              "Emails still waiting to be sent, open requests, open tasks and running session logs are never deleted.",
+              "How many files a task update may carry is set in **Baak Shutro → Emails & schedules**."],
+        related=["admin/backup", "admin/audit"]),
 
     SOP("admin", "backup", "Make a backup and restore it",
         "Download everything (settings, users, hosts, policies, numbers, tasks) to a file, or save it on the server.",
@@ -306,7 +328,7 @@ SOPS = [
             "To restore: in **Restore**, choose the backup file (or one stored on the server).",
             "Click **Restore** and confirm. Read the summary that follows.",
         ],
-        tips=["Automatic backups: **Settings → Backups** (every N hours).",
+        tips=["Automatic backups: **Settings → Backups** (every N hours). How many are kept: **Settings → Storage & retention**.",
               "For a whole-server backup (database + certificates) use `sudo /opt/baaknet/backup.sh` on the server."]),
 
     SOP("admin", "audit", "Find who did what (audit log)",
@@ -317,5 +339,6 @@ SOPS = [
             "Open **Administration → Audit log**.",
             "Type a word in the search box (a user, a host, a policy, a number) to narrow the list.",
         ],
-        tips=["Times are in the portal time zone (Settings → Notifications → Time zone)."]),
+        tips=["Times are in the portal time zone (Settings → General).",
+              "Old entries are removed after a year, or the time set in **Settings → Storage & retention**."]),
 ]

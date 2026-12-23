@@ -1,4 +1,4 @@
-"""Background worker: sends queued emails and marks silent hosts offline."""
+"""Background worker: queued emails, offline hosts, automatic backups, schedules and the storage clean-up (retention.py)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -86,35 +86,6 @@ def auto_backup(db) -> None:
         log.info("automatic backup %s written (%d old removed)", name, removed)
     else:
         log.warning("automatic backup failed: %s is not writable", bk.BACKUP_DIR)
-
-
-_last_rotate = 0.0
-
-
-def rotate_sutra_logs(db) -> None:
-    """Baakkalap: delete old SSH session logs (Settings: keep days / keep count), once an hour."""
-    global _last_rotate
-    if time.time() - _last_rotate < 3600:
-        return
-    _last_rotate = time.time()
-    from .modules.sutra import logs as sutra_logs
-    n = sutra_logs.rotate(get_int(db, "sutra_log_keep_days", 90), get_int(db, "sutra_log_keep_count", 2000))
-    if n:
-        log.info("rotated %d old Baakkalap session log(s)", n)
-
-
-def prune_notifications(db) -> None:
-    """Bell: drop notifications older than 90 days (hourly together with log rotation)."""
-    import datetime as dt
-
-    from sqlalchemy import delete
-
-    from .models import Notification, utcnow
-    db.execute(delete(Notification).where(Notification.created_at < utcnow() - dt.timedelta(days=90)))
-    db.commit()
-
-
-_last_prune = 0.0
 
 
 def generate_pools(db) -> None:
@@ -211,8 +182,6 @@ def main() -> None:
                     refresh_due(db)
                     from .modules.ruddho.reports import run_reports   # 3.43.0: host report CSV by email
                     run_reports(db)
-                if "sutra" in config.modules:
-                    rotate_sutra_logs(db)
                 if "boraddo" in config.modules:
                     generate_pools(db)
                     from .modules.boraddo.apisync import run_due
@@ -228,10 +197,8 @@ def main() -> None:
                     host_sync(db)
                 check_server(db)
                 auto_backup(db)
-                global _last_prune
-                if time.time() - _last_prune > 3600:
-                    _last_prune = time.time()
-                    prune_notifications(db)
+                from .retention import tick   # 3.51.0: daily clean-up of old data (its own thread)
+                tick(db)
                 n = process_outbox(db)
                 if n:
                     log.info("sent %d email(s)", n)

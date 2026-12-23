@@ -41,7 +41,7 @@ SOPS = [
         ],
         result="The host is in the list. People with access can open it from **Console**.",
         tips=["Import many hosts at once with **Import** (CSV). Export first to get the right columns.",
-              "With *Settings → Hosts: one host list*, a host added in Baak Songjom can appear here automatically."],
+              "With *Settings → Baakkalap → Shared host list*, a host added in Baak Songjom can appear here automatically."],
         related=["ssh-session", "access"]),
 
     SOP("sutra", "save-credential", "Save your login (credential) privately",
@@ -105,7 +105,7 @@ SOPS = [
             "Use the buttons on top to **upload** a file from your computer, make a **new folder** or **refresh**.",
             "Click a file's **download** button to save it on your computer. Click a column title to sort by name, size or time.",
         ],
-        tips=["The biggest file size is set by the administrator (Settings → Baakkalap)."],
+        tips=["The biggest file size is set by the administrator (Settings → Baakkalap → Sessions & emails)."],
         related=["ssh-session"]),
 
     SOP("sutra", "other-protocols", "Open Windows (RDP), VNC, WinBox or Telnet",
@@ -126,7 +126,7 @@ SOPS = [
         tips=["**Ctrl+Alt+Del** and the clipboard are in the bottom bar.",
               "**Telnet is not encrypted**: the password crosses the network in clear text. Use it only where SSH is not possible. "
               "User name and password are optional for Telnet; empty, you type them in the terminal.",
-              "WinBox must be switched on by an administrator (Settings → Modules)."],
+              "WinBox must be switched on by an administrator (Settings → Modules on / off)."],
         related=["ssh-session"]),
 
     SOP("sutra", "terminate", "See and end other people's sessions",
@@ -138,7 +138,7 @@ SOPS = [
             "The top box of **Sessions & logs** lists every **active session** with user, host, protocol, start time and idle time.",
             "Click **Terminate** and confirm to disconnect that session right away.",
         ],
-        tips=["Sessions end by themselves after the idle timeout (Settings → Baakkalap, default 15 minutes)."]),
+        tips=["Sessions end by themselves after the idle timeout (Settings → Baakkalap → Sessions & emails, default 15 minutes)."]),
 
     SOP("sutra", "session-logs", "Find and download session logs",
         "Read what was typed and shown in a logged SSH session, and download logs as a ZIP.",

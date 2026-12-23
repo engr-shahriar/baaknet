@@ -1,0 +1,42 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<input class="form-control mb-3" id="setFind" type="search" placeholder="Find a setting, e.g. SMTP, retention, 2FA, idle timeout" aria-label="Find a setting" autofocus>
+<div id="setAll">
+{% for g in menu %}{% for part in g.parts %}
+<section class="set-sec mb-4{{ ' mod-' ~ part.mod if part.mod }}">
+  <h2 class="h6 mb-2">{% if part.head %}<i class="bi bi-{{ part.head.icon }}"></i> {{ part.head.title }}{% else %}{{ g.title }}{% endif %} <span class="text-secondary fw-normal small">{{ part.head.subtitle if part.head else g.sub }}</span></h2>
+  <div class="list-group">
+  {% for p in part.pages %}
+    <div class="list-group-item set-item" data-words="{{ (p.title ~ ' ' ~ p.about ~ ' ' ~ p.words ~ ' ' ~ (part.head.title if part.head else ''))|lower }}">
+      <a class="fw-semibold text-decoration-none" href="/admin/settings/{{ p.slug }}"><i class="bi bi-{{ p.icon }}"></i> {{ p.title }}</a> <span class="text-secondary small">{{ p.about }}</span>
+      <ul class="list-unstyled small mb-0 mt-1 set-hits" hidden>
+        {% for key, label, kind in p.fields %}<li data-words="{{ (label ~ ' ' ~ key)|lower }}"><a href="/admin/settings/{{ p.slug }}#s-{{ key }}">{{ label }}</a></li>{% endfor %}
+        {% if p.slug == 'storage' %}{% for label in storage_labels %}<li data-words="{{ label|lower }}"><a href="/admin/settings/storage">{{ label }}</a></li>{% endfor %}{% endif %}
+      </ul>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endfor %}{% endfor %}
+<p class="text-secondary" id="setNone" hidden>No setting matches. Try another word.</p>
+</div>
+<script>
+(function () {
+  const old = {{ old_anchors|tojson }}, to = old[location.hash.slice(1)];   // links from before 3.51.0
+  if (to) { location.replace('/admin/settings/' + to); return; }
+  const box = document.getElementById('setFind');
+  box.addEventListener('input', () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean), hit = t => words.every(w => t.includes(w));
+    let any = false;
+    document.querySelectorAll('.set-item').forEach(it => {
+      let n = 0;
+      it.querySelectorAll('.set-hits li').forEach(li => { const on = words.length > 0 && hit(li.dataset.words); li.hidden = !on; n += on; });
+      it.querySelector('.set-hits').hidden = !n;
+      it.hidden = !(n || hit(it.dataset.words)); any = any || !it.hidden;
+    });
+    document.querySelectorAll('.set-sec').forEach(s => { s.hidden = !s.querySelector('.set-item:not([hidden])'); });
+    document.getElementById('setNone').hidden = any;
+  });
+})();
+</script>
+{% endblock %}

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import app_api, auth, backup_routes, core_routes, twofa
+from . import app_api, auth, backup_routes, core_routes, settings_routes, twofa
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
@@ -27,6 +27,7 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 
 app.include_router(auth.router)
 app.include_router(core_routes.router)
+app.include_router(settings_routes.router)   # 3.51.0: Administration -> Settings, one page per topic
 app.include_router(backup_routes.router)
 app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
 app.include_router(twofa.router)    # 3.49.0: forced email 2FA + remembered devices
@@ -40,7 +41,7 @@ def _gate(key: str):
     def module_on() -> None:
         if key not in config.modules:
             raise PermissionDenied("This module is switched off. A superadmin can switch it on under "
-                                   "Administration → Settings → Modules.")
+                                   "Administration → Settings → Modules on / off.")
     return [Depends(module_on)]
 
 # ---- Module 1: Baak Songjom (installed when BAAKNET_MODULES contains "ruddho")

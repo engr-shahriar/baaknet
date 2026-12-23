@@ -675,6 +675,7 @@ def sessions_page(request: Request, q: str = "", user: User = Depends(current_us
         "live": live, "history": history, "manage": manage, "logs_all": logs_all, "q": q,
         "now": dt.datetime.now().timestamp(), "idle": get_int(db, "sutra_idle_minutes", 15),
         "keep_days": get_int(db, "sutra_log_keep_days", 90), "keep_count": get_int(db, "sutra_log_keep_count", 2000),
+        "keep_mb": get_int(db, "sutra_log_keep_mb", 5120), "keep_on": get_bool(db, "retention_enabled"),
         "log_exists": {s.log_file: bool(logs.path_of(s.log_file)) for s in history if s.log_file},
         "many": _many(live, get_int(db, "sutra_session_alert", 10)) if manage else [],
         "mem": {x.id: _session_mem(x) for x in live},
@@ -835,13 +836,8 @@ async def log_delete(name: str, request: Request, user: User = Depends(require("
     return back("/sutra/sessions")
 
 
-def rotate_logs(db: Session) -> int:
-    """Worker: delete old session logs (Settings: keep days / keep count)."""
-    return logs.rotate(get_int(db, "sutra_log_keep_days", 90), get_int(db, "sutra_log_keep_count", 2000))
-
-
 def user_can_use_cred(user: User, c: SutraCredential) -> bool:  # documented helper: owner only, no exceptions
     return c.owner_id == user.id
 
 
-__all__ = ["router", "rotate_logs", "subject_matches_user", "config"]
+__all__ = ["router", "subject_matches_user", "config"]

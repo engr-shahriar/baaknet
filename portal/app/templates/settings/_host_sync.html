@@ -1,0 +1,5 @@
+<div class="card mb-3"><div class="card-body">
+<div class="small text-body-secondary">Matched by the IP address (Baakkalap hosts with a DNS name are not matched). The first sync gives both modules Baak Songjom's name.
+    With <i>full</i>, a Baak Songjom host appears in Baakkalap as an SSH host (port 22), and a Baakkalap host appears in Baak Songjom waiting for its agent (<i>Generate enrollment command</i> on its page). Deleting a host is never synced. The worker syncs every 20 seconds.
+    {% if sync_skipped %}<div class="alert alert-warning py-1 px-2 mt-2 mb-0"><b>Not synced:</b><ul class="mb-0">{% for x in sync_skipped %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}</div>
+</div></div>

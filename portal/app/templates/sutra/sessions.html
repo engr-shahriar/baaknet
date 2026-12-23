@@ -2,7 +2,7 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-activity"></i> Sessions &amp; logs</h1>
-  <span class="small text-secondary">Idle timeout {{ idle }} min · logs kept {{ keep_days }} days, at most {{ keep_count }} files</span>
+  <span class="small text-secondary">Idle timeout {{ idle }} min · {% if keep_on %}logs kept {{ keep_days ~ ' days' if keep_days else 'without an age limit' }}{% if keep_count %}, at most {{ '{:,}'.format(keep_count) }} files{% endif %}{% if keep_mb %}, {{ '{:,}'.format(keep_mb) }} MB together{% endif %}{% else %}logs are kept (automatic clean-up is off){% endif %}</span>
 </div>
 
 {% for u, n in many %}<div class="alert alert-warning py-2"><i class="bi bi-exclamation-triangle"></i> <b>{{ u }}</b> has <b>{{ n }}</b> sessions open at once (alert limit in Settings → Baakkalap). The session administrators were emailed.</div>{% endfor %}

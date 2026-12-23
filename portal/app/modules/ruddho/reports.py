@@ -6,7 +6,7 @@
 
 The worker (worker.py -> run_reports) builds the CSV from what the portal already knows (agent status of the last
 sync, baseline, applied policies, ...), stores it in br_host_reports.csv_text, emails it as an attachment to the
-given addresses and rings the requester's bell. Reports older than REPORT_KEEP_DAYS are deleted.
+given addresses and rings the requester's bell. Old reports are deleted by retention.py (keep_host_reports_days).
 To add a column: add one entry to COLUMNS (key, label, group, function(host, ctx) -> text).
 """
 from __future__ import annotations
@@ -19,9 +19,10 @@ import re
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...core import get_int
 from ...db import get_db
 from ...models import Host, HostEvent, HostGroup, HostReport, User, utcnow
 from ...web import PermissionDenied, current_user, flash, form_data, render
@@ -30,7 +31,6 @@ from .access import Access
 from .routes import back, log
 
 router = APIRouter(prefix="/ruddho")
-REPORT_KEEP_DAYS = 30
 STATUSES = ("online", "offline", "pending")
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 
@@ -216,7 +216,7 @@ def build_csv(db: Session, rep: HostReport) -> tuple[str, int]:
 
 
 def run_reports(db: Session) -> None:
-    """Worker: build and email queued reports; delete old ones."""
+    """Worker: build and email queued reports."""
     from ...config import config
     from ...core import notify, queue_email
     for rep in db.scalars(select(HostReport).where(HostReport.status == "queued").order_by(HostReport.id).limit(5)).all():
@@ -242,8 +242,6 @@ def run_reports(db: Session) -> None:
             notify(db, [rep.created_by], "warning", f"Host report #{rep.id} failed", str(exc)[:500], "/ruddho/reports",
                    module="ruddho")
         db.commit()
-    db.execute(delete(HostReport).where(HostReport.created_at < utcnow() - dt.timedelta(days=REPORT_KEEP_DAYS)))
-    db.commit()
 
 
 # ------------------------------------------------------------------ pages
@@ -275,7 +273,7 @@ def reports_page(request: Request, user: User = Depends(current_user), db: Sessi
         "hosts": hosts, "groups": groups, "counts": counts, "col_groups": column_groups(), "reports": reports,
         "chosen": json.loads(last.columns_json) if last else DEFAULT_COLUMNS,
         "emails": last.emails.replace(",", ", ") if last and last.emails else user.email,
-        "default_cols": DEFAULT_COLUMNS, "keep_days": REPORT_KEEP_DAYS,
+        "default_cols": DEFAULT_COLUMNS, "keep_days": get_int(db, "keep_host_reports_days", 30),
         "col_names": lambda r: [COL[k][0] for k in json.loads(r.columns_json or "[]") if k in COL]})
 
 

@@ -1,0 +1,86 @@
+{% extends "settings/_layout.html" %}
+{% macro num(f) %}<div class="input-group input-group-sm flex-nowrap set-num"><input class="form-control" type="number" name="{{ f.key }}" id="s-{{ f.key }}" min="{{ 0 if f.zero else f.minimum }}" max="{{ f.maximum }}" value="{{ values[f.key] }}" aria-label="Keep, {{ f.unit }}"><span class="input-group-text">{{ f.unit }}</span></div>{% endmacro %}
+{% block settings %}
+{% set busy = job.running or job.request %}
+{% if busy %}<div class="alert alert-info py-2" id="jobNote"><span class="spinner-border spinner-border-sm"></span>
+  {% if job.running %}{{ 'Compacting' if job.running.kind == 'compact' else 'Clean-up' }} running: {{ job.running.step }}{% else %}Waiting for the worker (up to 20 seconds){% endif %}. <a href="/admin/settings/storage">Reload</a></div>{% endif %}
+
+<div class="row g-3 mb-3">
+  {% if disk %}<div class="col-sm-6 col-lg-3"><div class="border rounded p-3 h-100"><div class="small text-secondary">Server disk (/opt/baaknet)</div>
+    <div class="fs-5 fw-semibold">{{ human(disk.free) }} free</div>
+    <div class="progress my-1" style="height:.4rem" role="progressbar" aria-label="Disk used" aria-valuenow="{{ disk.pct }}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar {{ 'bg-danger' if disk.pct >= 90 else 'bg-warning' if disk.pct >= 80 else 'bg-success' }}" style="width:{{ disk.pct }}%"></div></div>
+    <div class="small text-secondary">{{ disk.pct }}% of {{ human(disk.total) }} used</div></div></div>{% endif %}
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-3 h-100"><div class="small text-secondary">Database</div>
+    <div class="fs-5 fw-semibold">{{ human(db_bytes) if n_tables else 'not measured' }}</div><div class="small text-secondary">{% if n_tables %}{{ human(db_free) }} of it unused, reusable{% else %}only on MariaDB{% endif %}</div></div></div>
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-3 h-100"><div class="small text-secondary">Portal backups</div><div class="fs-5 fw-semibold">{{ human(backups_bytes) }}</div><div class="small text-secondary">/opt/baaknet/backups</div></div></div>
+  {% if 'sutra' in config.modules %}<div class="col-sm-6 col-lg-3"><div class="border rounded p-3 h-100"><div class="small text-secondary">Session logs</div><div class="fs-5 fw-semibold">{{ human(logs_bytes) }}</div><div class="small text-secondary">/opt/baaknet/sutra-logs</div></div></div>{% endif %}
+</div>
+
+<form method="post" action="/admin/settings/storage" id="storageForm">{{ csrf_field() }}
+<div class="card mb-3"><div class="card-body row g-3 align-items-end">
+  <div class="col-md-8"><div class="form-check form-switch"><input type="hidden" name="has_retention_enabled" value="1"><input class="form-check-input" type="checkbox" role="switch" name="retention_enabled" id="s-retention_enabled" {% if enabled %}checked{% endif %}>
+    <label class="form-check-label" for="s-retention_enabled">Clean up automatically every day</label></div>
+    <div class="form-text">Off: nothing is deleted by itself, except automatic backups beyond their number.</div></div>
+  <div class="col-md-4"><label class="form-label small" for="s-retention_time">Time (portal time zone)</label><input class="form-control" type="time" name="retention_time" id="s-retention_time" value="{{ time }}" required></div>
+</div></div>
+
+<div class="card mb-3"><div class="card-header d-flex flex-wrap gap-2 align-items-center"><span class="me-auto">What is kept, and for how long</span><span class="small text-secondary" id="previewNote" role="status">0 = keep forever</span></div>
+<div class="table-responsive"><table class="table align-middle mb-0 set-keep" id="keepTable">
+<thead><tr><th>Data</th><th class="text-end">Stored now</th><th>Keep</th><th class="text-end">Next clean-up removes</th></tr></thead>
+{% for g in groups %}<tbody class="{{ 'mod-' ~ g.key if g.key != 'admin' }}"><tr class="table-group"><th colspan="4" scope="colgroup"><i class="bi bi-{{ g.icon }}"></i> {{ g.title }}</th></tr>
+{% set seen = namespace(keys=[]) %}
+{% for x in g['items'] %}<tr id="cat-{{ x.c.key }}"><td><div class="fw-semibold">{{ x.c.title }}</div><div class="small text-secondary">{{ x.c.what }}{% if x.c.note %}<br>{{ x.c.note }}{% endif %}</div></td>
+  <td class="text-end text-nowrap">{{ '{:,}'.format(x.use.n) }}{% if x.use.bytes is not none and x.use.n %}<div class="small text-secondary">{{ 'about ' if x.use.approx }}{{ human(x.use.bytes) }}</div>{% endif %}{% if x.use.oldest %}<div class="small text-secondary">since {{ (x.use.oldest|ts(True))[:10] }}</div>{% endif %}</td>
+  <td>{% for f in x.c.fields %}{% if f.key in seen.keys %}<span class="small text-secondary">same as above</span>{% else %}{{ num(f) }}{% set seen.keys = seen.keys + [f.key] %}{% endif %}{% endfor %}</td>
+  <td class="text-end text-nowrap" data-old="{{ x.c.key }}">{% if x.old.n %}<b>{{ '{:,}'.format(x.old.n) }}</b>{% if x.old.bytes %}<div class="small text-secondary">{{ human(x.old.bytes) }}</div>{% endif %}{% else %}<span class="text-secondary">nothing</span>{% endif %}</td></tr>
+{% endfor %}</tbody>{% endfor %}
+</table></div></div>
+
+<div class="card mb-3" id="database"><div class="card-header">Database file size</div><div class="card-body">
+  <p class="small">Deleting rows does not make the database files smaller: MariaDB keeps the space and uses it for new rows, so the files stop growing. Compacting rebuilds a table without the empty space and gives it back to the disk. The portal keeps working meanwhile; a table is skipped when the disk has no room for its temporary copy.</p>
+  <div class="row g-3 align-items-end"><div class="col-md-5"><label class="form-label small" for="s-db_compact">Compact after the daily clean-up</label>
+    <select class="form-select" name="db_compact" id="s-db_compact">{% for k, t in compact_choices.items() %}<option value="{{ k }}" {% if k == compact %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+  <div class="col-md-5"><label class="form-label small" for="s-{{ compact_field.key }}">Only tables with at least this much unused space</label>{{ num(compact_field) }}</div></div>
+  {% if tables %}<details class="mt-3"><summary class="small">Largest tables ({{ tables|length }} of {{ n_tables }})</summary><table class="table table-sm small mb-0 mt-2"><thead><tr><th>Table</th><th class="text-end">Rows (about)</th><th class="text-end">Data and indexes</th><th class="text-end">Unused</th></tr></thead><tbody>
+  {% for t in tables %}<tr><td><code>{{ t.name }}</code></td><td class="text-end">{{ '{:,}'.format(t.rows) }}</td><td class="text-end">{{ human(t.bytes) }}</td><td class="text-end">{{ human(t.free) }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
+</div></div>
+
+<div class="card mb-3" id="host"><div class="card-header">Outside the portal, on the server</div><div class="card-body pb-1"><p class="small mb-0">The portal cannot touch these files. <code>install.sh</code> and <code>backup.sh</code> read these numbers the next time they run.</p></div>
+<div class="table-responsive"><table class="table align-middle mb-0 set-keep"><thead><tr><th>Data</th><th>Keep</th></tr></thead><tbody>
+{% for f, name, label, what in host_fields %}<tr><td><div class="fw-semibold">{{ label }}</div><div class="small text-secondary">{{ what }}</div></td><td>{{ num(f) }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<div class="d-flex flex-wrap gap-2 mb-4"><button class="btn btn-baak">Save settings</button>
+  <button type="button" class="btn btn-outline-primary" id="previewBtn">Preview without saving</button></div>
+</form>
+
+<div class="card mb-3" id="history"><div class="card-header d-flex flex-wrap gap-2 align-items-center"><span class="me-auto">Last clean-ups</span>
+  <form method="post" action="/admin/settings/storage/run" onsubmit="return confirm('Delete everything past the saved limits now? This cannot be undone.')">{{ csrf_field() }}<input type="hidden" name="kind" value="clean"><button class="btn btn-outline-danger btn-sm" {% if busy %}disabled{% endif %}>Clean up now</button></form>
+  <form method="post" action="/admin/settings/storage/run" onsubmit="return confirm('Compact every table with 10 MB or more unused space now?')">{{ csrf_field() }}<input type="hidden" name="kind" value="compact"><button class="btn btn-outline-secondary btn-sm" {% if busy or not n_tables %}disabled{% endif %}>Compact database now</button></form></div>
+{% if history %}<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>When</th><th>By</th><th>Result</th></tr></thead><tbody>
+{% for h in history %}<tr><td class="small text-nowrap">{{ h.at|ts(True) }}</td><td class="small">{{ h.by }}</td><td class="small">{{ h.text }}{% for e in h.errors %}<div class="text-danger">{{ e }}</div>{% endfor %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<div class="card-body small text-secondary">None yet. The first one runs at the next daily time.</div>{% endif %}</div>
+<script>
+(function () {
+  const form = document.getElementById('storageForm'), note = document.getElementById('previewNote'), btn = document.getElementById('previewBtn');
+  btn.addEventListener('click', async () => {
+    if (!form.reportValidity()) return;
+    btn.disabled = true; note.textContent = 'Counting…';
+    try {
+      const r = await fetch('/admin/settings/storage/preview', {method: 'POST', body: new FormData(form)});
+      if (!r.ok || r.redirected) throw new Error(r.status);
+      const d = await r.json(); let total = 0;
+      document.querySelectorAll('[data-old]').forEach(td => {
+        const x = d[td.dataset.old]; if (!x) return;
+        total += x.n; td.textContent = '';
+        const b = document.createElement(x.n ? 'b' : 'span'); b.textContent = x.n ? x.n.toLocaleString('en') : 'nothing'; if (!x.n) b.className = 'text-secondary'; td.append(b);
+        if (x.size) { const s = document.createElement('div'); s.className = 'small text-secondary'; s.textContent = x.size; td.append(s); }
+      });
+      note.textContent = 'Preview: ' + (total ? total.toLocaleString('en') + ' items would go' : 'nothing would go') + ' with the numbers typed here. Not saved.';
+      document.getElementById('keepTable').closest('.card').scrollIntoView({block: 'start'});
+    } catch (e) { note.textContent = 'The preview failed. Reload the page and try again.'; }
+    btn.disabled = false;
+  });
+})();
+</script>
+{% endblock %}

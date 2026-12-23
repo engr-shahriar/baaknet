@@ -1,0 +1,26 @@
+{% extends "base.html" %}{# 3.51.0: every settings page: menu on the left (a drop-down on phones), page on the right. Structure: settings_routes.PAGES #}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">{% if page %}<a href="/admin/settings" class="text-decoration-none">Settings</a> <span class="text-secondary">/</span>
+    {% if page.parent %}{{ module_info[page.parent].title }} <span class="text-secondary">/</span> {% endif %}{{ page.title }}{% else %}Settings{% endif %}</h1>
+</div>
+<div class="row g-3">
+  <div class="col-12 d-xl-none"><select class="form-select" id="setJump" aria-label="Settings page">
+    <option value="/admin/settings">All settings</option>
+    {% for g in menu %}{% for part in g.parts %}<optgroup label="{{ part.head.title if part.head else g.title }}">{% for p in part.pages %}<option value="/admin/settings/{{ p.slug }}" {% if page and page.slug == p.slug %}selected{% endif %}>{{ p.title }}</option>{% endfor %}</optgroup>{% endfor %}{% endfor %}
+  </select></div>
+  <nav class="col-xl-3 d-none d-xl-block set-nav" aria-label="Settings">
+    <a class="set-link{{ '' if page else ' active' }}" href="/admin/settings"{% if not page %} aria-current="page"{% endif %}><i class="bi bi-search"></i> All settings</a>
+    {% for g in menu %}<div class="set-group">{{ g.title }}</div>
+    {% for part in g.parts %}{% if part.head %}<div class="set-mod mod-{{ part.mod }}"><i class="bi bi-{{ part.head.icon }}"></i> {{ part.head.title }}</div>{% endif %}
+    {% for p in part.pages %}<a class="set-link{{ ' set-sub' if part.head }}{{ ' active' if page and page.slug == p.slug }}" href="/admin/settings/{{ p.slug }}"{% if page and page.slug == p.slug %} aria-current="page"{% endif %}><i class="bi bi-{{ p.icon }}"></i> {{ p.title }}</a>
+    {% endfor %}{% endfor %}{% endfor %}
+  </nav>
+  <div class="col-xl-9">{% if page %}<p class="text-secondary">{{ page.about }}</p>{% endif %}
+  {% block settings %}{% endblock %}
+  {% if page and page.links %}{% set see = namespace(n=0) %}{% for url, label, perm in page.links %}{% if not perm or perm in perms %}{% set see.n = see.n + 1 %}{% endif %}{% endfor %}
+  {% if see.n %}<p class="small mb-0"><span class="text-secondary">Related:</span> {% for url, label, perm in page.links %}{% if not perm or perm in perms %}<a class="me-3" href="{{ url }}">{{ label }}</a>{% endif %}{% endfor %}</p>{% endif %}{% endif %}
+  </div>
+</div>
+<script>document.getElementById('setJump').addEventListener('change', function () { location.href = this.value; });</script>
+{% endblock %}

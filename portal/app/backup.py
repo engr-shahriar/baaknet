@@ -52,6 +52,11 @@ SECRET_SETTINGS = {"smtp_password"}
 BACKUP_DIR = os.environ.get("BAAKNET_BACKUP_DIR", "/backups")
 
 
+# what this server did last, not a choice: neither exported nor restored
+STATE_SETTINGS = {"auto_backup_last", "retention_request", "retention_running", "retention_history", "retention_last_slot",
+                  "retention_last_compact"}
+
+
 def _ts(v):
     return v.isoformat() if isinstance(v, (dt.datetime, dt.date)) else v
 
@@ -81,7 +86,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
                  "sections": sections, "secrets": bool(secrets)}
     if "settings" in sections:
         out["settings"] = {s.key: s.value for s in db.scalars(select(Setting))
-                           if (secrets or s.key not in SECRET_SETTINGS) and s.key != "auto_backup_last"}
+                           if (secrets or s.key not in SECRET_SETTINGS) and s.key not in STATE_SETTINGS}
     if "roles" in sections:
         out["roles"] = [{"name": r.name, "description": r.description, "permissions": sorted(r.permissions),
                          "is_system": r.is_system, "approvers": r.approvers} for r in db.scalars(select(Role).order_by(Role.name))]
@@ -287,8 +292,10 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
     if "settings" in sections:
         n = 0
         if replace:
-            db.execute(delete(Setting).where(Setting.key.notin_(list(SECRET_SETTINGS))))
+            db.execute(delete(Setting).where(Setting.key.notin_([*SECRET_SETTINGS, *STATE_SETTINGS])))
         for k, v in (data.get("settings") or {}).items():
+            if k in STATE_SETTINGS:
+                continue
             row = db.get(Setting, k)
             if row is None:
                 db.add(Setting(key=k, value=str(v)))

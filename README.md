@@ -95,7 +95,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **RDP and VNC** in the browser through Apache Guacamole (`guacd`): mouse, keyboard, clipboard box, Ctrl+Alt+Del, full screen, resize.
 - **Tabs**: several sessions at once in a tab bar above the screen; the selected tab is filled with the brand colour, the others are grey; a dot shows connecting / live / ended.
 - **Idle timeout**: a session closes after 15 minutes without keyboard or mouse input (Settings).
-- **Session logs**: per SSH session, file `<hostname>-<YYYYmmdd-HHMMSS>.log` in portal time (UTC+6); view, download (plain text or raw with colours), export several as a zip; rotated by age and count (Settings).
+- **Session logs**: per SSH session, file `<hostname>-<YYYYmmdd-HHMMSS>.log` in portal time (UTC+6); view, download (plain text or raw with colours), export several as a zip; rotated by age, count and total size (§16.5).
 - **Active sessions**: count and list (dashboard card and *Sessions & logs*); admins terminate any session.
 - **My credentials**: each user saves logins (password or SSH key), encrypted per user; nobody else can see or use them, administrators included.
 - **Hosts, host groups & access, CSV import / export** like Baak Songjom; grants per role / user group / domain / user with view, connect or manage, per protocol.
@@ -126,7 +126,9 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Move the portal to a new name without re-enrolling agents** (3.22.0, agent 1.16.0, `reconfigure.sh --prepare`).
 - **Import / export CSV on each list page** (3.21.0): Hosts, Whitelist policies and Host groups each have an *Import / export* button: export all, the rows shown or the ticked rows; import several files at once.
 - **Host details** on the host page (3.20.0, agent 1.14.0): interfaces with IP/CIDR, CPU cores, memory and storage with usage %.
-- **Modules switched on / off in the portal** (3.20.0): Settings → Modules, no installer question.
+- **Storage retention (3.51.0, §16.5)**: see what takes space on the server, set how long every kind of log, email, event, backup and history is kept, preview before deleting; a daily clean-up does the rest.
+- **Settings in pages by module and topic (3.51.0, §7.3)**, with a search box.
+- **Modules switched on / off in the portal** (3.20.0): Settings → Modules on / off, no installer question.
 - **Run preset scripts on many hosts / host groups at once** (3.19.0), results page and email (one per host or a section per host).
 - **Several roles per user** and user groups set on the Users page (3.19.0).
 - **Notification rules** (3.19.0): who (user / role / user group) gets which severities for which hosts / host groups, by bell, email or both.
@@ -164,6 +166,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.51.0** | 2026-12-23 | **Storage & retention, and Settings split into pages.** (1) *Administration → Settings → Storage & retention* (§16.5) shows the disk, the database, the backups and the session logs, and one editable limit per kind of data: audit log, bell notifications, sent and failed emails, host events, command and script output, host reports, decided requests, session logs (days, files and now total MB) and history, portal backups (automatic, pre-restore, saved by hand), Boraddo requests, Shutro files and history. *Preview without saving* counts what would go; the worker cleans up once a day (default 03:30), *Clean up now* does it at once; every run is listed and audited (`retention.run`). Waiting emails, open requests, open tasks and running logs are never deleted. *Compact* gives the unused space of the database files back to the disk (monthly, or by button). Server side: container logs are now rotated (10 MB × 5 per container; they had **no limit** before), `install.sh` keeps the newest 10 installer logs and 2 portal image versions, and `backup.sh` takes its number from the page. (2) *Administration → Settings* is now an overview with a search box and one page per topic, grouped as Common, Server & storage and per module (§7.3). Every setting keeps its key, value and permission; old links still work; the audit entry now shows old → new. (3) **Fixes**: a Shutro file over about 16 MB failed to save, and would have made the database dump of `backup.sh` fail, because of MariaDB's default packet size; it is now 256 MB. |
 | **3.50.0** | 2026-12-23 | **Baak Shutro: files on task updates.** An update (add or edit) can carry documents, images and screenshots: *Choose files* in the update window, or copy a screenshot and press **Ctrl+V** in the text box. Pictures show as previews under the update, other files as buttons; whoever can see the task can open them (`GET /shutro/attachments/<id>`, login required, images inline, everything else forced download, `nosniff` + sandbox CSP). An update may now be only files. Editing an update lets you tick files to remove and add more. **Storage**: in the database (table `sh_attachments`, LONGBLOB, columns task_id, update_id, filename, mime, size, created_at, created_by), so the normal database dump / `backup.sh` carries them; the JSON portal backup (§backup) does **not** include files. They go with their update / task when it is deleted (`attach.delete_attachment()` removes one). **Limits** (Shutro → Settings → *Files on task updates*, settings `shutro_att_mb` default 10, `shutro_att_files` default 10): allowed types png jpg gif webp bmp pdf txt log csv md json xml rtf doc(x) xls(x) ppt(x) odt ods odp zip pcap eml msg; html / svg / scripts / executables are refused, and png/jpg/gif/pdf/zip/Office files must start with the right file signature. **Emails** only name the files ("Attached: ...") and link to the task; nothing is attached to the email. History shows `[files: ...]`. New table only, created at start; the nginx limit is 100 MB per request. |
 | **3.49.1** | 2026-12-23 | **Documentation:** a consolidated **server-hardening checklist** (§7.2 — default-deny firewall, SSH limited to trusted sources, optional `INPUT` policy `DROP`, the VoIP media-range note, HTTPS, forced 2FA, and the phone/PC app sign-in & notification policy) and tightened 2FA wording. No code or behaviour change from 3.49.0. |
 | **3.49.0** | 2026-12-23 | **Forced email two-step verification** at every password / Google sign-in (§7.1). After the first factor the portal emails a 6-digit code (valid 10 min, used once) and holds the session until it is entered; server-side caps limit wrong codes and resends. A **Remember this device** option (default 30 days) issues a signed per-device token that skips the code, listed and revocable under *Account → Remembered devices*. 2FA needs SMTP; with none it stays inert so a fresh install cannot lock you out, and the `.env` break-glass `admin` stays exempt when mail is down (escape hatch). App sign-ins do 2FA in the browser, then keep their device token. New settings under *Login*: `twofa_enabled`, `twofa_code_minutes`, `twofa_remember_days`. Consolidated **server-hardening** guidance in §7.2. |
@@ -370,9 +373,10 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.51.0**: run `sudo ./install.sh`. The `docker-compose.yml` changed (log rotation, database packet size), so all containers including the database are recreated: expect a minute or two of downtime, and open Baakkalap sessions end. **Nothing is deleted from the database or the session logs during the upgrade**; the first daily clean-up runs at the next 03:30 (portal time) and removes everything past the defaults in §16.5. **Before that**, open *Administration → Settings → Storage & retention*, look at the column *Next clean-up removes*, and raise a number (or type 0 = forever) where you want to keep more. The installer itself removes installer logs beyond the newest 10 and old `baaknet/portal` images beyond the newest 2 versions. No agent change.
 - **3.50.0**: just run `sudo ./install.sh` (new table `sh_attachments` is created at start; database size grows with the files, see Shutro settings for the totals).
 - **3.49.1**: documentation only (server-hardening checklist §7.2, 2FA wording). Nothing to run; `git pull` / extract to update the on-server README.
-- **3.49.0**: just run `sudo ./install.sh`. No schema or agent change. Forced email 2FA (§7.1) turns on automatically **once SMTP is configured** — set *Settings → SMTP* first so users (and you) can receive codes. No new install step.
+- **3.49.0**: just run `sudo ./install.sh`. No schema or agent change. Forced email 2FA (§7.1) turns on automatically **once SMTP is configured** — set *Settings → Email (SMTP)* first so users (and you) can receive codes. No new install step.
 - **3.48.0**: just run `sudo ./install.sh`. New column `br_profile_rules.raw` (added automatically). Agents upgrade themselves to 1.22.0; until then a host gets everything except its raw rules.
 - **3.47.1**: just run `sudo ./install.sh` (Android app 1.5.1; phones update themselves).
 - **3.47.0**: just run `sudo ./install.sh` (Android app 1.5.0; phones update themselves, then answer the *Display over other apps* question once).
@@ -461,7 +465,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 - **1.7.0**: upgrade the **agents** too (§9): interface rules need agent 1.7.0, older agents skip them (the host page warns). Existing *Admin* roles do not get `ruddho.approvals.manage` automatically. Approval (§10.8) is off until you name approvers on a role (Roles → edit → *Approval of firewall changes*).
 - **1.6.0**: `install.sh` creates `/opt/baaknet/backups` (owned by the portal user, uid 10001) and mounts it in the portal and worker. Existing *Admin* roles do not get `backup.manage` automatically (superadmins always have it): add it under *Roles* if needed. Optional nightly server backup: `sudo /opt/baaknet/backup.sh --install-cron 02:30`. No agent upgrade is needed (agent stays 1.5.0).
 - **1.5.0**: existing *Admin* roles do not get the new permission `ruddho.access.manage` automatically (superadmins always have it). Add it under *Roles* if admins should manage host groups and grants.
-- The agent program is served by the portal. Agents 1.9.0 or newer pick up a newer agent by themselves within a poll interval (Settings → *Agents upgrade themselves automatically*); older agents need the manual upgrade in [§9](#9-client-hosts-agent-upgrade).
+- The agent program is served by the portal. Agents 1.9.0 or newer pick up a newer agent by themselves within a poll interval (Settings → Baak Songjom → Agents → *Agents upgrade themselves automatically*); older agents need the manual upgrade in [§9](#9-client-hosts-agent-upgrade).
 
 Rollback: check out the previous tag or commit in `~/baaknet` and run `sudo ./install.sh` again. Added columns stay in the database and older versions ignore them.
 
@@ -550,9 +554,9 @@ In the portal:
 
 Every interactive sign-in with a password or Google is now protected by a one-time code emailed to the user. After the first factor succeeds the portal emails a 6-digit code and shows the **/2fa** page; the session is granted only once the code is entered.
 
-- **On by default.** *Administration → Settings → Login → “Force an email verification code …”*. It needs SMTP: with no SMTP host configured the portal cannot deliver codes, so 2FA stays inert (and a login goes straight through) until you set SMTP under *Settings → SMTP*. This is deliberate so a fresh install can never lock you out.
-- **Code life and locks.** A code is valid for **10 minutes** (Settings: *A sign-in code stays valid for*) and can be used once. Six wrong codes, or six code requests, within 10 minutes drop the pending sign-in and you start over. These caps are enforced on the server, so clearing cookies does not buy extra tries. The existing per-account (8) and per-IP (30) first-factor lockouts are unchanged.
-- **Remember this device.** On the code page you can tick **Remember this device for 30 days** (Settings: *…skip the code for (days), 0 = never offer*). That browser then skips the code until the window ends or you revoke it. It is a per-device token signed with `BAAKNET_SECRET_KEY` and tied to a record the user can see and revoke under **Account → Remembered devices** (*Forget* one, or *Forget all*). Changing your password forgets them all. A phone or PC that moves simply re-verifies once its token expires or is revoked.
+- **On by default.** *Administration → Settings → Sign-in & security → “Force an email verification code …”*. It needs SMTP: with no SMTP host configured the portal cannot deliver codes, so 2FA stays inert (and a login goes straight through) until you set SMTP under *Settings → Email (SMTP)*. This is deliberate so a fresh install can never lock you out.
+- **Code life and locks.** A code is valid for **10 minutes** (*Sign-in & security*: *A sign-in code stays valid for*) and can be used once. Six wrong codes, or six code requests, within 10 minutes drop the pending sign-in and you start over. These caps are enforced on the server, so clearing cookies does not buy extra tries. The existing per-account (8) and per-IP (30) first-factor lockouts are unchanged.
+- **Remember this device.** On the code page you can tick **Remember this device for 30 days** (*Sign-in & security*: *…skip the code for (days), 0 = never offer*). That browser then skips the code until the window ends or you revoke it. It is a per-device token signed with `BAAKNET_SECRET_KEY` and tied to a record the user can see and revoke under **Account → Remembered devices** (*Forget* one, or *Forget all*). Changing your password forgets them all. A phone or PC that moves simply re-verifies once its token expires or is revoked.
 - **Apps.** The Android and Windows apps sign in through the web/Google flow, so the code is asked there too (Google sign-in opens in the phone/PC browser, does 2FA, then hands the login to the app). After that the app keeps itself signed in with its device token (revocable under **Account → Phones and PCs**), which already stands for a trusted, post-2FA device, so the app does not ask for a code on every resume.
 - **Break-glass stays usable.** The `.env` break-glass `admin` has no address of its own, so it goes through 2FA only when a code is deliverable (sent to the first `BAAKNET_SUPERADMIN_EMAILS` address, else an alert recipient). If SMTP is down, the break-glass admin skips 2FA — it is the escape hatch to get in and fix mail. All 2FA events are in the **Audit log** (`login.2fa.sent/ok/bad/locked`).
 
@@ -595,6 +599,32 @@ How to keep the portal server itself tight. The portal host is normally enrolled
 - **Notifications.** The app pulls the user's bell notifications with its token (`GET /api/app/notifications`) and shows them as native notifications / centre pop-ups (Android §21.10, Windows §24). Apps self-update from the portal, so publishing a new version is enough.
 
 **Secrets and accounts.** Set a strong `BAAKNET_SECRET_KEY` (it signs sessions and every device token). Once you have a named superadmin, you may disable the `.env` break-glass `admin` with `BAAKNET_LOCAL_ADMIN_ENABLED=false`. Keep backups that include secrets in a safe place, and set an automatic-backup retention under *Settings → Backups* (`auto_backup_keep`).
+
+### 7.3 Where every setting is (3.51.0)
+
+*Administration → Settings* opens an overview with a search box; each topic has its own page (`/admin/settings/<page>`). A page saves only its own settings. All pages need the permission `settings.manage`; modules and the certificate can only be changed by a superadmin. Pages of a module that is switched off are hidden, their values are kept.
+
+| Group | Page | What is on it | Was in the old long page |
+|---|---|---|---|
+| Common | General | time zone | Notifications |
+| | Modules on / off | modules, WinBox gateway | Modules |
+| | Sign-in & security | two-step verification, remembered devices, default role | Login |
+| | HTTPS certificate | upload, back to the previous one | HTTPS certificate |
+| | Email (SMTP) | mail server, sender of administration emails, test email, delivery list, sender per module | SMTP, Email per module, Email delivery |
+| | Who gets alerts | extra addresses, *alerts.receive* switches, notification rules | Notifications, Notification rules |
+| | Send a message | to roles, groups, users | Send a message |
+| Server & storage | Storage & retention | how long everything is kept (§16.5) | new; session log days / files were under Baakkalap |
+| | Backups | automatic portal backups | Agent monitoring |
+| | Server monitor | CPU, memory, storage alerts | Server monitor |
+| Baak Songjom | Alerts & emails | which events are emailed, subject and text, From and prefix | Notifications, Email per module |
+| | Agents | poll interval, offline time, auto-restore, self-upgrade, ignored chains | Agent monitoring |
+| | Policy push & approvals | push at once / after minutes, automatic submit, global baseline link | Notifications, Agent monitoring |
+| Baakkalap | Sessions & emails | idle timeout, logging, SFTP size, many-sessions alert, From and prefix | Baakkalap: remote sessions, Email per module |
+| | Shared host list | one host list with Baak Songjom | Hosts |
+| Baak Boraddo | Emails | From and prefix | Email per module |
+| Baak Shutro | Emails | From and prefix, link to *Emails & schedules* (file limits, Cc / Bcc, schedules) | Email per module |
+
+Prefixes, approvers and API sources stay in *Baak Boraddo*, task emails, schedules and file limits in *Baak Shutro → Emails & schedules*, because managers without access to Administration use them.
 
 ## 8. Client hosts (agent): new install
 
@@ -681,7 +711,7 @@ Double-click `run-windows.bat` with no options to be asked for everything. All o
 
 ## 9. Client hosts (agent): upgrade
 
-**Automatic (agent 1.9.0 or newer).** Nothing to do. On every sync the portal tells the agent the version and sha256 of the agent program it serves (`/agent/files/nirbaak-agent.py`). When that version is newer and Settings → *Agents upgrade themselves automatically* is on, the agent:
+**Automatic (agent 1.9.0 or newer).** Nothing to do. On every sync the portal tells the agent the version and sha256 of the agent program it serves (`/agent/files/nirbaak-agent.py`). When that version is newer and Settings → Baak Songjom → Agents → *Agents upgrade themselves automatically* is on, the agent:
 
 1. downloads the file over the pinned TLS connection and checks the sha256 the portal sent;
 2. test-runs it (`python3 <new file> version` must print the new version);
@@ -806,7 +836,7 @@ DOCKER-USER BR_BASE_DOCKER   (3.25.0, switch "Docker guard", off by default)
 
 ### 10.3a Global baseline rules (3.30.0)
 
-*Baak Songjom → Global baseline* (`/ruddho/baseline`; a card on *Administration → Settings* links to it) holds rules that every host gets in its baseline chains:
+*Baak Songjom → Global baseline* (`/ruddho/baseline`; *Settings → Baak Songjom → Policy push & approvals* links to it) holds rules that every host gets in its baseline chains:
 
 ```
 INPUT   BR_BASE_TOP_IN   portal ACCEPT · GLOBAL rules (in the global order) · loopback · RELATED,ESTABLISHED · ICMP · own rules
@@ -859,9 +889,9 @@ Portal-side emails (no agent event):
 | `APPROVED #n` | INFO | requester, approvers, alert recipients |
 | `REJECTED #n` / `DISCARDED #n` | INFO | requester and approvers |
 
-Recipients of alerts are the addresses in Settings → *Extra notification emails*, plus every active user whose role has `alerts.receive`, plus (3.19.0) whoever a **notification rule** matches.
+Recipients of alerts are the addresses in Settings → Who gets alerts → *Extra notification emails*, plus every active user whose role has `alerts.receive`, plus (3.19.0) whoever a **notification rule** matches.
 
-**Notification rules (3.19.0)**, Settings → *Notification rules*. Each rule is one row of the matrix *who × severity × hosts × channel*:
+**Notification rules (3.19.0)**, Settings → Who gets alerts → *Notification rules*. Each rule is one row of the matrix *who × severity × hosts × channel*:
 - **Who**: a role (also users who get it through a user group), a user group, a user (email), or a domain.
 - **Severities**: any of critical, warning, approval, info, success (agent alerts are critical / warning / info; firewall changes info; approval requests approval).
 - **Hosts**: all hosts, the hosts of some host groups, or some hosts.
@@ -886,11 +916,11 @@ Requested managed rules:               <- what the portal wants on the host
 ```
 In HTML emails the first four lines become a coloured banner (blue INFO, orange WARNING, red CRITICAL); an email whose EVENT starts with *RESOLVED* gets a green banner (*RESOLVED (was CRITICAL)*) and a green box (3.43.3), a yellow *What to do* box and an **Open in Baak SHOILI** button; `+` lines are green and `-` lines red. *Requested* = the portal's desired state (for a held host: the approved state for alerts, the new state for approval emails).
 
-**Templates** (Settings → Notifications): *Email subject* and *Email body*. Placeholders: `{prefix}` (Baak Songjom subject prefix, 3.24.3) `{app}` `{severity}` `{host}` `{ip}` `{hostname}` `{title}` (= `{summary}` = `{event}`) `{actor}` `{action}` `{time}` `{link}` `{events}` `{changes}` `{current_rules}` `{requested_rules}`. Empty field = default. Default subject `{prefix} {severity}: {host}`: keep changing text out of the subject so mail clients keep one thread per host.
+**Templates** (Settings → Baak Songjom → Alerts & emails): *Email subject* and *Email body*. Placeholders: `{prefix}` (Baak Songjom subject prefix, 3.24.3) `{app}` `{severity}` `{host}` `{ip}` `{hostname}` `{title}` (= `{summary}` = `{event}`) `{actor}` `{action}` `{time}` `{link}` `{events}` `{changes}` `{current_rules}` `{requested_rules}`. Empty field = default. Default subject `{prefix} {severity}: {host}`: keep changing text out of the subject so mail clients keep one thread per host.
 
-**From address and subject prefix per module (3.24.3)**: Settings → *Email per module: From and subject prefix*. Every email is queued with its module (`email_outbox.module`: `core`, `ruddho`, `sutra`, `boraddo`, `shutro`); the worker sends it with that module's From (`mail_from_<module>`, empty = *SMTP → From*) and the subject starts with the module's prefix (`mail_prefix_<module>`, default `[Baak SHOILI]`, empty = none, `{app}` = Baak SHOILI). Host emails (alerts, portal changes, approvals) belong to Baak Songjom and put the prefix where the template has `{prefix}`. Baak Shutro managers can set Shutro's two values on *Baak Shutro → Emails & schedules* without the Settings permission. Check a module with *Send test email* (choose the module next to the button).
+**From address and subject prefix per module (3.24.3)**: on the settings page of each module (*Alerts & emails*, *Sessions & emails*, *Emails*); Administration's own on *Settings → Email (SMTP)*, which also lists all of them (*Sender per module*). Every email is queued with its module (`email_outbox.module`: `core`, `ruddho`, `sutra`, `boraddo`, `shutro`); the worker sends it with that module's From (`mail_from_<module>`, empty = *SMTP → From*) and the subject starts with the module's prefix (`mail_prefix_<module>`, default `[Baak SHOILI]`, empty = none, `{app}` = Baak SHOILI). Host emails (alerts, portal changes, approvals) belong to Baak Songjom and put the prefix where the template has `{prefix}`. Baak Shutro managers can set Shutro's two values on *Baak Shutro → Emails & schedules* without the Settings permission. Check a module with *Send test email* (choose the module next to the button).
 
-**Time zone**: Settings → *Time zone for portal pages and emails* (default `Asia/Dhaka`). Every time in the portal is shown in it with its offset, e.g. `2026-12-02 15:43 (UTC+6)`; the database keeps UTC.
+**Time zone**: Settings → General → *Time zone for portal pages and emails* (default `Asia/Dhaka`). Every time in the portal is shown in it with its offset, e.g. `2026-12-02 15:43 (UTC+6)`; the database keeps UTC.
 
 **Resolved alerts (3.40.0)**: when an agent alert reports a problem that a later event shows to be fixed, the portal tells the same people in the same mail thread.
 
@@ -908,7 +938,7 @@ In HTML emails the first four lines become a coloured banner (blue INFO, orange 
 - Every warning / critical problem event that was alerted gets `alert_ref` (`a<first event id>`); the bell notifications of that alert get the same `ref`.
 - When a fixing event arrives (within 30 days), the problem events get `resolved_at` / `resolved_by`, and one email per original severity goes out: subject = the normal alert subject (`{prefix} {severity}: {host}`, so a WARNING problem is resolved in the WARNING thread and a CRITICAL one in the CRITICAL thread), `EVENT: RESOLVED: <TYPE>: <message>`, the time raised, the time fixed (and after how long) and the fixing event. Recipients are the same as for the alert (extra emails, `alerts.receive`, notification rules; mutes apply). The fixing info event is then not emailed again on its own.
 - When **every** problem of that alert is fixed, its bell notifications turn **green** (severity `success`, title `RESOLVED · ...`, a *Resolved ... by ...* line on top). An alert that also had a problem with no fixer (e.g. `ruleset_changed` warnings) keeps its colour; the email still goes out for the fixed part.
-- Settings → Notifications → *Email when an alerted problem is fixed* (`notify_resolved`, default on) switches the RESOLVED email off; the bell still turns green.
+- Settings → Baak Songjom → Alerts & emails → *Email when an alerted problem is fixed* (`notify_resolved`, default on) switches the RESOLVED email off; the bell still turns green.
 - On the events page and the host page an alerted event shows **open** (red) or **resolved** (green, hover for when and by what).
 
 ### 10.4b Host report: CSV by email (3.43.0)
@@ -970,7 +1000,7 @@ Tick hosts (or policies) in the list, choose the action above the table and clic
 - **Disable on a host** (host page → *Disable*): the profile's chains are removed from that host, the assignment, its order and snapshot are kept. *Enable* restores it.
 - **Disable everywhere** (profile page → *Disable everywhere*): removed from every host that has it; rules and assignments are kept.
 - **Remove**: deletes the assignment from the host. **Delete profile**: deletes it and removes it from all hosts.
-- **Auto-push**: Settings → *Auto-push edited profiles after (minutes)*. The worker pushes a profile whose rules changed and that nobody edited for that many minutes to every host using it (`applied_by` shows `(auto-push)`). `0` = only the manual *Push* buttons.
+- **Auto-push**: Settings → Baak Songjom → Policy push & approvals → *Auto-push edited profiles after (minutes)*. The worker pushes a profile whose rules changed and that nobody edited for that many minutes to every host using it (`applied_by` shows `(auto-push)`). `0` = only the manual *Push* buttons.
 
 ### 10.6 Access model (RBAC + scoped grants)
 0. **User groups** (Administration → User groups) collect users. A group can carry one or more **roles** (3.37.0: tick list, table `user_group_roles` besides `user_groups.role_id`): members get those roles' permissions on top of their own role (a user's permissions = own role ∪ roles of their groups). Grants, approvers and profile editors can name a group (`group:IPT-Team`); `role:X` also matches users who get role X through a group. If any of a user's roles needs approval, their changes need approval (the approvers of all such roles are asked).
@@ -1019,7 +1049,7 @@ A rule can name an **in interface** (`-i`, allowed in INPUT, FORWARD, PREROUTING
 1. **Who needs approval**: Roles → edit a role → *Approval of firewall changes*: one approver per line, `role:Admin`, `email:noc.lead@company.com` or `domain:company.com`. Empty = members change hosts directly. Superadmins never need approval.
 2. **What is held**: anything a member does that changes what reaches a host: apply, remove, enable / disable on a host, reorder, push, baseline, CSV import of host profiles, and the **auto-push** of a profile they edited. Rule edits themselves are saved on the profile (visible on the profile page) but reach hosts only through an approved push. *Disable / enable everywhere* on the profile page becomes a held disable / enable on each host they may apply on (one request per host). They cannot delete an applied profile.
 3. **Holding**: the first held change opens a **change request** for that host (draft) and freezes what the agent receives: it keeps getting the last approved desired state until the request is decided. Later changes on the same host, by anyone, join the same request. The host page shows a yellow banner with a link.
-4. **Submit**: *Submit for approval* on the request page, or automatically after *approval_submit_minutes* quiet minutes (Settings, default 1; 0 = button only). The approvers (role members, the listed emails, active users of a listed domain; superadmins if nobody matches) get one email with: the change list, the **difference** between the live ruleset and the result, the **complete expected `iptables-save`** (live ruleset with the Baak Songjom chains replaced, same placement rules as the agent), and the link `https://<portal>/ruddho/approvals/<id>`. The link opens the login page first and returns to the request.
+4. **Submit**: *Submit for approval* on the request page, or automatically after *approval_submit_minutes* quiet minutes (Settings → Baak Songjom → Policy push & approvals, default 1; 0 = button only). The approvers (role members, the listed emails, active users of a listed domain; superadmins if nobody matches) get one email with: the change list, the **difference** between the live ruleset and the result, the **complete expected `iptables-save`** (live ruleset with the Baak Songjom chains replaced, same placement rules as the agent), and the link `https://<portal>/ruddho/approvals/<id>`. The link opens the login page first and returns to the request.
 5. **Decide**: an approver opens the request and clicks **Approve** (optional note) or **Reject** (reason). Nobody approves their own request; `ruddho.approvals.manage` and superadmins can approve any. If the request changed after the page was opened, Approve asks to review again. Approve → the hold is lifted, the revision goes up and the agent applies on its next poll (≈15 s). Reject → the host's profiles and baseline are restored exactly as before. The requester can **Discard** a request. The requester gets an email with the decision. Everything is in the audit log (`approval.*`).
 6. Menu **Approvals** lists open and past requests; *you can approve* marks the ones waiting for you. Since 3.37.0 the menu is shown only to approvers (superadmins, `ruddho.approvals.manage`, anyone named as approver on a role; pseudo-permission `ruddho.approver`); others opening `/ruddho/approvals` see only their own requests. The page also lists **Access grant changes** (§10.6b). Decision emails start with *Requested by* / *Approved by* (or *Rejected by*) with times, and the subject says both.
 
@@ -1072,12 +1102,14 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `passwords.py` | scrypt hashing, password rules, in-memory login rate limiters |
 | `apiclient.py` | (3.27.0) Shared HTTP client for API sources (Boraddo numbers, Shutro stakeholders), written to the IPTSP API guide: `seal()` / `unseal()` (AES-GCM, credentials in `src["secret"]`), `conn_from_form()` (credential, filter, paging, retry, health fields; blank = keep; hidden `sealed` keeps typed values across Test), `check_url()` (no credentials in URLs), `headers_of()` (Basic + `X-API-Key`), `with_params()`, `request()` (retries for network / 5xx only, `_explain()` for HTTP errors and HTML pages), `parse_json()` (`success: false`), `health()`, `fetch_pages()`, `IPTSP_PRESET`; 3.27.1 `fetch_page()`; 3.27.2 schedule helpers `now_local()`, `sched_from_form()`, `anchor()`, `days_due()`, `sched_label()` (Jinja global). Form parts: `templates/_api_conn.html`, `templates/_api_sched.html` |
 | `core.py` | Settings store and defaults (`SETTING_DEFAULTS`, `upgrade_settings()`), `audit()`, alert recipients, email outbox and SMTP sending (3.24.3: `MAIL_MODULES`, `mail_from()`, `mail_prefix()`, `queue_email(..., module=, attach=)` (3.43.0: one text attachment, `email_outbox.attach_name` / `attach_data`, cleared once sent), `smtp_send(..., sender=)`), `queue_host_mail()` (the one builder for every host email), `queue_alert()` (agent events, `ACTION_HINTS`), `html_body()` (banner / button / coloured diff), time zone helpers `display_tz()`, `to_local()`, `fmt_ts()` (Jinja filter `ts`). **Who** helpers used everywhere: `SUBJECT_KINDS`, `subject_matches_user()` (role / group / email / domain), `parse_subject()` (reads the picker), `subject_choices()` (Jinja global for the picker lists) |
-| Notifications | `models.Notification` (user, severity, module, title, body, link, read_at). `core.notify(db, emails, severity, title, body, link, module)` adds one per user (links stored relative), `core.notify_perm(db, perm, ...)` to everyone with a permission (`users_with`). Callers: `queue_alert` (firewall / offline alerts → `alerts.receive`), `approvals.submit / approve / reject`, `live.py` many-sessions warning. Routes in `core_routes.py`: `GET /api/notifications` (unread count + latest 15, polled every 30 s by `app.js`), `POST /notifications/read` (one id or all), page `GET /notifications`. Pruned after 90 days by `worker.prune_notifications()`. Colours: `.sev-<severity>` in `app.css` |
+| Notifications | `models.Notification` (user, severity, module, title, body, link, read_at). `core.notify(db, emails, severity, title, body, link, module)` adds one per user (links stored relative), `core.notify_perm(db, perm, ...)` to everyone with a permission (`users_with`). Callers: `queue_alert` (firewall / offline alerts → `alerts.receive`), `approvals.submit / approve / reject`, `live.py` many-sessions warning. Routes in `core_routes.py`: `GET /api/notifications` (unread count + latest 15, polled every 30 s by `app.js`), `POST /notifications/read` (one id or all), page `GET /notifications`. Pruned by `retention.py` (default 90 days). Colours: `.sev-<severity>` in `app.css` |
 | `dashboard.py` | Per-user dashboard: widget types, default layout, data per widget (respects scoped access). Layout JSON in `users.dashboard_json` |
 | `prefs.py` | Per-user page settings (3.9.0): `get_pref()` / `set_pref()` on `users.prefs_json` (JSON object). Used for the Search & book column order (`boraddo_cols`) and, since 3.17.0, the column settings of every other list page (`cols`: `{"<table key>": {"order": [...], "hidden": [...]}}`, saved by `POST /account/columns` in `core_routes.py`, handed to the page by `web.render()` as `col_prefs` → `<script id="baakCols">` in `base.html`) |
 | `templates/_brand.html` | 3.26.0: the বাক brand as vector SVG (glyph path + 9 wave bars `.cc-wv1`..`.cc-wv9`). `baak_mark(cls)`: mark only (navbar `.nb-mark`, About); `baak_logo(cls)`: full login logo (SHOILI, by line, rule, tagline). Wave pulse CSS in `app.css` and `login.css`; the favicon (`favicon.svg`, `favicon-anim.js`) uses the same glyph path |
-| `core_routes.py` | Dashboard (+ customize routes, Baakkalap card, Server / Docker widgets and `GET /api/sysinfo` = sysmon snapshot + alert levels, permission `system.view`), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, settings, test email, account, audit log |
-| `worker.py` | Background loop: offline detection, auto-push, closing multi-host script runs (`scriptruns.finish_runs`, 3.19.0), host reports (`reports.run_reports`, 3.43.0), approval auto-submit (only with Baak Songjom), `rotate_sutra_logs()` hourly (only with Baakkalap), Boraddo `generate_pools()`, **`check_server()`** (resource alerts from the sysmon snapshot: thresholds `sys_alert_cpu / _mem / _disk`, repeat `sys_alert_repeat_minutes`, active alerts kept in the setting `sys_alert_state`), email sending, automatic backups (`auto_backup`) |
+| `core_routes.py` | Dashboard (+ customize routes, Baakkalap card, Server / Docker widgets and `GET /api/sysinfo` = sysmon snapshot + alert levels, permission `system.view`), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, account, audit log |
+| `settings_routes.py` | 3.51.0 **Administration → Settings**. `PAGES`: one `Page` per page (slug, title, module, `fields` = (key, label, kind), partials, links) grouped by `GROUPS`; `page.html` draws the form, `save_fields()` stores only what the page posted (a switch only with its `has_<key>` marker) and audits old → new. Also the actions: modules, certificate, notification rules, message, test email, retry failed, storage preview / run. `OLD_ANCHORS` sends old `#…` links to the new pages; `POST /admin/settings` still accepts a form opened before the upgrade |
+| `retention.py` | 3.51.0 **Storage clean-up** (§16.5). `CATEGORIES`: `RowCat` (table, cutoff, conditions, children; deletes in batches) and `FileCat` (folder, days / files / MB). `overview()` / `preview()` count, `run()` deletes, `compact()` = `OPTIMIZE TABLE`, `tick()` = the worker's daily slot, `write_host_conf()` writes `backups/retention.conf` for `install.sh` / `backup.sh` |
+| `worker.py` | Background loop: offline detection, auto-push, closing multi-host script runs (`scriptruns.finish_runs`, 3.19.0), host reports (`reports.run_reports`, 3.43.0), approval auto-submit (only with Baak Songjom), `retention.tick()` (3.51.0: daily clean-up in its own thread), Boraddo `generate_pools()`, **`check_server()`** (resource alerts from the sysmon snapshot: thresholds `sys_alert_cpu / _mem / _disk`, repeat `sys_alert_repeat_minutes`, active alerts kept in the setting `sys_alert_state`), email sending, automatic backups (`auto_backup`) |
 | `hostsync.py` | **One host list** for Baak Songjom and Baakkalap (3.7.0): `sync(db)` matches `hosts.ip` and `sutra_hosts.address` by IP; setting `host_sync` (off / names / full), last synced names in `host_sync_names`, problems in `host_sync_skipped` (shown in Settings). Called by the worker every cycle when both modules are installed |
 | `sysmon.py` | **Server monitor** (container `sysmon`, `python -m app.sysmon`), standard library only. `interfaces()` (3.5.0): netlink `RTM_GETADDR` dump for every IPv4 / IPv6 address with prefix length + `/sys/class/net` (state, MAC, MTU, speed, bridge master, traffic, kind); `docker_info()` also returns `networks` (`/networks`: subnet, gateway, bridge name) and per container `networks` (IP / CIDR, gateway, MAC) and `ports`. `host_info()`: OS (`/hostroot/etc/os-release`), hostname, IPv4 per interface (`SIOCGIFADDR`, skips `lo`, `veth*`, `br-*`, `docker*`), public IP (cached 30 min), CPU % from `/proc/stat` + 1-minute average, memory from `/proc/meminfo` (MemAvailable), root storage from `statvfs(/hostroot)`. `docker_info()`: Docker API over the unix socket (`/version`, `/containers/json`, one-shot `/stats` per running container in parallel; CPU % from the previous sample; sizes `SizeRw` / `SizeRootFs` every 5 min). `collect_loop()` + a tiny HTTP server on the unix socket `SYSMON_SOCKET` (`/` snapshot, `/ping?ip=&count=` 3.9.0: `ping()` raw-socket ICMP echo, output like `ping -4`). **Client**: `ping_via_monitor()` (host page *ping -4*) and `read()` used by the portal and worker (`BAAKNET_SYSMON_SOCKET`), marks the snapshot `stale` after 2 minutes |
 | `backup.py` | Portal backup format (`baaksal-backup`, version 1): `export()` per section, `dumps`/`loads` (gzip), `restore()` in merge / replace mode with a `Report`, files in `BACKUP_DIR` (`/backups`). Rows are matched by names (host name, profile name, email), never ids. **When you add a table or column that should survive a restore, add it to `export()` and `restore()`** |
@@ -1118,7 +1150,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `telnet_ws.py` | 3.35.0 Telnet: `run_telnet()` (auth JSON like SSH, TCP connect, session log) and `TelnetProc` (telnet option negotiation: WILL TTYPE `XTERM-256COLOR`, NAWS, DO ECHO / SGA, refuses the rest once each; IAC escaping; CR -> CR LF; one-time answers to login / password prompts). `TelnetProc` looks like an asyncssh process + connection, so `ssh_ws.SshSession` runs it (log, ring buffer, attach, idle, logout). Websocket `/sutra/ws/ssh?proto=telnet` (`routes.ws_ssh`) |
 | `live.py` | `LIVE` (sessions of this portal process), `Live` (DB row in `sutra_sessions`, `touch()`, `set_log()`, `request_close()` for terminate / idle / tab closed, `finish()`; `handler` = the `SshSession` / `GuacSession` a tab attaches to, `attached`, `idle_minutes` per-session override), `idle_limit()`, `idle_watch()` (override or Settings `sutra_idle_minutes`; runs whether a tab is attached or not), `many_sessions_alert()` (called for every new session: email + audit when one user reaches Settings `sutra_session_alert`; `ALERTED` keeps it to once per run), `mark_stale_ended()`. In `ssh_ws.py`, `SshSession._logout()` types Ctrl+C + `exit` and waits up to 4 s before the connection is cut |
 | `vault.py` | `seal()` / `open_()`: AES-256-GCM with a key derived per user (HKDF-SHA256 of `BAAKNET_SECRET_KEY` + user id + email), owner id as associated data |
-| `logs.py` | Log folder (`BAAKNET_SUTRA_LOG_DIR`, `/sutra-logs`), `new_log_name()` (`<host>-<YYYYmmdd-HHMMSS>.log`, portal time zone), `path_of()` (safe names only), `plain_text()` (strips colours / cursor codes, applies backspaces), `rotate(keep_days, keep_count)` |
+| `logs.py` | Log folder (`BAAKNET_SUTRA_LOG_DIR`, `/sutra-logs`), `new_log_name()` (`<host>-<YYYYmmdd-HHMMSS>.log`, portal time zone), `path_of()` (safe names only), `plain_text()` (strips colours / cursor codes, applies backspaces) (rotation moved to `retention.py` in 3.51.0) |
 | `procmem.py` | Server RAM per session. guacd runs in the portal's PID namespace (`pid: "service:portal"`), so the portal sees guacd's per-connection child processes in `/proc`: `claim_guacd()` picks the newest unclaimed one right after the guacd handshake, `rss(pid)` reads its `VmRSS`, `release()` frees it. SSH runs inside the portal process, so its figure is an estimate (`SSH_BASE` + ring buffer). `routes._session_mem()` combines it with `winbox.memory_of()` (gateway `/stats`) for the console tabs and *Sessions & logs* |
 | `csvio.py` | CSV columns (`hosts`: name, address, protocol, ssh/rdp/vnc ports, rdp_security, description, groups; `groups`: name, description, hosts), `export_csv()`, `import_csv()` (add / update, dry run through rollback), `valid_address()` |
 
@@ -1165,7 +1197,7 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 ### 11.5 Templates and static files (`portal/app/templates`, `static`)
 - `base.html`: the layout (navbar with বাক SHOILI, sidebar built from `NAV`, flashes) and the macros `csrf_field`, `post_button` and `sev_badge`.
 - `login.html` + `static/login.css`: the standalone dark login page. The logo sizes are tuned so the বাক glyph and waves match the 3-line text block. If you change the logo font sizes, re-measure.
-- Core pages: `dashboard`, `access`, `users`, `user_groups`, `roles`, `role_edit`, `settings`, `audit`, `account`, `error`.
+- Core pages: `dashboard`, `access`, `users`, `user_groups`, `roles`, `role_edit`, `settings/` (3.51.0: `_layout` = side menu, `index` = overview + search, `page` = a form page, `storage`, and one `_*.html` per special box), `audit`, `account`, `error`.
 - `base.html` sidebar: each module's section and links sit in `.mod-group.mod-<module>`; the colour is the CSS variable `--mod` set per module at the end of `static/app.css` (a new module needs one line there). One collapsible section per module (`.sidebar-section` button + `#nav-<module>`), state kept in `localStorage.navFolded` by `app.js`. Pages can add `{% block head %}` and `{% block scripts %}`.
 - `static/app.js` bulk selection (3.12.0): `<table data-bulk="#formId">` with `input.bulk-sel` (value = id) per row and `input.bulk-all` in the header; on submit the form gets one hidden `ids` per ticked row; `[data-bulk-count]` shows the count, the submit button is enabled only with a selection, elements with `data-bulk-for="<action> …"` show only for those actions, an `<option data-confirm="… {n} …">` asks first. Routes: `POST /ruddho/hosts/bulk`, `POST /ruddho/profiles/bulk`, `POST /sutra/hosts/bulk`.
 - `static/app.js` also makes tables sortable (3.11.0): `<table data-sortable id=…>`; a cell's `data-sort` wins over its text, IPv4 addresses and numbers sort by value, empty cells last, `<th data-nosort>` stays fixed, the last sort is kept in `localStorage` (`sort:<table id>`). Used on both Hosts pages.
@@ -1188,9 +1220,10 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 
 ### 11.6 Common changes
 - **New permission**: add it to `rbac.PERMISSIONS`, then use `Depends(require("x.y"))` in a route.
-- **New setting**: add it to `core.SETTING_DEFAULTS` and to `core_routes.SETTINGS_FORM`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
+- **New setting**: add it to `core.SETTING_DEFAULTS` and to the `fields` of its page in `settings_routes.PAGES`. If agents need it, add it to `agent_api.agent_settings()` and the agent's `DEFAULT_SETTINGS`.
+- **New table that grows**: give it a `RowCat` / `FileCat` in `retention.CATEGORIES` and a default in `SETTING_DEFAULTS`; the page, the preview and the clean-up pick it up.
 - **New column**: add it to `models.py` **and** `migrate.ADDED_COLUMNS`.
-- **New module**: add it to `rbac.MODULES` (title, subtitle, icon) and its permissions to `PERMISSIONS` with that module key; create `portal/app/modules/<name>/` (`routes.py`, `access.py`); in `main.py` include the router and `NAV.extend([...])` with `"section": "<name>"` inside `if "<name>" in config.modules`; add the key to `config.modules`' allowed list, to the sidebar loop in `base.html`, to the role page order in `core_routes.py` and to the installer menu (`normalize_modules` in `install.sh`). Tables go in `models.py` with a `<prefix>_` table name. A Settings section of a module goes in `SECTION_MODULE` in `core_routes.py` so it hides with the module.
+- **New module**: add it to `rbac.MODULES` (title, subtitle, icon) and its permissions to `PERMISSIONS` with that module key; create `portal/app/modules/<name>/` (`routes.py`, `access.py`); in `main.py` include the router and `NAV.extend([...])` with `"section": "<name>"` inside `if "<name>" in config.modules`; add the key to `config.modules`' allowed list, to the sidebar loop in `base.html`, to the role page order in `core_routes.py` and to the installer menu (`normalize_modules` in `install.sh`). Tables go in `models.py` with a `<prefix>_` table name. Its settings go in `settings_routes.PAGES` as pages with `module="<name>"`, so they hide with the module.
 - **New or changed screen**: update its guide in `portal/app/kb/sops_<module>.py` (text and selectors) and rebuild its pictures (`--only <module>/<slug>`, §23.4). A new module gets a `sops_<module>.py`, an entry in `catalog.MODULE_ORDER` / `SOPS` and its colour in the `.kb-*` styles.
 - **Agent change**: bump `VERSION` in `nirbaak-agent.py` (agents 1.9.0+ upgrade themselves to it after the portal upgrade), keep it standard-library only and Python 3.6-compatible, and make sure `nirbaak-agent.py version` still works without root (the self-upgrade test-runs it). Never rename `upgrade_guard()` out of the `run` path: it is what rolls back a broken release.
 
@@ -1228,11 +1261,11 @@ sudo docker compose logs -f portal | grep -i sutra   # Baakkalap: SSH / guacd ha
 sudo docker compose logs -f guacd              # RDP / VNC gateway (connection refused, security, auth)
 ls -lt /opt/baaknet/sutra-logs | head          # SSH session logs (<host>-<YYYYmmdd-HHMMSS>.log)
 sudo less -R /opt/baaknet/sutra-logs/<file>.log  # replay a session log with its colours
-sudo docker compose logs worker | grep -i rotated  # session log rotation
+sudo docker compose logs worker | grep -i retention  # daily clean-up: what was removed, compacting, errors
 sudo docker compose logs worker | grep -i shutro   # Baak Shutro: reminders sent, scheduled task lists, stakeholder API pulls
 ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.sh safety dumps
 ```
-In the portal: **Firewall events** (per host and global), **Audit log** (Baakkalap actions are `sutra.*`, incl. every SFTP upload / download / delete), **Baakkalap → Sessions & logs**, and **Settings → Email delivery** (outbox, status and last error).
+In the portal: **Firewall events** (per host and global), **Audit log** (Baakkalap actions are `sutra.*`, incl. every SFTP upload / download / delete), **Baakkalap → Sessions & logs**, and **Settings → Email (SMTP) → Email delivery** (outbox, status and last error).
 
 **Bulk installer (workstation, §8.5)**: next to the enrollment CSV, `baak-bulk-agent-<date-time>.log` (every step and every line the hosts printed) and `baak-bulk-agent-<date-time>-results.csv` (one row per host: SSH port, status, enrolled by, portal reachable, service, hostname, OS, detail). Add `-v` to see host output live.
 
@@ -1260,13 +1293,13 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 
 | Symptom | Check / fix |
 |---|---|
-| No sign-in code email arrives (3.49.0) | 2FA needs SMTP: check *Settings → SMTP* and the *Outbox*/*Send test email*. Codes are sent immediately (not via the outbox), so an SMTP error shows as a red flash on the sign-in page. With no SMTP host, 2FA is off and login goes straight through. A wrong/expired code says so; six wrong codes or six resends in 10 minutes restart the sign-in. |
-| Locked out of 2FA for everyone / SMTP broke | Sign in with the `.env` break-glass `admin` (`BAAKNET_LOCAL_ADMIN_PASSWORD` in `/opt/baaknet/.env`) — it skips 2FA when mail is undeliverable — then fix *Settings → SMTP*. |
+| No sign-in code email arrives (3.49.0) | 2FA needs SMTP: check *Settings → Email (SMTP)* (*Email delivery* and *Send test email* on the same page). Codes are sent immediately (not via the outbox), so an SMTP error shows as a red flash on the sign-in page. With no SMTP host, 2FA is off and login goes straight through. A wrong/expired code says so; six wrong codes or six resends in 10 minutes restart the sign-in. |
+| Locked out of 2FA for everyone / SMTP broke | Sign in with the `.env` break-glass `admin` (`BAAKNET_LOCAL_ADMIN_PASSWORD` in `/opt/baaknet/.env`) — it skips 2FA when mail is undeliverable — then fix *Settings → Email (SMTP)*. |
 | Red box *This host's iptables refused a raw rule* / event `raw_rule_refused` (3.48.0) | The error is in the box. *Bad value for "--uid-owner"*: the user does not exist on that host (create it, or use the numeric id). *Couldn't load match*: the iptables module is missing there. *Invalid argument* / *line N failed*: the kernel does not allow that match in this chain. Fix the host or the rule, then *Re-apply all*. All other rules are active meanwhile. |
 | *Submit N rules* saved nothing (3.40.0) | One rule was wrong: the red message says which (*Rule 2: ...*); all rules are still in the form. Fix that one and submit again. Nothing is saved until every rule is valid. |
 | A host report email does not arrive (3.43.0) | *Recent reports* shows the state: *being made…* = the worker is not running (`docker compose ps`, `docker compose logs worker`); *failed* = hover for the error; *N host(s)* = it is made: check Settings → SMTP and the email outbox (Administration → Email). The CSV can always be downloaded from the page. |
 | A host report column is empty (3.43.0) | Pending hosts have no agent yet; CPU / memory / storage need agent 1.14.0+, interfaces 1.13.0+ (agents upgrade themselves). Values are from the agent's last sync. |
-| No RESOLVED email after a host came back (3.40.0) | Only alerts sent with 3.40.0 or later can be resolved (older events have no `alert_ref`). Check Settings → *Email when an alerted problem is fixed*, host mutes (§10.4a) and that the fixing event is one of the §10.4 table (e.g. `online` for `offline`). The bell turns green only when every problem of that alert is fixed. |
+| No RESOLVED email after a host came back (3.40.0) | Only alerts sent with 3.40.0 or later can be resolved (older events have no `alert_ref`). Check Settings → Baak Songjom → Alerts & emails → *Email when an alerted problem is fixed*, host mutes (§10.4a) and that the fixing event is one of the §10.4 table (e.g. `online` for `offline`). The bell turns green only when every problem of that alert is fixed. |
 | The RESOLVED email is not in the same thread (3.40.0) | It uses the alert's subject template; mail clients thread by subject. If the subject template contains changing text (`{title}`, `{time}`), remove it: default `{prefix} {severity}: {host}`. |
 | A host or policy I ticked in a group list "disappeared" (3.39.0) | The search box above the list hides entries that do not match; they stay ticked and are saved. Clear the search or tick *selected only* to see every ticked entry. |
 | A policy shows fewer rules than it has (3.39.0) | The rule search or a *Filter by* tick is still set (kept per browser tab). Clear the search box and the ticks; the count beside the box says *N of M rule(s)*. |
@@ -1330,7 +1363,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | A change is not reaching the host / host shows *Change request #n* | The user's role needs approval (§10.8). Open the request: *Submit for approval*, then an approver approves. Pending requests are listed under *Approvals* |
 | Approvers get no approval email | `mail-test` (above); check the role's approver lines resolve to users with real emails (local `@local` accounts get none); without matches the superadmins are emailed |
 | Host page: *N rule(s) with an in/out interface are not applied* | The agent is older than 1.7.0. Upgrade it (§9) |
-| Host page shows *x.y.z available* and the agent does not upgrade | Agents older than 1.9.0 cannot upgrade themselves: upgrade once by hand (§9). Otherwise check Settings → *Agents upgrade themselves automatically*, the host's events for `agent_upgrade_failed` (reason in the details) and `journalctl -u NirBAAK-agent \| grep -i upgrad`. A failed file is retried after 6 hours, or at once after `systemctl restart NirBAAK-agent` once the cause is fixed |
+| Host page shows *x.y.z available* and the agent does not upgrade | Agents older than 1.9.0 cannot upgrade themselves: upgrade once by hand (§9). Otherwise check Settings → Baak Songjom → Agents → *Agents upgrade themselves automatically*, the host's events for `agent_upgrade_failed` (reason in the details) and `journalctl -u NirBAAK-agent \| grep -i upgrad`. A failed file is retried after 6 hours, or at once after `systemctl restart NirBAAK-agent` once the cause is fixed |
 | `agent_upgrade_failed`: *did not work here; rolled back* | The new agent crashed on this host and the previous one was put back. Send `journalctl -u NirBAAK-agent --since -1h` to the developer. The broken file is not retried for 6 hours |
 | Browser: *Not secure* / `NET::ERR_CERT_AUTHORITY_INVALID` | Self-signed certificate. Get a trusted one with `letsencrypt.sh` or trust the portal certificate on your PCs (§6.1) |
 | `letsencrypt.sh`: *Timeout during connect (likely firewall problem)* / *Connection refused* on port 80 | Let's Encrypt could not reach `http://<name>/.well-known/...`: public TCP 80 is not forwarded to this server. Ask for the forward, or use `--method dns` |
@@ -1344,7 +1377,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | *iptables -nvL* page keeps "Asking the agent…" | The agent is offline or older than 1.10.0; the page then shows the copy built from iptables-save (no counters) |
 | A user does not get the rights of their user group | The group needs a role (User groups → Edit → *Role for members*), or a grant / editor entry naming `group:<name>`. The user sees their roles under *Account* |
 | *Reference is required* when saving a rule | Every rule needs a reference (ticket, change request or reason); it becomes part of the iptables comment |
-| A module's emails still come from the old address or keep `[Baak SHOILI]` | Settings → *Email per module*: an empty From falls back to *SMTP → From*; clear the prefix field for no prefix. Emails queued before the change keep their subject. A customised host subject template must use `{prefix}` instead of `[{app}]` |
+| A module's emails still come from the old address or keep `[Baak SHOILI]` | Settings → the module's own emails page (list: *Email (SMTP) → Sender per module*): an empty From falls back to the SMTP From; clear the prefix field for no prefix. Emails queued before the change keep their subject. A customised host subject template must use `{prefix}` instead of `[{app}]` |
 | Emails of one module fail with `553`/`550 ... sender address rejected` or `not owned by user` | The mail server does not accept that module's From address (with SMTP authentication many servers allow only the login's own address and its aliases). Add the address as an alias on the mail server or use one it accepts; *Send test email* with that module shows the error |
 | Emails fail with `454 4.7.1 ... Relay access denied` | The mail server answered but refuses to relay for **this server's IP**. Relays like Postfix only forward mail for addresses in their `mynetworks` (the Zabbix server is in it; the Baak SHOILI server is not yet). The From address does not matter (it need not be a real mailbox). Fix one of: ask the mail admin to add the Baak SHOILI server's outgoing IP to the relay allow list (Postfix: `mynetworks`); or use an SMTP account (username + password, usually port 587 + STARTTLS); or relay through a host already allowed. Find the IP the mail server sees in its log (`grep 'Relay access denied' /var/log/maillog`). Test: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;s=smtplib.SMTP('mx.example.com',25,timeout=10);s.ehlo('example.com');print(s.mail('alert@example.com'));print(s.rcpt('you@example.com'))"` (rcpt must return 250) |
 | Emails fail with `[Errno 111] Connection refused` | Nothing listens on that host:port, usually the default port **587**. For a relay like Zabbix's (`mx.example.com`, port 25, no security, no auth): SMTP host `mx.example.com`, port `25`, Connection security **None**, HELO `example.com`, username empty, From `IPT Alert <iptalert@example.com>`, format HTML. Check reachability from the container: `cd /opt/baaknet && sudo docker compose exec portal python -c "import smtplib;print(smtplib.SMTP('mx.example.com',25,timeout=10).noop())"` |
@@ -1357,11 +1390,11 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Agent behind NAT | Works: the agent only makes outgoing HTTPS calls to the portal, and the portal never connects to the agent. The host only needs to resolve and reach `BAAKNET_PUBLIC_URL`. The host's IP in the portal is a label; the portal sees the NAT's public IP |
 | Agent can't reach portal | `curl -v --cacert /etc/nirbaak/portal-ca.crt https://<portal>/healthz` from the client. For LAN hosts behind the same NAT, add an `/etc/hosts` entry (§6) |
 | Host stays *pending r5 (has r4)* | Agent offline, or apply failing: check the host's events for `apply_failed` and `journalctl -u NirBAAK-agent`. It retries every 5 minutes |
-| `managed_tampered` alerts after another firewall restarts (Issabel, firewalld, ufw reload) | That tool rebuilt iptables and removed `BR_*` chains. Click **Re-apply all** on the host, or enable Settings → *Re-apply Baak Songjom chains automatically* |
-| Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* |
+| `managed_tampered` alerts after another firewall restarts (Issabel, firewalld, ufw reload) | That tool rebuilt iptables and removed `BR_*` chains. Click **Re-apply all** on the host, or enable Settings → Baak Songjom → Agents → *Re-apply Baak Songjom chains automatically* |
+| Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → Baak Songjom → Agents → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* (Alerts & emails) |
 | Locked out of SSH after enabling the DROP | Use the console, or a session that is still open: `sudo iptables -D INPUT -j BR_BASE_END_IN`. Whitelist your SSH port in a profile, then Save baseline again |
 | Emergency: remove everything on a client | `sudo /opt/nirbaak/uninstall.sh --remove-chains` |
-| A module is missing from the menu | It is switched off: **Administration → Settings → Modules** (superadmin). If it is not listed there it is not installed: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` (installs all). Or the user's roles lack its permissions (Roles → that module's card) |
+| A module is missing from the menu | It is switched off: **Administration → Settings → Modules on / off** (superadmin). If it is not listed there it is not installed: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` (installs all). Or the user's roles lack its permissions (Roles → that module's card) |
 | Baakkalap: SSH tab says *Connection closed (1006)* at once, RDP / VNC *Connection failed* | 1. nginx still has the old config: `cd /opt/baaknet && sudo docker compose exec web nginx -T 2>/dev/null \| grep -A4 sutra/ws` must print the WebSocket block; if empty, `sudo docker compose up -d --force-recreate web`. 2. The real error is in `sudo docker compose logs --since 5m portal \| grep -v healthz \| tail -60` (e.g. `PermissionError ... /sutra-logs/...` → `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs`, fixed in 2.0.1). 3. An own reverse proxy / load balancer in front must pass `Upgrade` / `Connection` headers for `/sutra/ws/` (see `nginx/https.conf`). Browser: F12 → Network → *WS* shows the socket's status (101 = open) |
 | Baakkalap: *Warning: no session log, the log folder is not writable* | `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs` (re-running `install.sh` does it too) |
 | SSH: *Cannot connect: ... timed out / refused* | The **server** (portal container) must reach the host's SSH port: `cd /opt/baaknet && sudo docker compose exec portal python -c "import socket;socket.create_connection(('10.0.0.11',22),5);print('ok')"`. If the host runs Baak Songjom, whitelist the portal server's IP for port 22 in a policy |
@@ -1371,7 +1404,11 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | RDP: *Server refused connection (wrong security type?)* | Change the host's *RDP security* (any / NLA / TLS / RDP) to what the Windows server allows; NLA needs the right user, password and domain. Check `sudo docker compose logs guacd` |
 | RDP / VNC: black screen or *Authentication failure* | VNC usually wants only a password (leave the user name empty); some VNC servers allow one viewer at a time |
 | Host import: *invalid name 'X'* | Names: max 64 characters, start with a letter or digit, then letters (any language), digits, space and `. _ - ( ) [ ] @ # + , : / & '`. Not allowed: `;` `|` (CSV name separators), `"` `<` `>` `\`, emoji. The message says which rule failed (from 2.2.0; 2.1 and older allowed only A-Z, 0-9, space, `. _ -`) |
-| Many-sessions alert email never arrives | SMTP must work (Settings → *Send a test email*), and the session administrators need a real address (not `@local`); the warning on *Sessions & logs* and the audit entry appear anyway |
+| The server's disk fills up (3.51.0) | *Settings → Storage & retention* shows which part is big; on the server: `sudo du -xh --max-depth=2 /opt/baaknet /var/backups /var/lib/docker \| sort -h \| tail -20` and `sudo docker system df`. Lower the numbers, *Preview without saving*, save, *Clean up now*, then *Compact database now* (§16.5) |
+| The clean-up ran but the disk is not freer (3.51.0) | Normal for the database: freed rows are reused, the files shrink only after *Compact database now*. It skips a table when the disk has no room for the temporary copy; the reason is in *Last clean-ups* and in `docker compose logs worker` |
+| *Waiting for the worker* stays on the storage page (3.51.0) | The worker is not running: `cd /opt/baaknet && sudo docker compose ps worker`, `sudo docker compose logs --tail 50 worker` |
+| A setting is not where it used to be (3.51.0) | Type a word of its name in the search box of *Administration → Settings*, or see the table in §7.3 |
+| Many-sessions alert email never arrives | SMTP must work (Settings → Email (SMTP) → *Send test email*), and the session administrators need a real address (not `@local`); the warning on *Sessions & logs* and the audit entry appear anyway |
 | WinBox: *WinBox is not available yet: ...* / Hosts page *WinBox gateway not ready* | The gateway could not download WinBox: `cd /opt/baaknet && sudo docker compose logs winbox \| tail -20`. The server needs HTTPS to mikrotik.com and download.mikrotik.com, or copy the zip in by hand (§17.6). It retries every 10 minutes |
 | WinBox: *the WinBox gateway is not reachable* | `sudo docker compose ps winbox`; `COMPOSE_PROFILES` must contain `winbox` and `BAAKNET_WINBOX=true` (re-run `install.sh`, answer yes) |
 | WinBox tab opens but shows *Could not connect* / login error inside WinBox | The router must accept WinBox (TCP 8291 or the host's WinBox port) from the portal server's IP: `/ip service print`, its *available-from* list, firewall / Baak Songjom policy. Wrong user or password shows WinBox's own message; type it there again |
@@ -1379,8 +1416,8 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Console: sessions are gone after coming back | They ended meanwhile: idle timeout, terminated, the remote side closed, or the portal restarted (an upgrade or `docker compose restart portal` ends all sessions). *Sessions & logs* → history shows the reason |
 | Console: *This session is now shown in another browser tab* | The console was opened in another browser tab or window; the session runs on there. Click *Show it here* to take it back |
 | RDP desktop keeps its old size after coming back | After a rejoin guacd may keep the desktop size the session was opened with; the picture is then scaled to fit the pane. Close the tab and connect again for a new size |
-| Sessions end after 15 minutes | Idle timeout without keyboard / mouse input: Settings → *Baakkalap: remote sessions* (0 = never) |
-| No session logs / *Log not found (it may have been rotated away)* | Logging was off for that session, or rotation removed it (Settings: keep days / count). `/opt/baaknet/sutra-logs` must be owned by uid 10001 |
+| Sessions end after 15 minutes | Idle timeout without keyboard / mouse input: Settings → Baakkalap → *Sessions & emails* (0 = never) |
+| No session logs / *Log not found (it may have been rotated away)* | Logging was off for that session, or the clean-up removed it (Settings → Storage & retention: days, files, MB). `/opt/baaknet/sutra-logs` must be owned by uid 10001 |
 | Saved credentials fail with *InvalidTag* after moving the server | Credentials are encrypted with `BAAKNET_SECRET_KEY` and the user's id and email: a new secret key, or a user deleted and created again, makes old credentials unreadable. Users save them again (they are never in backups by design) |
 | Tab memory shows *n/a* for RDP / VNC | guacd must share the portal's process list: `docker-compose.yml` has `pid: "service:portal"` under `guacd`; re-run `install.sh` (or `sudo docker compose up -d --force-recreate portal guacd`) |
 | SSH: selecting text does not copy | Browsers allow clipboard writes only on HTTPS (or localhost). On plain HTTP the portal falls back to the old copy command; if that is blocked too, use the browser menu (Edit → Copy). Right-click paste needs clipboard *read* permission: allow it when the browser asks, or use Ctrl+Shift+V |
@@ -1392,11 +1429,11 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Baak Boraddo: *at most 10,000 per request* | Narrow the search, split the CSV, or raise *Most numbers in one request* in Prefixes & approvers |
 | Baak Boraddo: a search says *For a range give the N subscriber digits* | With two fields, type the digits after the prefix (e.g. `111000` and `111999`) or full numbers (`09609111000`) in both |
 | A multi-host script run stays *waiting* | The agent picks commands up on its next poll; offline hosts are shown *expired* after 10 minutes and the run closes then (email sent). Agents older than 1.12.0 are skipped when you start the run |
-| Someone gets too many / no host notifications | Check Settings → *Notification rules* (who × severity × hosts × channel) and the two *alerts.receive* switches above it; a user can see their roles on *Users* |
+| Someone gets too many / no host notifications | Check Settings → Who gets alerts → *Notification rules* (who × severity × hosts × channel) and the two *alerts.receive* switches above it; a user can see their roles on *Users* |
 | A list page shows columns in an odd order, or the *Columns* button is missing | Open *Columns* → *Default* to clear your saved layout for that list. No button: press Ctrl+F5 once after an upgrade (old `app.js` in the browser cache). If *Columns* turns red, the save failed (session expired): reload and save again |
 | Baak Shutro: no reminder box | The box is for the task's **lead** only and opens within 30 s after the worker reaches the reminder time (`docker compose logs worker \| grep -i reminder`). A reminder time that is already past when you save the task is not fired. A completed task gets no reminder. Closing the box with ✕ asks again after 5 minutes; *Postpone* sets a new reminder time |
 | Baak Shutro: the date fields are plain text boxes, or cards cannot be dragged | The browser could not load flatpickr / SortableJS from cdn.jsdelivr.net (same as Bootstrap): allow that site, then Ctrl+F5. Dates can still be typed as `2026-12-06 09:30` |
-| Baak Shutro: an email did not come | Administration → Settings → *Email delivery* for SMTP errors; Baak Shutro → *Emails & schedules*: the event must be ticked. Update / change emails go to the lead and the creator, not to the person who made the change unless cc'd |
+| Baak Shutro: an email did not come | Administration → Settings → Email (SMTP) → *Email delivery* for SMTP errors; Baak Shutro → *Emails & schedules*: the event must be ticked. Update / change emails go to the lead and the creator, not to the person who made the change unless cc'd |
 | Baak Shutro: a scheduled task list did not go | It goes on the ticked days at the time set (portal time zone), at most 2 hours late (e.g. after a restart); a list made after its time today first goes the next day. *Save and send now* sends at once |
 | Baak Shutro: a user cannot see a task | Without `shutro.view` a user sees only the tasks they lead or created. Give the *Task User* / *Task Manager* role |
 | A rule shows packets 0 and its source is `0.0.0.0` in `iptables -nvL` | `0.0.0.0` without `/0` is one single address, so the rule never matches. Since 3.24.1 the portal turns it into `0.0.0.0/0` (any); before that, edit the rule's source to `0.0.0.0/0` and push |
@@ -1437,7 +1474,7 @@ There are five ways to keep or move data. Pick by what you need:
 |---|---|---|
 | Edit or bulk-add hosts, groups or profiles in a spreadsheet; copy profiles to another portal | **CSV** (Baak Songjom → *Import / export* button on Hosts, Whitelist policies, Host groups) | your PC |
 | Copy all or part of the portal (settings, users, roles, profiles, hosts...) to a file, or roll back a change | **Portal backup** (Administration → *Backup & restore*) | download, or `/opt/baaknet/backups` |
-| Have a recent copy without thinking about it | **Automatic portal backup** (worker, Settings → *Agent monitoring*) | `/opt/baaknet/backups` |
+| Have a recent copy without thinking about it | **Automatic portal backup** (worker, Settings → *Backups*) | `/opt/baaknet/backups` |
 | Rebuild the whole server (database, `.env`, certificates) after a disk failure or move to a new machine | **`backup.sh` / `restore.sh`** on the server | `/var/backups/baaknet` (or `--dir`) |
 | A client host must survive without the portal | The **agent** keeps `/var/lib/nirbaak/last_good.rules` | each host |
 
@@ -1468,19 +1505,19 @@ Administration → **Backup & restore** (permission `backup.manage`).
 - **Download** (`.json.gz` or `.json`) or **Save on server** (`/opt/baaknet/backups`, listed on the page with download / delete).
 - **Restore**: upload a file or choose a stored one; tick sections (none = all in the file).
   - *Merge*: add what is missing, update what exists (matched by name / email), keep everything else.
-  - *Replace*: delete the current rows of the chosen sections first, then load the file. Your own account and `@local` break-glass accounts are never deleted; roles in use are kept; the **audit log is never deleted** (restored entries are appended, duplicates skipped).
+  - *Replace*: delete the current rows of the chosen sections first, then load the file. Your own account and `@local` break-glass accounts are never deleted; roles in use are kept; the **audit log is never deleted by a restore** (restored entries are appended, duplicates skipped).
   - **Dry run** (ticked by default) shows the counts and warnings and saves nothing.
   - Before a real restore the current state (all sections, with secrets) is saved as `baaksal-pre-restore-<time>.json.gz`, so a restore can itself be undone by restoring that file.
   - Every restored host gets a new revision, so its agent re-applies the restored profiles on its next poll.
 - Backups restore into a newer portal version. Files are matched by names, so they also move data between two installations.
 
-**Automatic backups**: Settings → *Agent monitoring* → *Automatic backup every (hours)* (default 24, 0 = off) and *Keep* (default 14). The worker writes `baaksal-auto-<time>.json.gz` (all sections with secrets, events and audit of 30 days) and deletes the oldest beyond *Keep*.
+**Automatic backups**: Settings → *Backups* → *Automatic backup every (hours)* (default 24, 0 = off) and *Keep* (default 14). The worker writes `baaksal-auto-<time>.json.gz` (all sections with secrets, events and audit of 30 days) and deletes the oldest beyond *Keep* (the same number is on *Storage & retention*, next to those for pre-restore and hand-made backups).
 
 ### 16.3 Whole-server backup (`backup.sh`)
 
 ```bash
 sudo /opt/baaknet/backup.sh                          # -> /var/backups/baaknet/baaksal-server-<time>.tar.gz
-sudo /opt/baaknet/backup.sh --dir /mnt/nas/baaksal --keep 30
+sudo /opt/baaknet/backup.sh --dir /mnt/nas/baaksal --keep 30   # a number > 0 in Settings → Storage & retention wins
 sudo /opt/baaknet/backup.sh --no-portal-backups      # leave /opt/baaknet/backups out
 sudo /opt/baaknet/backup.sh --with-session-logs      # also the Baakkalap SSH session logs (sutra-logs/)
 sudo /opt/baaknet/backup.sh --install-cron 02:30     # nightly at 02:30 (/etc/cron.d/baaksal-backup)
@@ -1506,6 +1543,59 @@ sudo /opt/baaknet/restore.sh FILE --config-only   # only .env and certificates
 
 Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz | sudo docker compose -f /opt/baaknet/docker-compose.yml exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'`.
 
+### 16.5 Storage: what is kept, for how long (3.51.0)
+
+*Administration → Settings → Storage & retention* (`settings.manage`). The worker cleans up **once a day** at the time on the page (default **03:30**, portal time zone). `0` keeps that data forever.
+
+| Data | Where | Default | Smallest |
+|---|---|---|---|
+| Audit log | database | 365 days | 30 days |
+| Bell notifications | database | 90 days | 1 |
+| Sent emails (text, HTML) | database | 30 days | 1 |
+| Failed emails, with attachments | database | 90 days | 1 |
+| Automatic portal backups | `/opt/baaknet/backups` | newest 14 | 1 |
+| Copies made before a restore | `/opt/baaknet/backups` | newest 10 | 1 |
+| Backups saved by hand | `/opt/baaknet/backups` | forever | 1 |
+| Songjom: host events, information | database | 90 days | 7 |
+| Songjom: host events, warning and critical | database | 365 days | 30 |
+| Songjom: command output and script runs | database | 90 days | 1 |
+| Songjom: host reports (CSV) | database | 30 days | 1 |
+| Songjom: decided change and grant requests | database | 365 days | 1 |
+| Baakkalap: SSH / Telnet session logs | `/opt/baaknet/sutra-logs` | 90 days, 2000 files, 5120 MB | 1 |
+| Baakkalap: session history | database | 365 days (a row stays while its log file exists) | 1 |
+| Boraddo: decided number requests | database | forever (they are the booking record) | 30 |
+| Shutro: files on finished tasks | database | forever (days count from completion) | 30 |
+| Shutro: change history of finished tasks | database | forever | 30 |
+
+**Never deleted**: users, hosts, policies, numbers, tasks and their updates, emails waiting to be sent, open requests, files of open tasks, the log of a running session, and the data of a module that is switched off.
+
+- **See before you delete**: each line shows what is stored now, since when, and what the next clean-up removes. *Preview without saving* recounts with the numbers you typed.
+- **Clean up now** runs with the saved numbers. Deleting is final: take a backup first if you may need the data (`sudo /opt/baaknet/backup.sh`).
+- **Record**: *Last clean-ups* on the page, audit log `retention.run` / `retention.compact`, changed limits as `settings.update`. If something fails, everyone with `settings.manage` gets a bell notification.
+- A deleted file on a finished Shutro task disappears from the task; its updates and texts stay.
+
+**Database files do not shrink by themselves.** MariaDB keeps the space of deleted rows inside the table's file and uses it for new rows, so with limits set the files stop growing instead of getting smaller. *Compact* rebuilds a table without the empty space (`OPTIMIZE TABLE`) and returns it to the disk. Default: monthly after the clean-up, tables with at least 100 MB unused; *Compact database now* takes tables from 10 MB. The portal stays usable meanwhile (large tables make it slower for a while). A table is skipped if the disk does not have 1.5 × its size + 512 MB free, because MariaDB first writes a full copy. So do not wait until the disk is completely full.
+
+**On the server, outside the portal** (same page, box *Outside the portal*; the numbers go to `/opt/baaknet/backups/retention.conf`, which the scripts read the next time they run):
+
+| Data | Default | Used by |
+|---|---|---|
+| Whole-server backups `/var/backups/baaknet/baaksal-server-*`, and as many `pre-restore-*.sql.gz` | 0 = `--keep` of `backup.sh` (14) | `backup.sh` |
+| Installer logs `~/baaknet-installation-*.log` | newest 10 | `install.sh` |
+| Portal image versions in Docker | 2 (this one and the one before) | `install.sh` |
+| Container logs (portal, worker, db, web …) | 10 MB per file, 5 files per container | `install.sh` writes `BAAKNET_LOG_MAX_SIZE` / `BAAKNET_LOG_FILES` to `.env`, Docker rotates |
+
+`backup.sh` also cuts its own `/var/log/baaksal-backup.log` when it is over 1 MB. Copies of `.env` and `certs` made by `restore.sh` (`*.pre-restore-*`) are small and stay. The agents' files on the client hosts are not part of this.
+
+```bash
+cd /opt/baaknet
+sudo du -sh backups sutra-logs /var/backups/baaknet          # files
+sudo docker system df                                        # images, volumes, containers
+sudo docker compose logs worker | grep -i retention          # what each clean-up removed
+sudo docker inspect -f '{{.Name}} {{.HostConfig.LogConfig}}' $(sudo docker compose ps -q)   # log limits in use
+cat backups/retention.conf                                   # numbers for install.sh and backup.sh
+```
+
 ## 17. Baakkalap: remote access (module 2)
 
 ### 17.1 What a user does
@@ -1517,7 +1607,7 @@ Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz
 5. A session ends when the user closes it, the remote side exits, an admin terminates it, or after **15 minutes without keyboard or mouse input** (Settings), whether a tab shows it or not. Users with `sutra.sessions.idle` can change the timeout of one session in its status bar (*idle N min*: 5 min to 8 h, until that session ends; audited as `sutra.session.idle`). The tab shows why a session ended and offers *Reconnect…*.
 6. Hosts and host pages have *Open SSH / RDP / VNC* buttons that start the console with that host already chosen (shown in a box; *Change host* opens the list).
 7. When the portal ends an SSH session (idle timeout, *Terminate*, ✕), it first sends Ctrl+C and `exit` to the shell and shows *[Baak SHOILI: ... Logging out with "exit".]*, so the host logs a normal logout (`last`, `/var/log/secure`); after 4 s it closes the connection regardless.
-8. If one user has **10 or more sessions open at once** (Settings → *Baakkalap*, 0 = off), everyone with `sutra.sessions.manage` gets an email listing them, the audit log gets `sutra.session.many`, and *Sessions & logs* shows a warning.
+8. If one user has **10 or more sessions open at once** (Settings → Baakkalap → *Sessions & emails*, 0 = off), everyone with `sutra.sessions.manage` gets an email listing them, the audit log gets `sutra.session.many`, and *Sessions & logs* shows a warning.
 
 ### 17.2 Hosts, groups, access and roles
 - **Hosts**: name (max 64 characters: letters of any language, digits, space and `. _ - ( ) [ ] @ # + , : / & '`, starting with a letter or digit; not `;` or `|`, which separate names in CSV), address (IP or DNS), default protocol, SSH / RDP / VNC ports, RDP security (any, NLA, TLS, RDP) and *ignore certificate*. Search box (any text), CSV export / import (same rules as Baak Songjom: dry run, add or update; no passwords).
@@ -1534,7 +1624,7 @@ Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz
 ### 17.4 Session logs
 - One file per SSH session with logging on: `/opt/baaknet/sutra-logs/<host>-<YYYYmmdd-HHMMSS>.log` (portal time zone, e.g. UTC+6). It starts with a header (host, user, login, client IP, start time) and ends with the end time and reason; between them is everything the terminal showed (what was typed is echoed by the shell).
 - *Sessions & logs*: search the history, view (plain text), download plain text or raw (with colours: `less -R` / `cat` in a terminal replays it), tick several and **Export ticked logs** (zip).
-- **Rotation** (worker, hourly): delete logs older than *N days* (default 90) and keep at most *N files* (default 2000). Settings → *Baakkalap: remote sessions*, where *Always log SSH sessions* makes logging mandatory.
+- **Rotation** (daily clean-up, §16.5): logs older than *N days* (default 90) go, at most *N files* (default 2000) and *N MB* together (default 5120) stay, oldest first out; the log of a running session is never touched. The list of sessions itself is kept 365 days. Settings → Baakkalap → *Sessions & emails*: *Always log SSH sessions* makes logging mandatory.
 - RDP / VNC sessions are listed in the history (who, when, how long) but their screen is not recorded.
 
 ### 17.5 Which VNC server on the host
@@ -1567,7 +1657,7 @@ RouterOS CLI also works over **SSH** (`/ip service ssh`).
 - **SSH without a saved login**: leave *User name* and / or *Password* empty. The terminal then asks `login as:` and `<user>@<host>'s password:` (typing is not shown for the password, Backspace works, Ctrl+C cancels), like PuTTY. A wrong password is asked again up to 3 times; servers with keyboard-interactive login (OTP, PAM prompts) show their own prompts. A saved credential or a typed password / key still logs in at once.
 
 ### 17.6d One host list with Baak Songjom (3.7.0)
-*Settings → Hosts: Baak Songjom and Baakkalap* (shown when both modules are installed):
+*Settings → Baakkalap → Shared host list* (shown when both modules are installed):
 - **Off**: each module keeps its own host list.
 - **Same IP = same name** (default): a Baak Songjom host and a Baakkalap host with the same IP get the same name; a rename in either module follows in the other within 20 seconds (the first sync uses the Baak Songjom name).
 - **Full**: same names, and a host added in one module is added to the other: Baak Songjom → Baakkalap as an SSH host on port 22; Baakkalap → Baak Songjom as a host waiting for its agent (*Generate enrollment command* on its page).
@@ -1622,7 +1712,7 @@ Everything runs as one Docker Compose project called `baaknet` in `/opt/baaknet`
 |---|---|---|
 | `web` | nginx: HTTPS, the only published port (`BAAKNET_PORT`) | always |
 | `portal` | FastAPI web app (pages, agent API, SSH, WebSockets) | always |
-| `worker` | background jobs: emails, offline detection, auto-push, backups, log rotation, notification cleanup | always |
+| `worker` | background jobs: emails, offline detection, auto-push, backups, daily storage clean-up (§16.5) | always |
 | `db` | MariaDB LTS (volume `baaknet_db_data`) | always |
 | `guacd` | Apache Guacamole proxy for RDP / VNC / WinBox | Baakkalap installed (`COMPOSE_PROFILES` has `sutra`) |
 | `winbox` | WinBox gateway (virtual desktops for MikroTik) | WinBox gateway enabled (`winbox` profile) |
@@ -1667,7 +1757,7 @@ sudo docker compose top              # processes inside each container (guacd sh
 sudo docker system df                # disk used by images, containers, volumes, build cache
 sudo docker system df -v | grep baaknet   # per volume (db_data, winbox_app)
 sudo du -sh /opt/baaknet/sutra-logs /opt/baaknet/backups
-sudo docker image prune              # remove old, unused images after upgrades
+sudo docker image prune              # remove unused image layers (install.sh already removes old portal versions, §16.5)
 ```
 
 **Communication between the containers**
@@ -1783,7 +1873,7 @@ Built to the *IPTSP API Integration Guide* (base `https://iptsp.entrysystembd.co
 3. **Query filters** (optional, one per line): `status=active`, `number=09609` (prefix search), `cdr_name=Acme` (part of the name), `exact=09609000123`. Values are URL-encoded (`+` → `%2B`); an empty value is left out because the API rejects empty filters.
 4. **Check connection** calls `health.php` (expected: *IPTSP PHP endpoint reachable*). **Test** reads every page and shows what would change, including how many numbers came more than once. **Save**, then *Run now* or let the worker run it every N minutes.
 
-**Schedule (3.27.2):** *every N minutes* counts from the end of the previous run; **every X days at HH:MM** (portal time zone from *Settings → Time zone*) starts a run at that time every X days, the first one at the next such time after saving. For a big IPTSP pool, *daily at 02:00* (a quiet hour) is a good choice. *Run now* works at any time and does not move the schedule.
+**Schedule (3.27.2):** *every N minutes* counts from the end of the previous run; **every X days at HH:MM** (portal time zone from *Settings → General*) starts a run at that time every X days, the first one at the next such time after saving. For a big IPTSP pool, *daily at 02:00* (a quiet hour) is a good choice. *Run now* works at any time and does not move the schedule.
 
 How a run works (3.27.1): *Run now* (or the schedule) hands the source to the **worker**, which reads **one page at a time**: it maps and applies that page and saves the next page number in the same commit, about 40 seconds per worker tick, then the portal's other work continues. The list shows *running: page N of M*, records and changes so far, and refreshes itself. **Stop** ends the run after the current page; **Continue from page N** carries on from there, *Run from page 1* starts again. A failed page (e.g. 503 after the retries) stops the run with its message, and *Continue* retries that page. A worker or server restart in the middle continues by itself. *Test* reads the first 5 pages only. A repeated number whose records fall on two different pages is applied twice (the later page wins); within one page it is handled as below.
 
@@ -1921,7 +2011,7 @@ Every new bell notification the phone fetches (§21.7), for example a Baak Shutr
 
 ## 22. Baak Shutro: tasks, tickets and workflow (module 4)
 
-*Baak Shutro — Agile Task, Ticket & Workflow Tracker* (3.23.0). Install it with module **4** in `install.sh`, switch it on / off under Settings → Modules, give users a role (below).
+*Baak Shutro — Agile Task, Ticket & Workflow Tracker* (3.23.0). Install it with module **4** in `install.sh`, switch it on / off under Settings → Modules on / off, give users a role (below).
 
 ### 22.1 Roles and who sees what
 
@@ -1989,11 +2079,11 @@ Since 3.29.0 every module has a **Knowledge base**: short, step-by-step guides w
 - **Administration** guides need the Administration permission of their page (e.g. *Add a user* needs `users.manage`); a user without any Administration permission sees no *Administration* knowledge base at all (3.33.0).
 - Opening a guide you are not allowed to see shows *This guide is for roles that may use this feature*, with no content.
 
-### 23.3 The guides (59)
+### 23.3 The guides (62)
 | Module | Guides |
 |---|---|
 | Getting started (`/kb/start`, everyone) | Sign in, My account (password, theme), The bell, Dashboard widgets |
-| Administration (`/kb/admin`) | Allow people to log in, Add a user, Create a role, User groups, Email settings, Send a message, Switch modules on / off, Backup and restore, Audit log |
+| Administration (`/kb/admin`) | Allow people to log in, Add a user, Create a role, User groups, Email settings, Two-step verification, Send a message, Switch modules on / off, Storage and retention, Backup and restore, Audit log |
 | Baak Songjom (`/kb/ruddho`) | Add a host, Enroll the agent, Create a policy, Apply a policy to a host, Edit a policy, Add a rule as an iptables command, Check a host, Baseline, Global baseline, Request a change (approval), Approve a change, Firewall events, Mute a host's notifications, Run a command, Preset scripts, Give access to hosts, Policy groups, Host report (CSV by email), CSV import / export, Bulk enrollment, GeoIP countries |
 | Baakkalap (`/kb/sutra`) | Add a host, Save a credential, Open an SSH session, Copy files (SFTP), RDP / VNC / WinBox / Telnet, End other people's sessions, Session logs, Give access |
 | Baak Boraddo (`/kb/boraddo`) | Search numbers, Book or allot numbers, Ask the requester / reply / change a waiting request, Approve or reject a request, Number history, Import CSV, Export, Prefixes and approvers, API sources |

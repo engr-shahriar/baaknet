@@ -1,0 +1,7 @@
+<div class="card mb-3" id="mailModules"><div class="card-header"><i class="bi bi-person-vcard"></i> Sender per module</div>
+<div class="table-responsive"><table class="table table-sm mb-0 align-middle"><thead><tr><th>Emails of</th><th>From</th><th>Subject prefix</th><th></th></tr></thead><tbody>
+{% for k, label in mail_modules %}<tr><td>{{ label }}</td><td>{% if senders[k][0] %}{{ senders[k][0] }}{% else %}<span class="text-secondary">the From above</span>{% endif %}</td>
+  <td>{% if senders[k][1] %}<code>{{ senders[k][1] }}</code>{% else %}<span class="text-secondary">none</span>{% endif %}</td>
+  <td class="text-end">{% if k != 'core' %}<a href="/admin/settings/{{ mail_pages[k] }}#s-mail_from_{{ k }}">Change</a>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card-body small text-body-secondary py-2">Your mail server must accept these From addresses (with SMTP authentication it may only allow the login's own address or its aliases). Check one with <i>Send test email</i> below.</div></div>

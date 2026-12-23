@@ -58,10 +58,10 @@ if [ "$DO_DB" = 1 ]; then
   docker compose up -d db
   for i in $(seq 1 40); do docker compose exec -T db healthcheck.sh --connect >/dev/null 2>&1 && break; sleep 3; done
   echo "saving the current database to /var/backups/baaknet/pre-restore-$TS.sql.gz"
-  docker compose exec -T db sh -c 'exec mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --single-transaction --databases baaknet' \
+  docker compose exec -T db sh -c 'exec mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --single-transaction --max-allowed-packet=512M --databases baaknet' \
     | gzip > "/var/backups/baaknet/pre-restore-$TS.sql.gz"
   docker compose stop portal worker
-  gzip -dc "$WORK/db.sql.gz" | docker compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+  gzip -dc "$WORK/db.sql.gz" | docker compose exec -T db sh -c 'exec mariadb --max-allowed-packet=512M -uroot -p"$MARIADB_ROOT_PASSWORD"'
   echo "database restored"
 fi
 

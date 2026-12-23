@@ -28,7 +28,7 @@
     <span class="text-secondary">opens the console with {{ remote.host.name }} ({{ remote.host.address }})</span>
   {% elif remote.host %}<span class="text-secondary">{{ remote.host.name }} is in Baakkalap, but you may not open sessions to it.</span>
   {% else %}<span class="text-secondary">This IP is not a Baakkalap host yet.</span>{% if remote.can_add %} <a href="/sutra/hosts?add=1&name={{ host.name|urlencode }}&address={{ host.ip|urlencode }}">Add it to Baakkalap</a>{% endif %}
-    <span class="text-secondary">(or set <a href="/admin/settings">Settings → Hosts</a> to <i>full</i> to add every host automatically)</span>{% endif %}
+    <span class="text-secondary">(or set <a href="/admin/settings/hosts">Settings → Shared host list</a> to <i>full</i> to add every host automatically)</span>{% endif %}
 </div>
 {% endif %}
 {% if enroll_cmd %}

@@ -1,0 +1,4 @@
+<div class="card mb-3" id="globalBaseline"><div class="card-header"><i class="bi bi-bricks"></i> Baak Songjom: global baseline rules</div><div class="card-body small">
+  {{ global_base.top }} rule{{ '' if global_base.top == 1 else 's' }} in <code>BR_BASE_TOP_IN</code> and {{ global_base.out }} in <code>BR_BASE_TOP_OUT</code>, enforced on every host (also new ones).
+  <a class="btn btn-outline-primary btn-sm ms-2" href="/ruddho/baseline"><i class="bi bi-pencil-square"></i> Manage global baseline rules</a>
+  <div class="text-secondary mt-1">Needs the permission <code>ruddho.baseline.global</code>; switching one off or moving it on a single host needs <code>ruddho.baseline.override</code>.</div></div></div>

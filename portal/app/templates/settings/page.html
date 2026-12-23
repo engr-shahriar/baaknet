@@ -1,0 +1,25 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+{% if page.fields %}
+<form method="post" action="/admin/settings/{{ page.slug }}" class="card mb-3" id="settingsForm">{{ csrf_field() }}<div class="card-body row g-3">
+  {% for key, label, kind in page.fields %}
+  <div class="{{ 'col-12' if kind in ('textarea', 'template', 'bool') or kind.startswith('choice:') and kind|length > 120 else 'col-md-6' }}">
+  {% if kind == 'bool' %}
+    <div class="form-check form-switch"><input type="hidden" name="has_{{ key }}" value="1"><input class="form-check-input" type="checkbox" role="switch" name="{{ key }}" id="s-{{ key }}" {% if values[key] == 'true' %}checked{% endif %}>
+    <label class="form-check-label" for="s-{{ key }}">{{ label }}</label></div>
+  {% else %}
+    <label class="form-label small" for="s-{{ key }}">{{ label }}{% if kind == 'textarea' %} <span class="text-body-secondary">(empty = default)</span>{% endif %}</label>
+    {% if kind == 'textarea' %}<textarea class="form-control font-monospace small" name="{{ key }}" id="s-{{ key }}" rows="14">{{ values[key] }}</textarea>
+    {% elif kind.startswith('choice:') %}<select name="{{ key }}" id="s-{{ key }}" class="form-select">{% for c in kind[7:].split('|') %}{% set v, t = c.split('=', 1) %}<option value="{{ v }}" {% if (values[key] or '')|lower == v %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+    {% elif kind == 'role' %}<select name="{{ key }}" id="s-{{ key }}" class="form-select">{% for r in roles %}<option {% if values[key] == r.name %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+    {% elif kind == 'password' %}<input class="form-control" name="{{ key }}" id="s-{{ key }}" type="password" value="" placeholder="{{ '(set)' if values[key] else '' }}" autocomplete="new-password">
+    {% else %}<input class="form-control" name="{{ key }}" id="s-{{ key }}" type="{{ 'number' if kind == 'number' else 'text' }}"{% if kind == 'number' %} min="0"{% endif %} value="{{ values[key] }}">{% endif %}
+  {% endif %}
+  </div>
+  {% endfor %}
+  <div class="col-12"><button class="btn btn-baak">Save settings</button></div>
+</div></form>
+{% endif %}
+{% for b in page.blocks %}{% include "settings/_" ~ b ~ ".html" %}
+{% endfor %}
+{% endblock %}

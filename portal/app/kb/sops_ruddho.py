@@ -237,7 +237,7 @@ SOPS = [
                             "#gForm input[name=dport]"],
                         5: "#gSave"},
                  then=[click("#gSave")]),
-            "Open **Baak Songjom → Global baseline** (or *Administration → Settings → Manage global baseline rules*).",
+            "Open **Baak Songjom → Global baseline** (or *Administration → Settings → Baak Songjom → Policy push & approvals*).",
             "Click **Add a global rule**.",
             "Choose the chain: **BR_BASE_TOP_IN** for traffic coming in, **BR_BASE_TOP_OUT** for traffic going out.",
             "Fill in the rule like any firewall rule: action, protocol, source / destination IP, ports and a comment.",
@@ -279,7 +279,7 @@ SOPS = [
         result="You get a bell notification when it is approved (the host is changed) or rejected (the host stays as it was).",
         tips=["Changed your mind? **Discard** puts everything back.",
               "Your own requests: open the link in the bell notification, or go to `/ruddho/approvals` (people who are not approvers see only their own requests there).",
-              "Requests can also be submitted automatically after some quiet minutes (Settings)."],
+              "Requests can also be submitted automatically after some quiet minutes (Settings → Baak Songjom → Policy push & approvals)."],
         related=["approve"]),
 
     SOP("ruddho", "approve", "Approve or reject a firewall change",
@@ -311,7 +311,7 @@ SOPS = [
             "Each line shows the time, host, severity (critical / warning / info) and what happened. Search and filter at the top.",
             "Click an event to see its details, e.g. **who** changed iptables by hand and the exact rules.",
         ],
-        tips=["Critical events are also emailed to the alert recipients (Settings → Notifications).",
+        tips=["Critical events are also emailed to the alert recipients (Settings → Who gets alerts).",
               "When the problem is fixed later (agent back online, DROP back, chains restored), a **RESOLVED** email with "
               "the same subject follows in the same mail thread, the bell notification turns green, and the event shows "
               "a green **resolved** badge (red **open** until then)."],
@@ -489,7 +489,7 @@ SOPS = [
             "Click **Generate and email**. Within a minute the CSV arrives as an email attachment and your bell rings.",
         ],
         result="An email *Host report #N: X host(s)* with the CSV attached. Open it in Excel or LibreOffice. "
-               "The report is also listed under **Recent reports** on the same page, with a **CSV** download, for 30 days.",
+               "The report is also listed under **Recent reports** on the same page, with a **CSV** download, for 30 days (Settings → Storage & retention).",
         tips=["The values are what each agent reported at its last sync. Pending hosts have no agent yet, so most columns are empty.",
               "You only get hosts you are allowed to see."],
         related=["check-host", "events"]),
