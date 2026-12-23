@@ -32,5 +32,17 @@
   </tbody></table>
   {% else %}<p class="small text-secondary mb-0">None yet. Install the Baak SHOILI app on Android or Windows (README §21 and §22) and sign in to get your notifications there.</p>{% endif %}
 </div></div></div>
+
+{% set trusted = twofa_devices_for(user) %}
+<div class="col-lg-6"><div class="card"><div class="card-header"><i class="bi bi-shield-check"></i> Remembered devices (two-step verification)</div><div class="card-body">
+  <p class="small text-secondary mb-2">These browsers skip the emailed sign-in code until they expire. Forget any you no longer use or trust; it will ask for a code again next time.</p>
+  {% if trusted %}
+  <table class="table table-sm small mb-2"><thead><tr><th>Device</th><th>Remembered</th><th>Last used</th><th>Expires</th><th></th></tr></thead><tbody>
+  {% for d in trusted %}<tr{% if d.expired %} class="text-secondary"{% endif %}><td>{{ d.name }}</td><td>{{ d.created_s }}</td><td>{{ d.last_s }}{% if d.ip %} <span class="text-secondary">({{ d.ip }})</span>{% endif %}</td><td>{{ d.expires_s }}{% if d.expired %} <span class="badge bg-secondary">expired</span>{% endif %}</td>
+    <td class="text-end"><form method="post" action="/account/2fa-devices/remove" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ d.id }}"><button class="btn btn-outline-danger btn-sm" type="submit"><i class="bi bi-trash"></i></button></form></td></tr>{% endfor %}
+  </tbody></table>
+  <form method="post" action="/account/2fa-devices/forget-all" onsubmit="return confirm('Forget all remembered devices? Each will ask for an email code next time.')">{{ csrf_field() }}<button class="btn btn-outline-secondary btn-sm"><i class="bi bi-x-circle"></i> Forget all</button></form>
+  {% else %}<p class="small text-secondary mb-0">No remembered devices. When you sign in, tick “Remember this device” to skip the emailed code on that browser.</p>{% endif %}
+</div></div></div>
 </div>
 {% endblock %}

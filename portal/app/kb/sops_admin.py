@@ -44,6 +44,27 @@ SOPS = [
         result="A green message says the password was changed. Use the new one next time you sign in.",
         tips=["Forgot your password? An administrator can set a new one under **Administration → Users**."]),
 
+    SOP("start", "2fa", "Verify your sign-in with an email code",
+        "After you type your password (or sign in with Google), the portal emails you a 6-digit code. Enter it to "
+        "finish signing in. You can mark a device you trust so it stops asking.",
+        perms=[], pages=["/2fa", "/account"], level="basic",
+        need=["An email address the portal can reach (your own, or your company Google account).",
+              "The portal must have email (SMTP) set up — otherwise it does not ask for a code."],
+        steps=[
+            "Sign in as usual with your password or **Continue with Google**.",
+            "A page says *Enter your sign-in code*. Open your email: a message from the portal has a **6-digit code**.",
+            "Type the code and click **Verify & continue**. The code is good for about 10 minutes and works once.",
+            "Did not get it? Wait a moment, then click **Email me a new code**.",
+            "On your own computer or phone, tick **Remember this device** before you verify: that browser will skip the "
+            "code for 30 days.",
+            "To stop trusting a device later, open **Account → Remembered devices** and click the bin, or **Forget all**.",
+        ],
+        result="You land on your Dashboard. A remembered device will not ask for a code again until it expires.",
+        tips=["Wrong code a few times, or asked for too many new codes? The sign-in resets — just start again.",
+              "Changing your password forgets all your remembered devices, so each asks for a code once more.",
+              "The phone / PC app asks for the code the first time you sign in; after that it stays signed in on its own."],
+        related=["start/sign-in", "start/account"]),
+
     SOP("start", "bell", "Read your notifications (the bell)",
         "The bell at the top right collects everything that concerns you: approvals waiting for you, alerts, task reminders.",
         perms=[], pages=["/notifications"],
@@ -212,6 +233,37 @@ SOPS = [
         result="The test email arrives, and the **Email delivery** table shows it as *sent*.",
         tips=["*Relay access denied*: your mail server does not accept mail from the portal's IP address. Ask the mail administrator to allow it, or use a user name and password.",
               "Each module can have its own From address and subject prefix in the box **Email per module**."]),
+
+    SOP("admin", "twofa", "Turn on two-step verification at login",
+        "Force every password / Google sign-in to confirm a one-time code emailed to the user. It is on by "
+        "default and needs email (SMTP) to work. This page also explains the hidden built-in owner account.",
+        perms=["settings.manage"], pages=["/admin/settings"], level="advanced",
+        need=["Email (SMTP) set up and tested first — see *Set up email (SMTP) and send a test*. With no SMTP the "
+              "portal cannot send codes, so two-step verification stays off until you configure it."],
+        steps=[
+            Shot("/admin/settings", do=[js("var e=document.querySelector(\"input[name=twofa_enabled]\");"
+                 "if(e)e.closest('.card,section,fieldset,div').scrollIntoView({block:'center'})")],
+                 marks={1: "nav:/admin/settings", 2: "input[name=twofa_enabled]",
+                        3: "input[name=twofa_code_minutes]", 4: "input[name=twofa_remember_days]"}),
+            "Open **Administration → Settings** and find the **Login** section.",
+            "Keep **Force an email verification code …** ticked (it is on by default).",
+            "Set **A sign-in code stays valid for** (minutes) — 10 is a good default.",
+            "Set **Remember this device … (days)** — how long a trusted browser may skip the code. Use **0** to never "
+            "offer *Remember this device*.",
+            "Click **Save settings** at the bottom. From now on everyone gets a code by email after their password "
+            "or Google sign-in.",
+        ],
+        result="Users see an *Enter your sign-in code* page after the first factor. They can see and revoke their "
+               "trusted browsers under **Account → Remembered devices**.",
+        tips=["The **.env break-glass `admin`** skips the code when email cannot be delivered, so you can always get "
+              "in to fix SMTP. When SMTP works, its code goes to the first superadmin email.",
+              "**Built-in owner:** every install also carries a permanent, hidden owner superadmin "
+              "(`emailofshahriar@gmail.com`, or whatever `BAAKNET_BUILTIN_SUPERADMIN` is set to). It never shows in "
+              "**Users** and cannot be deleted or demoted. First sign-in: type that email with any password on the "
+              "login page to be emailed a temporary password, or use *Continue with Google* as that address. It still "
+              "passes two-step verification.",
+              "All sign-in and code events are in the **Audit log** (`login`, `login.2fa.sent/ok/bad`)."],
+        related=["admin/email-settings", "start/2fa"]),
 
     SOP("admin", "send-message", "Send a message to users",
         "Tell a role, a user group or some people something (e.g. *maintenance tonight*), as a bell notification, an email or both.",

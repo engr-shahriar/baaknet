@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -15,11 +16,12 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import twofa
 from .config import config
-from .core import audit, email_matches_domain, get_setting
+from .core import audit, email_matches_domain, get_bool, get_setting
 from .db import get_db
 from .models import AccessRule, Role, User, utcnow
-from .passwords import ip_limiter, limiter, verify_password
+from .passwords import hash_password, ip_limiter, limiter, verify_password
 from .web import client_ip, flash, form_data, render
 
 router = APIRouter()
@@ -58,16 +60,46 @@ def match_access_rule(db: Session, email: str) -> AccessRule | None:
     return None
 
 
-def login_user(request: Request, db: Session, email: str, name: str = "", picture: str = "",
-               method: str = "google") -> User | None:
-    """method: google | password | breakglass"""
+# ---- 3.49.0: hidden, hard-coded break-glass owner, baked into every package (config.builtin_superadmin_email).
+def is_builtin(email: str) -> bool:
+    return bool(config.builtin_superadmin_email) and (email or "").lower().strip() == config.builtin_superadmin_email
+
+
+def ensure_builtin_superadmin(db: Session) -> None:
+    """Make sure the built-in owner always exists as a superadmin on any install, present or future. It is hidden
+    from the user list / user management and cannot be deleted or demoted through the UI (see core_routes.py)."""
+    email = config.builtin_superadmin_email
+    if not email:
+        return
+    u = db.scalar(select(User).where(User.email == email))
+    if u is None:
+        db.add(User(email=email, name="Owner", is_active=True, is_superadmin=True,
+                    superadmin_granted=True, created_by="builtin"))
+        db.commit()
+        return
+    changed = False
+    for attr, val in (("superadmin_granted", True), ("is_superadmin", True), ("is_active", True),
+                      ("created_by", "builtin")):
+        if getattr(u, attr) != val:
+            setattr(u, attr, val)
+            changed = True
+    if changed:
+        db.commit()
+
+
+def resolve_login(request: Request, db: Session, email: str, name: str = "", picture: str = "",
+                  method: str = "google") -> User | None:
+    """First factor passed: find or create the user and refresh it, WITHOUT granting the session yet. The session
+    (and the 'login' audit / last_login) is set only by complete_login / finish_login, after any 2FA.
+    method: google | password | breakglass | app-google | app-resume."""
     email = email.lower().strip()
     env_super = email in config.superadmin_emails
+    builtin = is_builtin(email)
     user = db.scalar(select(User).where(User.email == email))
     rule = match_access_rule(db, email)
-    # Google: env superadmin, allowlist entry, or an account an admin created in the portal
+    # Google: env/built-in superadmin, allowlist entry, or an account an admin created in the portal
     admin_created = user is not None and (user.superadmin_granted or bool(user.password_hash))
-    if method == "google" and not (env_super or rule or admin_created):
+    if method in ("google", "app-google") and not (env_super or builtin or rule or admin_created):
         audit(db, email, "login.denied", email, "not in allowlist", ip=client_ip(request))
         db.commit()
         return None
@@ -76,7 +108,7 @@ def login_user(request: Request, db: Session, email: str, name: str = "", pictur
         if role is None and not env_super and not (rule and rule.no_role):   # 3.37.0: the role may be "none"
             role = db.scalar(select(Role).where(Role.name == get_setting(db, "default_role")))
         user = User(email=email, name=name or email, picture=picture, role=role, is_active=True,
-                    is_superadmin=False, superadmin_granted=(method == "breakglass"), created_by=method)
+                    is_superadmin=False, superadmin_granted=(method == "breakglass" or builtin), created_by=method)
         if rule is not None and rule.default_group is not None:   # 3.37.0: group on first login
             user.groups = [rule.default_group]
         db.add(user)
@@ -84,17 +116,62 @@ def login_user(request: Request, db: Session, email: str, name: str = "", pictur
         audit(db, email, "login.denied", email, "user deactivated", ip=client_ip(request))
         db.commit()
         return None
-    user.is_superadmin = bool(env_super or user.superadmin_granted or method == "breakglass")
+    user.is_superadmin = bool(env_super or builtin or user.superadmin_granted or method == "breakglass")
     user.name = name or user.name
     user.picture = picture or user.picture
+    db.commit()
+    return user
+
+
+def complete_login(request: Request, db: Session, user: User, method: str) -> None:
+    """Grant the browser session (called only after any required 2FA)."""
     user.last_login = utcnow()
-    audit(db, email, "login", email, method, ip=client_ip(request))
+    audit(db, user.email, "login", user.email, method, ip=client_ip(request))
     db.commit()
     nxt = request.session.get("next", "")
     request.session.clear()
     request.session["uid"] = user.id
     if isinstance(nxt, str) and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
         request.session["next"] = nxt
+
+
+def finish_login(request: Request, db: Session, user: User, method: str, app_challenge: str = "",
+                 app_started: float = 0.0) -> RedirectResponse:
+    """Grant the login. For an app Google sign-in, hand the login to the app and keep no browser session."""
+    if app_challenge and time.time() - (app_started or 0) < 900:
+        user.last_login = utcnow()
+        audit(db, user.email, "login", user.email, method, ip=client_ip(request))
+        db.commit()
+        request.session.clear()
+        code = _app_signer.dumps({"u": user.id, "c": app_challenge})
+        return RedirectResponse(f"{APP_SCHEME}://auth?code={code}", 303)
+    complete_login(request, db, user, method)
+    return after_login(request)
+
+
+async def proceed_after_first_factor(request: Request, db: Session, user: User, method: str,
+                                     app_challenge: str = "", app_started: float = 0.0) -> RedirectResponse:
+    """After the first factor: send straight in, or require an email code first."""
+    if method == "breakglass":
+        # The .env break-glass admin has no address of its own: 2FA only if a code is deliverable somewhere,
+        # otherwise it is the escape hatch for a server whose SMTP is down.
+        to = twofa.breakglass_target(db)
+        if to and get_bool(db, "twofa_enabled"):
+            return await twofa.challenge(request, db, user, method, send_to=to)
+        return finish_login(request, db, user, method)
+    if not twofa.enabled(db) or twofa.device_trusted(request, db, user):
+        return finish_login(request, db, user, method, app_challenge, app_started)
+    return await twofa.challenge(request, db, user, method, app_challenge=app_challenge, app_started=app_started)
+
+
+def login_user(request: Request, db: Session, email: str, name: str = "", picture: str = "",
+               method: str = "google") -> User | None:
+    """Resolve + grant in one step, WITHOUT 2FA. Used by app flows whose 2FA already happened (app-google in the
+    browser before the hand-off; app-resume uses a device token issued after a full 2FA sign-in)."""
+    user = resolve_login(request, db, email, name, picture, method)
+    if user is None:
+        return None
+    complete_login(request, db, user, method)
     return user
 
 
@@ -131,17 +208,14 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/login", 303)
     app_challenge = request.session.pop("app_challenge", "")
     app_started = float(request.session.pop("app_started", 0) or 0)
-    user = login_user(request, db, email, info.get("name", ""), info.get("picture", ""))
+    method = "app-google" if app_challenge else "google"
+    user = resolve_login(request, db, email, info.get("name", ""), info.get("picture", ""), method=method)
     if user is None:
         flash(request, f"{email} is not allowed to sign in. Ask a superadmin to allow your email or domain.",
               "danger")
         return RedirectResponse("/login", 303)
-    if app_challenge and time.time() - app_started < 900:
-        # signed in for the Android app: hand the login over to the app, keep no login in this browser
-        request.session.clear()
-        code = _app_signer.dumps({"u": user.id, "c": app_challenge})
-        return RedirectResponse(f"{APP_SCHEME}://auth?code={code}", 303)
-    return after_login(request)
+    # Forced email 2FA happens here, in the browser, before the login is handed to an app (see finish_login).
+    return await proceed_after_first_factor(request, db, user, method, app_challenge, app_started)
 
 
 @router.get("/auth/app/google")
@@ -206,16 +280,24 @@ async def local_login(request: Request, db: Session = Depends(get_db)):
         flash(request, "Too many failed attempts. Try again in 10 minutes.", "danger")
         return RedirectResponse("/login", 303)
 
+    # 3.49.0: built-in owner's first sign-in on this install — email a one-time temporary password if none is set
+    if is_builtin(login):
+        bu = db.scalar(select(User).where(User.email == config.builtin_superadmin_email))
+        if bu is not None and not bu.password_hash:
+            return await _issue_builtin_temp_password(request, db, bu, ip)
+
     user = None
+    method = "password"
     if (config.local_admin_enabled and config.local_admin_password
             and hmac.compare_digest(login, config.local_admin_user)
             and hmac.compare_digest(password, config.local_admin_password)):
-        user = login_user(request, db, f"{config.local_admin_user}{LOCAL_ADMIN_EMAIL_SUFFIX}",
-                          "Break-glass superadmin", method="breakglass")
+        method = "breakglass"
+        user = resolve_login(request, db, f"{config.local_admin_user}{LOCAL_ADMIN_EMAIL_SUFFIX}",
+                             "Break-glass superadmin", method="breakglass")
     else:
         cand = db.scalar(select(User).where(User.email == login.lower()))
         if cand is not None and cand.password_hash and verify_password(password, cand.password_hash):
-            user = login_user(request, db, cand.email, method="password")
+            user = resolve_login(request, db, cand.email, method="password")
     if user is None:
         limiter.fail(keys[1])
         ip_limiter.fail(keys[0])
@@ -224,7 +306,36 @@ async def local_login(request: Request, db: Session = Depends(get_db)):
         flash(request, "Invalid email / username or password.", "danger")
         return RedirectResponse("/login", 303)
     limiter.reset(keys[1])
-    return after_login(request)
+    return await proceed_after_first_factor(request, db, user, method)
+
+
+async def _issue_builtin_temp_password(request: Request, db: Session, bu: User, ip: str) -> RedirectResponse:
+    """Built-in owner, first sign-in: set and email a temporary password (needs SMTP). Rate-limited."""
+    if twofa.send_limiter.blocked("builtin"):
+        flash(request, "A temporary password was already sent. Check your email or wait a few minutes.", "warning")
+        return RedirectResponse("/login", 303)
+    if not twofa.smtp_configured(db):
+        flash(request, "This portal has no SMTP configured yet, so the owner's temporary password cannot be "
+                       "emailed. Sign in with the break-glass admin to set SMTP first.", "danger")
+        return RedirectResponse("/login", 303)
+    twofa.send_limiter.fail("builtin")
+    temp = secrets.token_urlsafe(9)
+    bu.password_hash = hash_password(temp)
+    audit(db, bu.email, "login.builtin.temp_password", twofa.mask_email(bu.email), "first sign-in", ip=ip)
+    db.commit()
+    subject = f"{config.app_name} owner temporary password"
+    body = (f"EVENT: Temporary owner password\n"
+            f"ACTION: Sign in with this password, then set your own on the Account page.\n\n"
+            f"Temporary password:  {temp}\n\n"
+            f"You asked to sign in as the built-in owner of {config.app_name}. Use this once; you will still be "
+            f"asked for an email verification code. If this was not you, ignore this email and change nothing.")
+    err = await twofa.email_message(bu.email, subject, body)
+    if err:
+        flash(request, f"Could not email the temporary password: {err}.", "danger")
+    else:
+        flash(request, f"A temporary password was emailed to {twofa.mask_email(bu.email)}. Sign in with it, "
+                       f"then set your own password.", "success")
+    return RedirectResponse("/login", 303)
 
 
 @router.get("/logout")

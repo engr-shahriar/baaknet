@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import app_api, auth, backup_routes, core_routes
+from . import app_api, auth, backup_routes, core_routes, twofa
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
@@ -29,6 +29,7 @@ app.include_router(auth.router)
 app.include_router(core_routes.router)
 app.include_router(backup_routes.router)
 app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
+app.include_router(twofa.router)    # 3.49.0: forced email 2FA + remembered devices
 
 
 def _gate(key: str):
@@ -176,6 +177,7 @@ def startup() -> None:
     migrate()
     with SessionLocal() as db:
         seed_roles(db)
+        auth.ensure_builtin_superadmin(db)   # 3.49.0: hidden break-glass owner exists on every install
         from .core import upgrade_settings
         upgrade_settings(db)
         if "ruddho" in config.installed_modules:   # 3.24.1: a rule address typed as "0.0.0.0" meant any address

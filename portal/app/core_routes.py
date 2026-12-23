@@ -193,10 +193,15 @@ async def access_delete(rid: int, request: Request, user: User = Depends(require
 
 
 # ------------------------------------------------------------------- users
+def _is_builtin(email: str) -> bool:
+    """3.49.0: the hidden hard-coded owner is never shown or managed through the UI (see auth.py)."""
+    return bool(config.builtin_superadmin_email) and (email or "").lower() == config.builtin_superadmin_email
+
+
 @router.get("/admin/users")
 def users_page(request: Request, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
     return render(request, "users.html", {
-        "users": db.scalars(select(User).order_by(User.email)).all(),
+        "users": [u for u in db.scalars(select(User).order_by(User.email)) if not _is_builtin(u.email)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(),
     })
@@ -240,6 +245,8 @@ async def user_set_password(uid: int, request: Request, user: User = Depends(req
     target = db.get(User, uid)
     if target is None:
         return back("/admin/users")
+    if _is_builtin(target.email):
+        return back("/admin/users")
     if target.is_superadmin and not user.is_superadmin:
         flash(request, "Only a superadmin can change a superadmin's password.", "danger")
         return back("/admin/users")
@@ -267,6 +274,8 @@ async def user_superadmin(uid: int, request: Request, user: User = Depends(requi
     target = db.get(User, uid)
     if target is None or not user.is_superadmin:
         flash(request, "Only a superadmin can grant or revoke superadmin.", "danger")
+        return back("/admin/users")
+    if _is_builtin(target.email):
         return back("/admin/users")
     if target.email in config.superadmin_emails:
         flash(request, "This superadmin is set in .env (BAAKNET_SUPERADMIN_EMAILS); change it there.", "warning")
@@ -303,9 +312,12 @@ async def account_password(request: Request, user: User = Depends(current_user),
         flash(request, problem, "danger")
         return back("/account")
     user.password_hash = hash_password(data["password"])
+    from .twofa import forget_all_devices
+    forget_all_devices(db, user.id)   # a password change re-asserts 2FA on every browser
     audit(db, user.email, "account.password", user.email, ip=client_ip(request))
     db.commit()
-    flash(request, "Password changed. You can now also sign in with email + password.")
+    flash(request, "Password changed. You can now also sign in with email + password. Remembered devices were "
+                   "cleared, so each will ask for an email code next time.")
     return back("/account")
 
 
@@ -424,7 +436,7 @@ async def user_update(uid: int, request: Request, user: User = Depends(require("
                       db: Session = Depends(get_db)):
     data = await form_data(request)
     target = db.get(User, uid)
-    if target is None:
+    if target is None or _is_builtin(target.email):
         return back("/admin/users")
     if target.is_superadmin and not user.is_superadmin:
         flash(request, "Only a superadmin can change a superadmin.", "danger")
@@ -458,7 +470,8 @@ def groups_page(request: Request, user: User = Depends(require("users.manage")),
     return render(request, "user_groups.html", {
         "groups": db.scalars(select(UserGroup).order_by(UserGroup.name)).all(),
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
-        "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email)).all(),
+        "users": [u for u in db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.email))
+                  if not _is_builtin(u.email)],
     })
 
 
@@ -697,7 +710,13 @@ SETTINGS_FORM = [
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),
         ("auto_backup_keep", "Keep this many automatic backups", "number"),
     ]),
-    ("Login", [("default_role", "Default role for new users (when allowlist entry has none)", "role")]),
+    ("Login", [
+        ("default_role", "Default role for new users (when allowlist entry has none)", "role"),
+        ("twofa_enabled", "Force an email verification code at every password / Google sign-in (needs SMTP; "
+                          "the .env break-glass admin stays exempt so you can never be locked out)", "bool"),
+        ("twofa_code_minutes", "A sign-in code stays valid for (minutes)", "number"),
+        ("twofa_remember_days", "\"Remember this device\" lets a browser skip the code for (days, 0 = never offer)", "number"),
+    ]),
     ("SMTP", [
         ("smtp_host", "SMTP host", "text"), ("smtp_port", "SMTP port", "number"),
         ("smtp_tls", "Connection security", "choice:none=None|starttls=STARTTLS|ssl=SSL/TLS"),

@@ -52,6 +52,10 @@ SETTING_DEFAULTS: dict[str, str] = {
     "smtp_tls": config.smtp_tls,
     "smtp_helo": "",                     # EHLO/HELO name, e.g. your mail domain (empty = container name)
     "email_format": "html",              # html | text
+    # 3.49.0: forced email second factor at login (modules twofa.py). Needs SMTP; off automatically when SMTP is unset.
+    "twofa_enabled": "true",             # force an email code at every password / Google sign-in
+    "twofa_code_minutes": "10",          # how long a code stays valid
+    "twofa_remember_days": "30",         # "Remember this device" skips the code for this long (0 = never offer)
     # 3.24.3: per module From address (empty = SMTP From) and subject prefix (empty = none), see MAIL_MODULES
     **{f"mail_from_{m}": "" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
     **{f"mail_prefix_{m}": f"[{config.app_name}]" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
@@ -195,7 +199,8 @@ def alert_recipients(db: Session) -> list[str]:
     rcpts = {x.strip().lower() for x in get_setting(db, "notify_emails").split(",") if x.strip()}
     if get_bool(db, "notify_admins"):
         for u in db.scalars(select(User).where(User.is_active.is_(True))):
-            if "@" in u.email and not u.email.endswith("@local") and "alerts.receive" in user_permissions(u):
+            if ("@" in u.email and not u.email.endswith("@local") and u.email.lower() != config.builtin_superadmin_email
+                    and "alerts.receive" in user_permissions(u)):   # keep the hidden built-in owner invisible
                 rcpts.add(u.email.lower())
     return sorted(rcpts)
 
@@ -294,6 +299,11 @@ def queue_email(db: Session, subject: str, body: str, to: list[str] | None = Non
     db.add(EmailOutbox(to_addrs=",".join(to), subject=subject[:255], body=body, html=html, module=module,
                        cc_addrs=",".join(cc or []) or None, bcc_addrs=",".join(bcc or []) or None,
                        attach_name=attach[0][:255] if attach else None, attach_data=attach[1] if attach else None))
+
+
+def smtp_configured(db: Session) -> bool:
+    """True when an SMTP host is set, so the portal can actually deliver mail (3.49.0: gates forced 2FA)."""
+    return bool(get_setting(db, "smtp_host").strip())
 
 
 def smtp_target(db: Session) -> str:

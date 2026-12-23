@@ -44,7 +44,11 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SHOILI"
-        self.version = "3.48.0"
+        self.version = "3.49.0"
+        # 3.49.0: a hidden, hard-coded break-glass owner that exists on every install (auth.ensure_builtin_superadmin).
+        # It never shows in the user list or user management and cannot be deleted / demoted through the UI.
+        # Override only if you must; the default is the product owner's address.
+        self.builtin_superadmin_email = e("BAAKNET_BUILTIN_SUPERADMIN", "emailofshahriar@gmail.com").strip().lower()
         # Installed modules (set up by install.sh): ruddho = Baak Songjom, sutra = Baakkalap, boraddo = Baak Boraddo,
         # shutro = Baak Shutro (3.23.0).
         # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting
