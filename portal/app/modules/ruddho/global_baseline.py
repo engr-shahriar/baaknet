@@ -27,7 +27,7 @@ from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, render
 from . import baseline as bl
 from .approvals import open_request
-from .rules import RuleError, _base_rules
+from .rules import RuleError, _base_rules, agent_supports_raw
 
 router = APIRouter(prefix="/ruddho")
 PAGE = "/ruddho/baseline"
@@ -117,6 +117,8 @@ def global_page(request: Request, user: User = Depends(current_user), db: Sessio
     return render(request, "ruddho/baseline_global.html", {
         "glob": glob, "chains": bl.CHAINS, "base_text": bl.text, "ov": overrides(db, glob),
         "can_manage": "ruddho.baseline.global" in user_permissions(user),
+        "raw_draft": request.session.pop("raw_draft_g", None),   # 3.48.0
+        "raw_old": [h for h in hosts if not agent_supports_raw(h)] if any(r.get("raw") for c in glob.values() for r in c) else [],
         "host_count": len(hosts), "old_agents": [h for h in hosts if not _agent_ok(h)],
     })
 
@@ -163,6 +165,42 @@ async def global_rule_save(request: Request, user: User = Depends(current_user),
     db.commit()
     flash(request, f"Global rule {'added to' if what == 'add' else 'changed in'} {bl.CHAINS[chain]} on all {n} hosts. "
           "Each agent applies it on its next poll (agent 1.20.0+).")
+    return _back(f"#chain-{chain}")
+
+
+@router.post("/baseline/raw")
+async def global_raw_save(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.48.0: rules typed as iptables commands, for every host."""
+    from .routes import _raw_at, _raw_draft
+    _need_manage(user)
+    data = await form_data(request)
+    glob = bl.load_global(db)
+    gid = str(data.get("id") or "")
+    chain, old = _find(glob, gid) if gid else (None, None)
+    if gid and (old is None or not old.get("raw")):
+        return _back()
+    try:
+        chain, parsed = bl.parse_raw(data.get("commands", ""), chain or data.get("chain"), old is not None, _raw_at(data))
+        if chain not in bl.GLOBAL_CHAINS:
+            raise RuleError("BR_BASE_END_IN has no global rules: use BR_BASE_TOP_IN here, or the host's own page.")
+    except RuleError as exc:
+        flash(request, str(exc), "danger")
+        _raw_draft(request, "raw_draft_g", data)
+        return _back("#rawForm")
+    rules = [bl.raw_rule(x, data.get("comment", "")) for x in parsed]
+    if old is not None:
+        old.update(rules[0])
+        what, place = "edit raw", ""
+    else:
+        for r in rules:
+            r.update(id=bl._new_id(), on=True)
+        what, place = "add raw", f" at position {bl.insert_raw(glob[chain], rules, parsed, 0, _raw_at(data))}"
+    bl.save_global(db, glob)
+    text = f"{what} rule in {bl.CHAINS[chain]}{place}: " + "; ".join(bl.text(r) for r in rules)
+    n = push_all(db, user, text, request)
+    db.commit()
+    flash(request, f"{'Raw rule changed in' if old is not None else 'Raw rule(s) added to'} {bl.CHAINS[chain]}{place} on all "
+          f"{n} hosts. Each agent applies it on its next poll (agent 1.22.0+).")
     return _back(f"#chain-{chain}")
 
 

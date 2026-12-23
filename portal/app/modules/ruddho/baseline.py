@@ -6,6 +6,7 @@ Stored per host in `br_hosts.base_rules_json`:
 kind = portal | loopback | established | icmp (built-in, top only) | custom (any chain).
 A custom rule: protocol, src, dst, in_iface (out_iface in "out"), sport, dport, comment,
 target (ACCEPT | DROP | REJECT | RETURN).
+3.48.0: or a raw iptables rule: "raw" = its match / action part (rawrule.py), target "RAW", the other fields empty.
 
 The portal rule is always first in BR_BASE_TOP_IN and the default DROP is always last in BR_BASE_END_IN,
 so the agent can never lock itself out and nothing placed after the DROP would be dead.
@@ -30,7 +31,7 @@ import secrets
 
 from sqlalchemy.orm import object_session
 
-from .rules import RuleError, norm_iface, norm_ip, norm_ports
+from .rules import REF_BAD, RuleError, norm_iface, norm_ip, norm_ports
 
 BUILTIN_TOP = ("portal", "loopback", "established", "icmp")
 TARGETS = ("ACCEPT", "DROP", "REJECT", "RETURN")
@@ -70,7 +71,7 @@ def _new_id() -> str:
 
 GLOBAL_KEY = "ruddho_global_base"
 GLOBAL_CHAINS = ("top", "out")
-RULE_KEYS = ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment")
+RULE_KEYS = ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment", "raw")
 
 
 def load_global(db) -> dict:
@@ -202,10 +203,68 @@ def validate_custom(form: dict, chain: str = "top") -> dict:
     comment = " ".join(str(form.get("comment") or "").replace('"', "").split())[:120]
     return {"kind": "custom", "protocol": proto, "src": src, "dst": dst, "sport": sport, "dport": dport,
             "in_iface": "" if chain == "out" else iface, "out_iface": iface if chain == "out" else "",
-            "target": target, "comment": comment}
+            "target": target, "comment": comment, "raw": ""}
 
+
+def raw_rule(parsed: dict, comment: str = "") -> dict:
+    """3.48.0: a parsed raw command (rawrule.parse) as a baseline rule."""
+    comment = " ".join(REF_BAD.sub(" ", str(comment or "")).split())[:120]
+    return {"kind": "custom", "protocol": "all", "src": "", "dst": "", "sport": "", "dport": "", "in_iface": "",
+            "out_iface": "", "target": "RAW", "comment": comment, "raw": parsed["raw"]}
+
+
+def raw_chain(parsed: list[dict], chosen: str, strict: bool) -> str:
+    """The baseline chain ("top" | "end" | "out") the commands belong to: the BR_BASE_* chain they name, else
+    BR_BASE_TOP_OUT for OUTPUT and the chosen chain for INPUT. strict: only the chosen chain ("+" on a row, edit)."""
+    found = set()
+    for p in parsed:
+        if p["table"] != "filter" or p["chain"] not in ("INPUT", "OUTPUT"):
+            raise RuleError(f"The baseline chains are in filter / INPUT and OUTPUT; {p['table']} / {p['chain']} rules go "
+                            "in a whitelist policy.")
+        named = next((k for k, v in CHAINS.items() if v == p["br"]), None)
+        found.add(named or ("out" if p["chain"] == "OUTPUT" else chosen if chosen in ("top", "end") else "top"))
+    if len(found) > 1:
+        raise RuleError("Add the commands of one baseline chain at a time (INPUT and OUTPUT go to different chains).")
+    chain = found.pop()
+    if strict and chain != chosen:
+        raise RuleError(f"This command is for {CHAINS[chain]} ({'OUTPUT' if chain == 'out' else 'INPUT'}), not {CHAINS[chosen]}.")
+    return chain
+
+
+def parse_raw(text_in: str, chosen, strict: bool, at=None) -> tuple[str, list[dict]]:
+    """The commands of the raw form -> (chain, parsed commands). Raises RuleError."""
+    from .rawrule import parse_many
+    chosen = chosen if chosen in CHAINS else "top"
+    parsed = parse_many(text_in, "filter", "OUTPUT" if chosen == "out" else "INPUT")
+    chain = raw_chain(parsed, chosen, strict or at is not None)
+    if strict and len(parsed) != 1:
+        raise RuleError("One command only when editing a rule.")
+    if chain in ("top", "out") and any(is_catch_all(raw_rule(p)) for p in parsed):
+        raise RuleError(f"A rule that drops everything cannot go in {CHAINS[chain]}: it would stop every policy below "
+                        "it. Use the default DROP (BR_BASE_END_IN) for that.")
+    return chain, parsed
+
+
+def insert_raw(lst: list, rules: list[dict], parsed: list[dict], first: int, at=None) -> int:
+    """Put new raw rules in a chain's list: at a position (1-based, "+" on a row), else where the command says
+    (-I [n] = position n, -A = last). Never above `first`. Returns the position of the first new rule."""
+    where = None
+    for k, (r, p) in enumerate(zip(rules, parsed)):
+        if at is not None:
+            j = at - 1 + k
+        else:
+            j = p["pos"] - 1 if p["insert"] else len(lst)
+        j = min(max(j, first), len(lst))
+        lst.insert(j, r)
+        where = j if where is None else where
+    return where + 1
 
 def is_catch_all(r: dict) -> bool:
+    if r.get("raw"):
+        from .rawrule import matches_some, split
+        args = split(r["raw"])
+        act = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "-j"), "")
+        return act in ("DROP", "REJECT") and not matches_some(args)
     return r["kind"] in ("custom", "global") and r.get("target") in ("DROP", "REJECT") and not any(
         r.get(k) for k in ("src", "dst", "in_iface", "out_iface", "sport", "dport")) and r.get("protocol", "all") == "all"
 
@@ -216,6 +275,9 @@ def text(r: dict) -> str:
         return {"portal": "-s <portal IP> -j ACCEPT", "loopback": "-i lo -j ACCEPT",
                 "established": "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
                 "icmp": "-p icmp -j ACCEPT"}[r["kind"]]
+    if r.get("raw"):
+        from .rawrule import with_comment
+        return with_comment(r["raw"], r.get("comment") or "")
     a = []
     if r.get("src"):
         a += ["-s", r["src"]]
@@ -241,7 +303,7 @@ def for_agent(data: dict) -> dict:
     keys = ("kind",) + RULE_KEYS
 
     def one(r):   # a global rule is an ordinary own rule for the agent (no agent change)
-        d = {k: r[k] for k in keys if k in r}
+        d = {k: r[k] for k in keys if k in r and (k != "raw" or r[k])}
         if d["kind"] == "global":
             d["kind"] = "custom"
         return d

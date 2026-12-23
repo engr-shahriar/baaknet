@@ -525,6 +525,7 @@ ACTION_HINTS = {
     "agent_disabled": "Enable the agent: systemctl enable --now NirBAAK-agent",
     "offline": "Check the host and the agent: systemctl status NirBAAK-agent",
     "apply_failed": "Open the host's events for the error; fix the policy and push again.",
+    "raw_rule_refused": "The host's iptables does not accept this raw rule (see the error); all other rules are in place. Edit or delete the rule, or fix the host (e.g. a missing user or kernel module) and press 'Re-apply all' on the host page.",
     "agent_upgrade_failed": "The agent keeps running its current version. Check the details; upgrade by hand if needed (README section 9).",
 }
 

@@ -4,8 +4,9 @@ hosts.csv     name, ip, description, groups, profiles, baseline_drop, accept_est
               groups   = "Softswitches;Dhaka"         (created if missing, needs ruddho.access.manage)
               profiles = "Web Servers;!Customer SIP"  (in order; "!" = applied but disabled on this host)
 groups.csv    name, description, hosts            hosts = "web-01;web-02"
-profiles.csv  profile, description, enabled, table, chain, src, sport, dst, in_iface, out_iface, protocol, dport, date, reference
-              one row per rule; a profile without rules = one row with empty rule columns
+profiles.csv  profile, description, enabled, table, chain, src, sport, dst, in_iface, out_iface, protocol, dport, date, reference, raw
+              one row per rule; a profile without rules = one row with empty rule columns;
+              raw = a raw rule as a whole iptables command (3.48.0; it wins over the other columns)
 Lists inside a cell are separated by ";" (or "|"). Booleans: yes/no, true/false, 1/0.
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 from ...models import Host, HostGroup, HostProfile, Profile, ProfileRule, User, utcnow
 from .access import Access
 from .approvals import begin_change, drop_if_empty, record_change
+from .rawrule import command
 from .rules import RuleError, make_slug, profile_snapshot, validate_rule
 
 COLUMNS = {
@@ -29,7 +31,7 @@ COLUMNS = {
               "accept_loopback", "accept_icmp"],
     "groups": ["name", "description", "hosts"],
     "profiles": ["profile", "description", "enabled", "table", "chain", "src", "src_countries", "sport", "dst",
-                 "in_iface", "out_iface", "protocol", "dport", "action", "date", "reference"],
+                 "in_iface", "out_iface", "protocol", "dport", "action", "date", "reference", "raw"],
     "scripts": ["name", "description", "timeout", "script"],   # 3.22.0: preset scripts (script = the whole body)
 }
 
@@ -37,7 +39,7 @@ COLUMNS = {
 # The UI calls profiles "policies" (v2.0): files use the new names, old names still import.
 HEADER_OUT = {"profile": "policy", "profiles": "policies"}
 HEADER_IN = {"policy": "profile", "policies": "profiles", "src_geo": "src_countries", "countries": "src_countries",
-             "target": "action", "jump": "action"}
+             "target": "action", "jump": "action", "command": "raw", "iptables": "raw"}
 
 
 def _yn(v: bool) -> str:
@@ -92,11 +94,11 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = []
         for p in profiles:
             if not p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 13)
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 14)
             for r in p.rules:
                 rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.src_geo or "", r.sport, r.dst,
                              r.in_iface, r.out_iface, r.protocol, r.dport, r.target or "ACCEPT", r.rule_date.isoformat(),
-                             r.reference])
+                             r.reference, command(r.table_name, r.chain, r.raw) if r.raw else ""])
         return _csv(rows, COLUMNS["profiles"])
     if kind == "scripts":
         from ...models import RuddhoScript
@@ -198,14 +200,14 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
             continue
         rules, bad = [], False
         for i, r in items:
-            if not r.get("src") and not r.get("dport") and not r.get("protocol") and not r.get("src_countries"):
+            if not r.get("src") and not r.get("dport") and not r.get("protocol") and not r.get("src_countries") and not r.get("raw"):
                 continue  # profile-only row
             try:
                 rules.append(validate_rule({"table_name": r.get("table") or "filter", "chain": (r.get("chain") or "INPUT").upper(),
                                             "src": r.get("src", ""), "src_geo": r.get("src_countries", ""), "sport": r.get("sport", ""), "dst": r.get("dst", ""),
                                             "protocol": r.get("protocol") or "tcp", "dport": r.get("dport", ""),
                                             "in_iface": r.get("in_iface", ""), "out_iface": r.get("out_iface", ""),
-                                            "rule_date": r.get("date", ""), "target": r.get("action", ""),
+                                            "rule_date": r.get("date", ""), "target": r.get("action", ""), "raw": r.get("raw", ""),
                                             # a reference is required for every rule; old CSV files may have none
                                             "reference": r.get("reference", "").strip()
                                             or f"CSV import by {user.email.split('@')[0]}"}))

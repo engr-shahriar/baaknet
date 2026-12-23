@@ -378,7 +378,7 @@ def main():
     ap.add_argument("--chrome", default="", help="path of an installed Chrome / Chromium (optional)")
     ap.add_argument("--cdn-dir", default="", help="offline copy of the npm packages the pages load from cdn.jsdelivr.net")
     ap.add_argument("--quality", type=int, default=74, help="WebP quality (default 74)")
-    ap.add_argument("--agent-version", default="1.21.0", help="version the simulated demo agents report")
+    ap.add_argument("--agent-version", default="1.22.0", help="version the simulated demo agents report")
     ap.add_argument("--strict", action="store_true", help="stop at the first failed action")
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright

@@ -1,0 +1,23 @@
+{# 3.48.0: "+ Raw command": rules typed as iptables commands. Set before including:
+   raw_action (POST url), raw_kind ('policy' | 'baseline'), raw_chains ([[value, label], ...] for baseline).
+   A "+" on a row = button.raw-plus with data-at (position) and data-chain; an edit button = .raw-edit with data-raw (JSON). #}
+{% set d = raw_draft or {} %}
+<div class="collapse{{ ' show' if raw_draft }}" id="rawBox"><form method="post" action="{{ raw_action }}" class="border rounded p-3 m-2" id="rawForm">{{ csrf_field() }}
+  <input type="hidden" name="{{ 'rule_id' if raw_kind == 'policy' else 'id' }}" value="{{ d.rule_id if raw_kind == 'policy' else d.id }}" class="raw-id">
+  <div class="fw-semibold mb-2"><i class="bi bi-terminal"></i> <span class="raw-title">Add raw iptables rule(s)</span></div>
+  <div class="row g-2 align-items-end">
+    {% if raw_kind == 'baseline' %}<div class="col-md-5"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm">{% for v, label in raw_chains %}<option value="{{ v }}" {{ 'selected' if d.chain == v }}>{{ label }}</option>{% endfor %}</select></div>{% endif %}
+    <div class="col-12"><label class="form-label small mb-1">iptables command(s), one per line *</label>
+      <textarea name="commands" class="form-control font-monospace small" rows="3" required maxlength="20000" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="iptables -I OUTPUT 1 ! -o lo ! -d 203.0.113.7 -p tcp -m owner --uid-owner asterisk -m conntrack --ctstate NEW -j DROP">{{ d.commands }}</textarea></div>
+    <div class="col-6 col-md-2 raw-at-box"><label class="form-label small mb-1">Position</label><input type="number" min="1" max="99999" name="at" value="{{ d.at }}" class="form-control form-control-sm" placeholder="from command" title="Empty: -I puts the rule first (-I OUTPUT 3 = third), -A puts it last"></div>
+    {% if raw_kind == 'policy' %}
+    <div class="col-6 col-md-2"><label class="form-label small mb-1">Date</label><input type="date" name="rule_date" class="form-control form-control-sm" value="{{ d.rule_date or today }}"></div>
+    <div class="col-12 col-md-5"><label class="form-label small mb-1">Reference *</label><input name="reference" class="form-control form-control-sm" required maxlength="120" placeholder="Ticket / change request / reason" value="{{ d.reference }}"></div>
+    {% else %}
+    <div class="col-12 col-md-7"><label class="form-label small mb-1">Comment</label><input name="comment" class="form-control form-control-sm" maxlength="120" placeholder="Baak Songjom baseline" value="{{ d.comment }}"></div>
+    {% endif %}
+    <div class="col-12 col-md-3"><button class="btn btn-baak btn-sm raw-save">Add raw rule</button> <button type="button" class="btn btn-link btn-sm raw-cancel">Cancel</button></div>
+  </div>
+  <div class="form-text">The rule goes into {% if raw_kind == 'policy' %}this policy's own chain for the table and chain in the command (<code>-A OUTPUT</code> → <code>{{ chain_name(p.slug, 'OUTPUT') }}</code>), so <code>-I OUTPUT 1</code> means <b>first in this policy</b>. To be checked before every policy, add it to <code>BR_BASE_TOP_OUT</code> / <code>BR_BASE_TOP_IN</code> on the host page or the global baseline.{% else %}the baseline chain, after the portal rule{{ ' and the global rules' if raw_kind == 'baseline' and host is defined }}; <code>OUTPUT</code> commands go to <code>BR_BASE_TOP_OUT</code>.{% endif %}
+    Only commands that add a rule are accepted (<code>-A</code> / <code>-I</code>), IPv4 addresses, no shell variables. Needs agent <b>1.22.0</b> (agents upgrade themselves). A host whose iptables refuses the rule (e.g. it has no such user or module) leaves only that rule out and reports it.</div>
+</form></div>

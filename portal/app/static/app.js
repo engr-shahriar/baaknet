@@ -608,3 +608,31 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
   bar.querySelector('.pf-none').addEventListener('click', e => { e.preventDefault(); opts.forEach(o => { if (!o.hidden) o.selected = false; }); show(); });
   show();
 });
+// 3.48.0: raw iptables rules (templates/ruddho/_raw_form.html): "+" on a row opens the form at that position,
+// the pencil of a raw rule opens it with the command to edit.
+(function () {
+  const form = document.getElementById('rawForm'), box = document.getElementById('rawBox');
+  if (!form || !box) return;
+  const E = form.elements, id = form.querySelector('.raw-id');
+  const mode = editing => {
+    form.querySelector('.raw-title').textContent = editing ? 'Edit raw iptables rule' : 'Add raw iptables rule(s)';
+    form.querySelector('.raw-save').textContent = editing ? 'Save raw rule' : 'Add raw rule';
+    form.querySelector('.raw-at-box').classList.toggle('d-none', editing);
+  };
+  const open = v => {
+    id.value = v.id || '';
+    E.commands.value = v.command || '';
+    E.at.value = v.at || '';
+    if (E.chain && v.chain) E.chain.value = v.chain;
+    if (E.comment) E.comment.value = v.comment || '';
+    if (E.reference && v.id) { E.reference.value = v.reference || ''; E.rule_date.value = v.date || E.rule_date.value; }
+    mode(!!v.id);
+    bootstrap.Collapse.getOrCreateInstance(box, {toggle: false}).show();
+    form.scrollIntoView({block: 'center'});
+    E.commands.focus({preventScroll: true});
+  };
+  document.querySelectorAll('.raw-plus').forEach(b => b.addEventListener('click', () => open({at: b.dataset.at, chain: b.dataset.chain})));
+  document.querySelectorAll('.raw-edit').forEach(b => b.addEventListener('click', () => open(JSON.parse(b.dataset.raw))));
+  form.querySelector('.raw-cancel').addEventListener('click', () => bootstrap.Collapse.getOrCreateInstance(box, {toggle: false}).hide());
+  mode(!!id.value);
+})();

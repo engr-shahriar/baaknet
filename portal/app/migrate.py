@@ -50,6 +50,7 @@ ADDED_COLUMNS = {
         "out_iface": "VARCHAR(16) NOT NULL DEFAULT ''",
         "src_geo": "VARCHAR(120) NOT NULL DEFAULT ''",   # 3.21.0 GeoIP
         "target": "VARCHAR(8) NOT NULL DEFAULT 'ACCEPT'",   # 3.24.0 rule action
+        "raw": "VARCHAR(1000) NOT NULL DEFAULT ''",   # 3.48.0 raw iptables rule
     },
     "br_host_events": {
         "actor": "VARCHAR(255) NOT NULL DEFAULT ''",

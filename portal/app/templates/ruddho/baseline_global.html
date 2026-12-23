@@ -13,8 +13,9 @@ On a host page, users with the permission <code>ruddho.baseline.override</code> 
 {% if old_agents %}<div class="alert alert-warning small py-2">These hosts run an agent older than 1.20.0 (or none yet) and leave the global rules out until the agent upgrades itself:
 {% for h in old_agents %}<a href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> ({{ h.agent_version or 'no agent' }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
 
+{% if raw_old %}<div class="alert alert-warning small py-2">Raw rules need agent 1.22.0; these hosts leave them out until their agent upgrades itself: {% for h in raw_old %}<a href="/ruddho/hosts/{{ h.id }}">{{ h.name }}</a> ({{ h.agent_version or 'no agent' }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
 {% for chain in ('top', 'out') %}{% set rows = glob[chain] %}
-<div class="card mb-3" id="chain-{{ chain }}"><div class="card-header"><code>{{ chains[chain] }}</code> <span class="small text-secondary">{{ '(filter / INPUT, after the portal rule)' if chain == 'top' else '(filter / OUTPUT, after the portal rule)' }}</span></div>
+<div class="card mb-3" id="chain-{{ chain }}"><div class="card-header"><code>{{ chains[chain] }}</code> <span class="small text-secondary">{{ '(filter / INPUT, after the portal rule)' if chain == 'top' else '(filter / OUTPUT, after the portal rule)' }}</span>{% if can_manage %} <button type="button" class="btn btn-outline-primary btn-sm py-0 raw-plus" data-chain="{{ chain }}" title="Add a raw iptables command to {{ chains[chain] }} on every host"><i class="bi bi-plus-lg"></i> Raw command</button>{% endif %}</div>
 <div class="table-responsive"><table class="table table-sm align-middle mb-0"><tbody>
 <tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">first</span></td><td style="width:1%"><span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled></span></td>
   <td>{% if chain == 'top' %}<code>-s &lt;portal IP&gt; -j ACCEPT</code>{% else %}<code>-d &lt;portal IP&gt; -p tcp --dport &lt;portal port&gt; -j ACCEPT</code>{% endif %} <span class="small">Baak SHOILI portal (always first on every host)</span></td><td></td><td></td></tr>
@@ -22,19 +23,22 @@ On a host page, users with the permission <code>ruddho.baseline.override</code> 
 <tr class="{{ '' if r.on else 'opacity-50' }}">
   <td class="text-nowrap">{% if can_manage %}{{ position_box('/ruddho/baseline/rules/%s/move' % r.id, loop.index, rows|length) }}{% else %}<span class="badge text-bg-light border">#{{ loop.index }}</span>{% endif %}</td>
   <td>{% if can_manage %}<form method="post" action="/ruddho/baseline/rules/{{ r.id }}/toggle" class="m-0">{{ csrf_field() }}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} onchange="this.form.submit()" title="{{ 'Switch off on every host' if r.on else 'Switch on on every host' }}"></span></form>{% else %}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} disabled></span>{% endif %}</td>
-  <td><code>{{ base_text(r) }}</code></td>
+  <td><code>{{ base_text(r) }}</code>{% if r.raw %} <span class="badge text-bg-dark" title="Typed as an iptables command (agent 1.22.0+)"><i class="bi bi-terminal"></i> raw</span>{% endif %}</td>
   <td class="small">{% set o = ov.get(r.id, []) %}{% if not r.on %}<span class="text-secondary">off everywhere</span>{% elif o %}<span class="text-warning-emphasis" title="{% for h, w in o %}{{ h.name }}: {{ w }}&#10;{% endfor %}"><i class="bi bi-exclamation-triangle"></i> changed on {{ o|length }} host{{ '' if o|length == 1 else 's' }}:</span>
     {% for h, w in o[:8] %}<a href="/ruddho/hosts/{{ h.id }}#baseRules">{{ h.name }}</a> ({{ w }}){{ ', ' if not loop.last }}{% endfor %}{% if o|length > 8 %} …{% endif %}{% else %}<span class="text-success"><i class="bi bi-check-circle"></i> on every host</span>{% endif %}</td>
   <td class="text-end text-nowrap">{% if can_manage %}
     {% if ov.get(r.id) %}{{ post_button('/ruddho/baseline/rules/%s/enforce' % r.id, 'Enforce on all hosts', 'btn-outline-warning btn-sm', 'Switch this rule on again and put it back in its global position on every host that changed it?', 'shield-check') }}{% endif %}
+    <button type="button" class="btn btn-outline-primary btn-sm raw-plus" data-at="{{ loop.index + 1 }}" data-chain="{{ chain }}" title="Add a raw iptables command right below this rule"><i class="bi bi-plus-lg"></i></button>
     {{ move_buttons('/ruddho/baseline/rules/%s' % r.id, loop.first, loop.last) }}
-    <button type="button" class="btn btn-outline-secondary btn-sm" title="Edit" data-gedit='{{ r|tojson|forceescape }}' data-chain="{{ chain }}"><i class="bi bi-pencil"></i></button>
+    {% if r.raw %}<button type="button" class="btn btn-outline-secondary btn-sm raw-edit" title="Edit the command" data-raw='{{ {"id": r.id, "chain": chain, "comment": r.comment, "command": "iptables -A " ~ ("OUTPUT" if chain == "out" else "INPUT") ~ " " ~ r.raw}|tojson|forceescape }}'><i class="bi bi-pencil"></i></button>
+    {% else %}<button type="button" class="btn btn-outline-secondary btn-sm" title="Edit" data-gedit='{{ r|tojson|forceescape }}' data-chain="{{ chain }}"><i class="bi bi-pencil"></i></button>{% endif %}
     {{ post_button('/ruddho/baseline/rules/%s/delete' % r.id, '', 'btn-outline-danger btn-sm', 'Delete this global rule from EVERY host?', 'trash') }}{% endif %}</td>
 </tr>{% else %}<tr><td colspan="5" class="small text-secondary">No global rule in {{ chains[chain] }} yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 {% endfor %}
 
 {% if can_manage %}
+{% set raw_action = '/ruddho/baseline/raw' %}{% set raw_kind = 'baseline' %}{% set raw_chains = [['top', 'BR_BASE_TOP_IN (INPUT)'], ['out', 'BR_BASE_TOP_OUT (OUTPUT)']] %}{% include "ruddho/_raw_form.html" %}
 <button class="btn btn-baak btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#gAdd" id="gAddBtn"><i class="bi bi-plus-lg"></i> Add a global rule</button>
 <div class="collapse" id="gAdd"><form method="post" action="/ruddho/baseline/rules" class="row g-2 align-items-end border rounded p-2 mt-2" id="gForm">{{ csrf_field() }}<input type="hidden" name="id" value="">
   <div class="col-md-3"><label class="form-label small mb-1">Chain</label><select name="chain" class="form-select form-select-sm"><option value="top">BR_BASE_TOP_IN (INPUT)</option><option value="out">BR_BASE_TOP_OUT (OUTPUT)</option></select></div>

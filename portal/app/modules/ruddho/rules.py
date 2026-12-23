@@ -162,7 +162,24 @@ def target_chains_held(host) -> list[str]:
     if agent_supports_target(host) or not host.agent_version:
         return []
     return [hp.profile.name for hp in host.assignments if hp.active and any(
-        (r.get("target") or "ACCEPT") != "ACCEPT" for r in json.loads(hp.snapshot_json or "[]"))]
+        (r.get("target") or "ACCEPT") != "ACCEPT" and not r.get("raw") for r in json.loads(hp.snapshot_json or "[]"))]
+
+
+def agent_supports_raw(host) -> bool:
+    from .rawrule import RAW_AGENT_MIN
+    try:
+        return tuple(int(x) for x in (host.agent_version or "0").split(".")[:3]) >= RAW_AGENT_MIN
+    except ValueError:
+        return False
+
+
+def raw_rules_held(host) -> int:
+    """Raw rules (3.48.0) an agent before 1.22.0 does not get yet (shown as a warning on the host page)."""
+    if agent_supports_raw(host) or not host.agent_version:
+        return 0
+    from .baseline import load
+    n = sum(1 for hp in host.assignments if hp.active for r in json.loads(hp.snapshot_json or "[]") if r.get("raw"))
+    return n + sum(1 for rows in load(host).values() for r in rows if r.get("raw") and r.get("on"))
 
 
 def agent_supports_geo(host) -> bool:
@@ -208,7 +225,24 @@ def iface_rules_skipped(host) -> int:
     return n
 
 
+def _rule_date(form: dict) -> dt.date:
+    raw_date = str(form.get("rule_date") or "").strip()
+    return parse_rule_date(raw_date) if raw_date else dt.date.today()
+
+
+def raw_values(parsed: dict, rule_date: dt.date, reference: str) -> dict:
+    """The columns of a raw rule (3.48.0). target "RAW": whatever does not know raw rules must never read it as an
+    ACCEPT / DROP of everything."""
+    return {"table_name": parsed["table"], "chain": parsed["chain"], "protocol": "all", "src": "", "dst": "", "src_geo": "",
+            "sport": "", "dport": "", "in_iface": "", "out_iface": "", "rule_date": rule_date,
+            "reference": clean_reference(reference), "target": "RAW", "raw": parsed["raw"]}
+
+
 def validate_rule(form: dict) -> dict:
+    if (form.get("raw") or "").strip():   # 3.48.0 (CSV import, restore): a raw iptables rule
+        from .rawrule import parse
+        return raw_values(parse(form["raw"], form.get("table_name") or "filter", form.get("chain") or ""),
+                          _rule_date(form), form.get("reference", ""))
     table = form.get("table_name", "filter")
     chain = form.get("chain", "INPUT")
     if table not in TABLE_CHAINS:
@@ -233,15 +267,14 @@ def validate_rule(form: dict) -> dict:
         raise RuleError(f"In interface (-i) cannot be used in {chain}; use it in INPUT, FORWARD or PREROUTING.")
     if out_iface and chain not in OUT_CHAINS:
         raise RuleError(f"Out interface (-o) cannot be used in {chain}; use it in OUTPUT, FORWARD or POSTROUTING.")
-    raw_date = (form.get("rule_date") or "").strip()
-    rule_date = parse_rule_date(raw_date) if raw_date else dt.date.today()
+    rule_date = _rule_date(form)
     src_geo = norm_geo(form.get("src_geo", ""))
     target = norm_target(form.get("target", ""), table, chain)
     if src_geo and chain not in IN_CHAINS:
         raise RuleError(f"Source countries need a chain that sees incoming traffic (INPUT, FORWARD, PREROUTING), not {chain}.")
     return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst, "src_geo": src_geo,
             "sport": sport, "dport": dport, "in_iface": in_iface, "out_iface": out_iface, "rule_date": rule_date,
-            "reference": clean_reference(form.get("reference", "")), "target": target}
+            "reference": clean_reference(form.get("reference", "")), "target": target, "raw": ""}
 
 
 def rule_comment(rule) -> str:
@@ -258,6 +291,7 @@ def profile_snapshot(profile) -> list[dict]:
         "table": r.table_name, "chain": r.chain, "protocol": r.protocol, "src": r.src, "dst": r.dst,
         "sport": r.sport, "dport": r.dport, "in_iface": r.in_iface or "", "out_iface": r.out_iface or "",
         "src_geo": r.src_geo or "", "comment": rule_comment(r), "target": r.target or "ACCEPT",
+        **({"raw": r.raw} if r.raw else {}),
     } for r in profile.rules]
 
 
@@ -272,12 +306,15 @@ def build_desired(host) -> dict:
     iface_ok = agent_supports_iface(host)
     geo_ok = agent_supports_geo(host)
     target_ok = agent_supports_target(host)
+    raw_ok = agent_supports_raw(host)
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
         if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
             continue
         rules = json.loads(hp.snapshot_json or "[]")
         groups: dict[tuple[str, str], list[dict]] = {}
         for r in rules:
+            if r.get("raw") and not raw_ok:   # 3.48.0: only this rule waits for agent 1.22.0, the others stay in place
+                continue
             groups.setdefault((r["table"], r["chain"]), []).append(r)
         for (table, parent), rs in groups.items():
             if not target_ok and any((r.get("target") or "ACCEPT") != "ACCEPT" for r in rs):
@@ -293,6 +330,7 @@ def build_desired(host) -> dict:
                 "rules": [dict({k: _any(r.get(k, "")) if k in ("src", "dst") else r.get(k, "")
                                 for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "comment")},
                                **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}),
+                               **({"raw": r["raw"]} if r.get("raw") else {}),
                                **({"target": r["target"]} if (r.get("target") or "ACCEPT") != "ACCEPT" else {}))
                           for r in rs if (iface_ok or not (r.get("in_iface") or r.get("out_iface")))
                           and (geo_ok or not r.get("src_geo"))],
@@ -321,6 +359,8 @@ def _base_rules(host, data: dict | None = None) -> dict:
     d = for_agent(data if data is not None else load(host))
     if not agent_supports_target(host):   # agent 1.19.0 knows ACCEPT / DROP / REJECT only and no out_rules
         d = {k: [r for r in v if r.get("target", "ACCEPT") != "RETURN"] for k, v in d.items() if k != "out_rules"}
+    if not agent_supports_raw(host):   # 3.48.0
+        d = {k: [r for r in v if not r.get("raw")] for k, v in d.items()}
     return d  # the agent must always be able to reach the portal
 
 
@@ -386,7 +426,14 @@ def preview_commands(host) -> list[str]:
     return out
 
 
+def _raw_line(r: dict) -> str:
+    from .rawrule import with_comment
+    return with_comment(r["raw"], r.get("comment") or "")
+
+
 def render_args(r: dict) -> list[str]:
+    if r.get("raw"):
+        return [_raw_line(r)]
     a: list[str] = []
     if r.get("src"):
         a += ["-s", r["src"]]
@@ -417,6 +464,8 @@ BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_
 
 def _save_args(r: dict) -> str:
     """One profile rule the way iptables-save prints it (approximately)."""
+    if r.get("raw"):
+        return _raw_line(r)
     a = []
     for key, flag in (("src", "-s"), ("dst", "-d")):
         if r.get(key) and str(ipaddress.ip_network(r[key], strict=False)) != "0.0.0.0/0":

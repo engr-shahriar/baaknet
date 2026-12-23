@@ -44,7 +44,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
+# 1.22.0: raw rules ("raw": the match / action part of an iptables command) in policies and baseline. Each one is
+#         checked (raw_args), tried on this host first (try_raw) and left out with a warning when iptables refuses it.
 # 1.21.0: baseline "docker": chain BR_BASE_DOCKER first in DOCKER-USER - Docker-published ports are reached only by
 #         the sources the INPUT policies / BR_BASE_TOP_IN own rules allow, plus the ports open to everyone.
 # 1.20.0: rule action "target" ACCEPT / DROP / REJECT / RETURN in policies and baseline; own rules in BR_BASE_TOP_OUT.
@@ -565,8 +567,115 @@ def geo_cleanup(keep):
             run([ips, "destroy", n], check=False)
 
 
+# Raw rules (1.22.0): the same lists as portal/app/modules/ruddho/rawrule.py
+RAW_SHORT = ("-p", "-s", "-d", "-i", "-o", "-m", "-j", "-g", "-f")
+RAW_FORBIDDEN = ("append", "delete", "check", "insert", "replace", "list", "list-rules", "flush", "zero", "new-chain",
+                 "delete-chain", "rename-chain", "policy", "source", "destination", "protocol", "in-interface", "jump",
+                 "table", "match", "numeric", "out-interface", "verbose", "wait", "wait-interval", "exact", "fragments",
+                 "version", "help", "line-numbers", "modprobe", "goto", "ipv4", "ipv6", "set-counters")
+RAW_MODULE_OPTIONS = {"--set": "recent", "--pol": "policy", "--proto": "policy"}
+RAW_BAD = re.compile(r"[^\x20-\x7e]|[\"'\\`$]")
+RAW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,27}$")
+RAW_TEST = "BR_RAWTEST"      # scratch chain of try_raw(); a leftover is removed by the next apply
+RAW_REFUSED = []             # (chain, rule, error) of the last apply_chains()
+
+
+class RawRule(list):
+    """The iptables arguments of a raw rule; try_raw() finds these among the other rules."""
+
+
+def raw_args(r):
+    """A raw rule from the portal -> RawRule. Only match and action options pass: nothing that changes other
+    rules, chains or tables, loads a program (--modprobe) or a file by path (-m ../x)."""
+    args, mods, target, i = shlex.split(str(r["raw"])), [], "", 0
+    if len(r["raw"]) > 1000:
+        raise ValueError("raw rule too long")
+    while i < len(args):
+        a = args[i]
+        if not a or RAW_BAD.search(a):
+            raise ValueError("bad character in raw rule argument %r" % a)
+        if a.startswith("--"):
+            name = a.partition("=")[0]
+            if RAW_MODULE_OPTIONS.get(name) not in mods and (
+                    len(name) < 3 or any(f.startswith(name[2:]) for f in RAW_FORBIDDEN)):
+                raise ValueError("option %s not allowed in a raw rule" % name)
+        elif a.startswith("-"):
+            if a not in RAW_SHORT:
+                raise ValueError("option %s not allowed in a raw rule" % a)
+            if a != "-f":
+                v = args[i + 1] if i + 1 < len(args) else ""
+                if not v or v.startswith("-") or RAW_BAD.search(v):
+                    raise ValueError("bad value for %s in a raw rule" % a)
+                if a in ("-s", "-d"):
+                    for part in v.split(","):
+                        if ipaddress.ip_network(part, strict=False).version != 4:
+                            raise ValueError("IPv6 not supported: %s" % part)
+                elif a in ("-i", "-o"):
+                    if not IFACE_RE.match(v):
+                        raise ValueError("bad interface %r" % v)
+                elif not RAW_NAME.match(v):
+                    raise ValueError("bad value for %s in a raw rule" % a)
+                if a == "-m":
+                    mods.append(v)
+                if a in ("-j", "-g"):
+                    if target or v.startswith(PREFIX):
+                        raise ValueError("bad action in a raw rule")
+                    target = v
+                i += 1
+        i += 1
+    if not target:
+        raise ValueError("raw rule without action")
+    comment = COMMENT_BAD.sub(" ", str(r.get("comment", "")))[:250].strip()
+    if comment and "--comment" not in args:
+        at = next(k for k, a in enumerate(args) if a in ("-j", "-g"))
+        args[at:at] = ["-m", "comment", "--comment", comment]
+    return RawRule(args)
+
+
+def raw_text(args):
+    return " ".join(restore_quote(a) for a in args)
+
+
+def _raw_probe(table, parent, rules):
+    """Put rules in a scratch chain reached from parent by no real packet (source and destination both
+    255.255.255.255), so iptables and the kernel check them as in the real place. -> '' or the error.
+    iptables-restore commits all or nothing, so a refused rule leaves nothing behind."""
+    never = ["-s", "255.255.255.255/32", "-d", "255.255.255.255/32", "-j", RAW_TEST]
+    payload = ["*" + table, ":%s - [0:0]" % RAW_TEST]
+    payload += ["-A %s %s" % (RAW_TEST, raw_text(a)) for a in rules]
+    payload += ["-I %s 1 %s" % (parent, " ".join(never)), "COMMIT"]
+    try:
+        p = run(["iptables-restore", "--noflush"], data="\n".join(payload) + "\n", check=False)
+        return "" if p.returncode == 0 else (p.stderr.strip() or p.stdout.strip() or "iptables-restore failed")
+    finally:
+        ipt(table, "-D", parent, *never, check=False)
+        ipt(table, "-F", RAW_TEST, check=False)
+        ipt(table, "-X", RAW_TEST, check=False)
+
+
+def try_raw(chains):
+    """Try every raw rule before the real apply; leave out (and remember in RAW_REFUSED) those this host refuses,
+    so one of them cannot stop all the other rules of the host."""
+    del RAW_REFUSED[:]
+    for c in chains:
+        raws = [a for a in c["rules"] if isinstance(a, RawRule)]
+        if not raws or not _raw_probe(c["table"], c["parent"], raws):
+            continue
+        bad = []
+        for a in raws:
+            err = _raw_probe(c["table"], c["parent"], [a])
+            if err:
+                bad.append(a)
+                err = " ".join(x for x in err.splitlines() if "--help" not in x and "Error occurred" not in x) or err
+                RAW_REFUSED.append((c["name"], raw_text(a), err[:500]))
+                log.warning("raw rule left out of %s: %s (%s)", c["name"], raw_text(a), err)
+        c["rules"] = [a for a in c["rules"] if not any(a is b for b in bad)]
+
+
 def rule_args(r, parent, cc=None):
     """iptables arguments of one validated rule (cc = a GeoIP country code, 1.15.0)."""
+    if r.get("raw"):
+        return raw_args(r)
     args = []
     for key, flag in (("src", "-s"), ("dst", "-d")):
         if r.get(key):
@@ -838,6 +947,7 @@ def apply_chains(chains):
         # 1.21.0: Docker keeps an existing DOCKER-USER (and hooks it into FORWARD when it starts), so creating it
         # here is safe also before Docker runs
         ipt("filter", "-N", DOCKER_USER, check=False)
+    try_raw(chains)   # 1.22.0
     by_table = {}
     for c in chains:
         by_table.setdefault(c["table"], []).append(c)
@@ -1395,6 +1505,22 @@ class Agent:
             self.event("agent_rename_failed", "warning", "Could not move the agent to the service name %s" % NEW_SERVICE,
                        "%s; it keeps running as %s and tries again in a day" % (exc, OLD_SERVICE))
 
+    # ---- 1.22.0: raw rules this host's iptables refuses
+    def report_raw(self):
+        """One warning when the list of refused raw rules changes, one info event when none is left."""
+        now = [list(x) for x in RAW_REFUSED]
+        before = self.state.get("raw_refused") or []
+        if now == before:
+            return
+        self.state["raw_refused"] = now
+        if now:
+            self.event("raw_rule_refused", "warning", "%d raw rule(s) refused by iptables on this host and left out: %s"
+                       % (len(now), "; ".join("%s: %s" % (c, err) for c, _, err in now)[:350]),
+                       "\n\n".join("%s\n  %s\n  error: %s" % (c, rule, err) for c, rule, err in now)
+                       + "\n\nEvery other rule is in place.")
+        else:
+            self.event("raw_rules_ok", "info", "All raw rules are in place again")
+
     # ---- apply
     def apply(self, desired, revision, reason="portal"):
         chains = validate_desired(desired)
@@ -1407,6 +1533,7 @@ class Agent:
             self.event("apply_failed", "critical", "Applying revision %s failed and was rolled back" % revision,
                        str(exc))
             raise
+        self.report_raw()
         self.state["desired"] = desired
         self.state["revision"] = revision
         self.state.pop("failed_revision", None)
@@ -1544,6 +1671,7 @@ class Agent:
                 "%Y-%m-%d %H:%M:%S UTC") if self.state.get("no_drop_since") else None),
             "last_good_at": self.state.get("last_good_at"),
             "iptables_version": st["iptables_version"], "backend": st["backend"],
+            "raw_refused": self.state.get("raw_refused") or [],
             "interfaces": net_interfaces(),
             "system": system_resources(),
         }
@@ -1687,6 +1815,7 @@ class Agent:
             try:
                 geo_ensure(geo_codes(self.state["desired"]))   # empty after a reboot; filled at the next sync
                 apply_chains(validate_desired(self.state["desired"]))
+                self.report_raw()
             except Exception as exc:  # noqa: BLE001
                 self.event("apply_failed", "critical", "Re-applying cached rules at startup failed", str(exc))
         st = inspect(self.settings)

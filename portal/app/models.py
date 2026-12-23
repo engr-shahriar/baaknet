@@ -452,7 +452,8 @@ class ProfileRule(Base):
     rule_date: Mapped[dt.date] = mapped_column(Date)
     reference: Mapped[str] = mapped_column(String(160), default="")
     src_geo: Mapped[str] = mapped_column(String(120), default="")   # 3.21.0 GeoIP: source countries "BD,SG"
-    target: Mapped[str] = mapped_column(String(8), default="ACCEPT")   # 3.24.0: ACCEPT | DROP | REJECT | RETURN
+    target: Mapped[str] = mapped_column(String(8), default="ACCEPT")   # 3.24.0: ACCEPT | DROP | REJECT | RETURN; RAW = see raw
+    raw: Mapped[str] = mapped_column(String(1000), default="")   # 3.48.0: a raw iptables rule (rawrule.py)
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 

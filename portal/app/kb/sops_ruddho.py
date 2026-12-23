@@ -153,6 +153,37 @@ SOPS = [
               "You may edit only policies you created or were made editor of, unless your role has *edit any policy*."],
         related=["create-policy", "apply-policy"]),
 
+    SOP("ruddho", "raw-rule", "Add a rule as an iptables command",
+        "For anything the rule form does not have (`!`, `-m owner`, `-m limit`, `LOG` ...), paste the iptables command. "
+        "Example: stop the user *asterisk* from opening connections to anywhere but one address.",
+        perms=["ruddho.profiles.edit", "ruddho.profiles.edit_all", "ruddho.hosts.manage", "ruddho.baseline.global"],
+        pages=["/ruddho/profiles/", "/ruddho/hosts/", "/ruddho/baseline"], level="advanced",
+        need=["Agent **1.22.0** or newer on the hosts (they upgrade themselves)."],
+        steps=[
+            Shot(None, do=[*OPEN_POLICY, click("#rawAdd"), wait(500),
+                           fill("#rawForm textarea", "iptables -I OUTPUT 1 ! -o lo ! -d 203.0.113.7 -p tcp -m owner "
+                                "--uid-owner asterisk -m conntrack --ctstate NEW -j DROP"),
+                           fill("#rawForm input[name=reference]", "CR-1040 PBX may only call the trunk")],
+                 marks={1: "nav:/ruddho/profiles", 2: "#rawAdd", 3: "#rawForm textarea", 4: "#rawForm input[name=at]",
+                        5: "#rawForm input[name=reference]", 6: "#rawForm .raw-save"},
+                 then=[click("#rawForm .raw-save")]),
+            "Open **Baak Songjom → Whitelist policies** and click the policy.",
+            "Click **+ Raw command**. (The small **+** on a rule opens the same form for the place right below that rule.)",
+            "Paste the command. Several commands: one per line. Only commands that add a rule (`-A` or `-I`) are accepted.",
+            "**Position**: leave it empty to follow the command (`-I` = first in this policy, `-A` = last), or type a number.",
+            "Type a **Reference**: why this rule exists.",
+            "Click **Add raw rule**. If something is wrong, the red message says what, and your text stays in the form.",
+            Shot(None, do=[*OPEN_WEB, js("document.getElementById('baseRules').scrollIntoView({block:'start'})")],
+                 marks={7: "#baseRules .raw-plus[data-chain=out]"}),
+            "The baseline chains have the same button: on a host page (for that host) or on **Global baseline** (for every host). "
+            "Use `BR_BASE_TOP_OUT` / `BR_BASE_TOP_IN` when the rule must be checked **before every policy**.",
+        ],
+        result="The rule shows with a black **raw** badge and goes to the hosts like any other rule.",
+        tips=["If a server refuses the rule (e.g. it has no user *asterisk*), only that rule is left out. The host page shows it "
+              "in red with the reason, and an email is sent.",
+              "`-I OUTPUT 1` in a policy means first **in that policy**, not first on the whole server."],
+        related=["edit-policy", "baseline", "global-baseline"]),
+
     SOP("ruddho", "check-host", "Check a host's status and firewall",
         "See if a server is online, if its firewall is complete, and read its live iptables rules.",
         perms=["ruddho.hosts.view", "ruddho.scoped"], pages=["/ruddho/hosts"],
@@ -186,7 +217,7 @@ SOPS = [
             "Click **Save baseline**.",
         ],
         tips=["Before switching DROP on, check the green line *SSH (tcp/22) is whitelisted*, or you may lose SSH access.",
-              "The table under it lets you add your own ACCEPT / DROP / REJECT rules to the baseline and change their order."],
+              "The table under it lets you add your own ACCEPT / DROP / REJECT rules (or a raw iptables command) to the baseline and change their order."],
         related=["apply-policy", "global-baseline"]),
 
     SOP("ruddho", "global-baseline", "Enforce a rule on every host (global baseline)",

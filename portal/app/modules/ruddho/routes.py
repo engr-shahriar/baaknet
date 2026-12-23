@@ -24,7 +24,9 @@ from .access import Access, describe
 from .agent_api import agent_outdated
 from .approvals import begin_change, needs_approval, open_request, record_change
 from .rules import (PROTOCOLS, iface_rules_skipped, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
-                    preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule)
+                    preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule, parse_rule_date,
+                    raw_rules_held, raw_values)
+from . import rawrule
 
 router = APIRouter(prefix="/ruddho")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
@@ -308,6 +310,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "change_req": open_request(db, host),
         "iface_skipped": iface_rules_skipped(host),
         "target_held": _target_held(host),
+        "raw_held": raw_rules_held(host), "raw_draft": request.session.pop("raw_draft_h", None),   # 3.48.0
         "agent_new": agent_outdated(host),
         "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "can_script": "ruddho.scripts.run" in user_permissions(user) and Access(user, db).can_manage_host(host),
@@ -1029,6 +1032,45 @@ async def baseline_rule_save(hid: int, request: Request, user: User = Depends(cu
     return back(f"/ruddho/hosts/{hid}#baseRules")
 
 
+@router.post("/hosts/{hid}/baseline/raw")
+async def baseline_raw_save(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.48.0: add rules typed as iptables commands to a baseline chain, or save an edited raw one."""
+    from . import baseline as bl
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    base = bl.load(host)
+    rid = str(data.get("id") or "")
+    chain, old = bl.find(base, rid) if rid else (None, None)
+    if rid and (old is None or old["kind"] != "custom" or not old.get("raw")):
+        return back(f"/ruddho/hosts/{hid}#baseRules")
+    try:
+        chain, parsed = bl.parse_raw(data.get("commands", ""), chain or data.get("chain"), old is not None, _raw_at(data))
+    except RuleError as exc:
+        flash(request, str(exc), "danger")
+        _raw_draft(request, "raw_draft_h", data)
+        return back(f"/ruddho/hosts/{hid}#rawForm")
+    approval_guard(request, db, host, user)
+    rules = [bl.raw_rule(x, data.get("comment", "")) for x in parsed]
+    name = bl.CHAINS[chain]
+    if old is not None:
+        old.update(rules[0])
+        what, place = "edit raw", ""
+    else:
+        for r in rules:
+            r.update(id=bl._new_id(), on=True)
+        pos = bl.insert_raw(base[chain], rules, parsed, bl.enforced_count(base, chain), _raw_at(data))
+        what, place = "add raw", f" at position {pos}"
+    bl.save(host, base)
+    text = "; ".join(bl.text(r) for r in rules)
+    bump_host(host, user, f"baseline: {what} rule in {name}{place}: {text}")
+    log(db, request, user, f"host.baseline_rule_{what.split()[0]}", host.name, f"{name}{place}: {text}")
+    db.commit()
+    flash(request, (f"Raw rule changed in {name}." if old is not None else
+                    f"{'Raw rule' if len(rules) == 1 else str(len(rules)) + ' raw rules'} added to {name}{place}.")
+          + " The agent applies it on its next poll (agent 1.22.0+).")
+    return back(f"/ruddho/hosts/{hid}#baseRules")
+
+
 @router.post("/hosts/{hid}/baseline/rules/{rid}/{action}")
 async def baseline_rule_action(hid: int, rid: str, action: str, request: Request, user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
@@ -1166,7 +1208,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
 
 
 RULE_COPY_FIELDS = ("table_name", "chain", "src", "sport", "dst", "protocol", "dport", "in_iface", "out_iface",
-                    "rule_date", "reference", "src_geo", "target")
+                    "rule_date", "reference", "src_geo", "target", "raw")
 
 
 def _unique_slug(db: Session, name: str) -> str:
@@ -1251,6 +1293,7 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
                   if h.id not in assigned_host_ids and acc.can_apply(h, p)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "gc": _grant_ctx(db, acc, profile=p),
+        "raw_view": rawrule.view, "raw_command": rawrule.command, "raw_draft": request.session.pop(f"raw_draft_{p.id}", None),   # 3.48.0
         "rule_draft": request.session.pop(f"rule_draft_{p.id}", None),   # 3.40.0: rules sent back after an error
         "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),   # 3.31.0
     })
@@ -1378,6 +1421,81 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
                 if auto > 0 else f" Applied on {outdated} host(s): use 'Push to all hosts' to deploy the change.")
     flash(request, msg)
     _geo_notice(request, db, ",".join(dict.fromkeys(c for v in checked for c in (v.get("src_geo") or "").split(",") if c)))
+    return back(f"/ruddho/profiles/{pid}")
+
+
+def _raw_draft(request: Request, key: str, data: dict) -> None:
+    """3.48.0: after an error the raw command form comes back filled in (short texts only: it lives in the cookie)."""
+    if len(str(data.get("commands") or "")) <= 1200:
+        request.session[key] = {k: str(data.get(k) or "")[:1200] for k in
+                                ("commands", "at", "chain", "reference", "comment", "id", "rule_id", "rule_date")}
+
+
+def _raw_at(data: dict) -> int | None:
+    at = str(data.get("at") or "").strip()
+    return max(1, int(at[:6])) if at.isdigit() else None
+
+
+@router.post("/profiles/{pid}/raw")
+async def raw_rule_save(pid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.48.0: add rules typed as iptables commands (one per line, all or none), or save an edited raw rule.
+    Table and chain come from the command; place = "at" (position in the policy) or -I [n] / -A."""
+    data = await form_data(request)
+    acc = Access(user, db)
+    p = _profile(db, pid, acc)
+    _editable(acc, p)
+    rid = int(data["rule_id"]) if str(data.get("rule_id", "")).isdigit() else None
+    rule = next((r for r in p.rules if r.id == rid and r.raw), None) if rid else None
+    if rid and rule is None:
+        return back(f"/ruddho/profiles/{pid}")
+    try:
+        parsed = rawrule.parse_many(data.get("commands", ""), rule.table_name if rule else "", rule.chain if rule else "")
+        for x in parsed:
+            own = x["br"] and x["br"] != chain_name(p.slug, x["chain"])
+            if own:
+                raise RuleError(f"{x['br']} is another chain: write {x['chain']} (the rule goes into this policy's "
+                                f"{chain_name(p.slug, x['chain'])}).")
+        if rule is not None and len(parsed) != 1:
+            raise RuleError("One command only when editing a rule.")
+        if not str(data.get("reference") or "").strip():
+            raise RuleError("Reference is required: give the ticket, change request or reason for this rule.")
+        when = parse_rule_date(data["rule_date"]) if str(data.get("rule_date") or "").strip() else dt.date.today()
+    except RuleError as exc:
+        flash(request, str(exc), "danger")
+        _raw_draft(request, f"raw_draft_{pid}", data)
+        return back(f"/ruddho/profiles/{pid}#rawForm")
+    values = [raw_values(x, when, data["reference"]) for x in parsed]
+    if rule is not None:
+        for k, v in values[0].items():
+            setattr(rule, k, v)
+        log(db, request, user, "rule.edit", p.name, json.dumps(values[0], default=str))
+        msg = "Raw rule saved."
+    else:
+        ordered, at, spots = list(p.rules), _raw_at(data), []
+        for n, (x, v) in enumerate(zip(parsed, values)):
+            if at is not None:
+                j = at - 1 + n
+            elif x["insert"]:   # -I n: the n-th rule of this policy's chain
+                same = [i for i, r in enumerate(ordered) if (r.table_name, r.chain) == (x["table"], x["chain"])]
+                j = same[x["pos"] - 1] if x["pos"] <= len(same) else (same[-1] + 1 if same else len(ordered))
+            else:
+                j = len(ordered)
+            new = ProfileRule(created_by=user.email, **v)
+            ordered.insert(min(j, len(ordered)), new)
+            p.rules.append(new)
+            spots.append(new)
+            log(db, request, user, "rule.add", p.name, json.dumps(v, default=str))
+        for k, r in enumerate(ordered, 1):
+            r.position = k
+        p.rules.sort(key=lambda r: r.position)
+        msg = (f"Raw rule added at position {spots[0].position}." if len(spots) == 1 else
+               f"{len(spots)} raw rules added at positions {', '.join(str(r.position) for r in spots)}.")
+    bump_profile(p, user)
+    db.commit()
+    if p.assignments:
+        msg += (f" Pushed to its {len(p.assignments)} host(s) right away; the agents (1.22.0+) apply it on their next poll."
+                if get_setting(db, "auto_push_now") == "true" else " Push it to the hosts to deploy the change.")
+    flash(request, msg)
     return back(f"/ruddho/profiles/{pid}")
 
 
