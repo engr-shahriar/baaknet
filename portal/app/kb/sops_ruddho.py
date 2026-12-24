@@ -390,7 +390,8 @@ SOPS = [
             "Optional: have the results emailed (one email, one per host, or a comparison table).",
             "Click **Run on the selected hosts**. The results page fills in as the hosts answer.",
         ],
-        tips=["Scripts run as **root**. Only people with *run preset scripts* may run them, and only on hosts they may manage."],
+        tips=["To keep the results in Excel, click **Export CSV** on the results page: **List** (a row per host and script) or **Compare** (a row per script, a column per host).",
+              "Scripts run as **root**. Only people with *run preset scripts* may run them, and only on hosts they may manage."],
         related=["run-command"]),
 
     SOP("ruddho", "access", "Give a team access to some hosts only",

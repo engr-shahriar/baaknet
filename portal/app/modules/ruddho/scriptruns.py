@@ -3,7 +3,10 @@ command expired / got lost) and emails the results: one section per host, one em
 comparison email with a table, a row per script and a column per host."""
 from __future__ import annotations
 
+import csv
 import datetime as dt
+import io
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +15,7 @@ from ...config import config
 from ...core import local_time, notify, queue_email
 from ...models import HostCommand, ScriptRun, utcnow
 from .agent_api import command_state
+from .hardening import cell as cell_text   # no Excel formulas from host output
 
 GIVE_UP_HOURS = 3          # a run still not finished after this is closed with what it has
 OUTPUT_PER_HOST = 60000    # characters of output per host x script in the email
@@ -85,6 +89,54 @@ def compare_email(run, cmds, states, summary: str, link: str) -> tuple[str, str]
         out.append("<tr>" + "".join(row) + "</tr>")
     out.append("</table></div></body></html>")
     return "\n".join(text), "".join(out)
+
+
+CSV_CELL = 32000   # Excel holds at most 32,767 characters per cell: longer output goes on in the next row
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _parts(text: str) -> list[str]:
+    """Output as CSV cells: colour codes and control characters out, in pieces that fit an Excel cell."""
+    text = ANSI_RE.sub("", text or "").replace("\r\n", "\n").replace("\r", "\n").rstrip()
+    text = "".join(ch for ch in text if ch in "\n\t" or ord(ch) >= 32)
+    return [text[i:i + CSV_CELL] for i in range(0, len(text), CSV_CELL)] or [""]
+
+
+def list_csv(cmds, states, fmt) -> str:
+    """3.54.0: the List view: one row per host and script (more rows, numbered in Part, when the output is very long)."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["Host", "IP", "Script", "State", "Exit code", "Finished", "Part", "Output"])
+    for c in cmds:
+        parts = _parts(c.output)
+        for i, part in enumerate(parts, 1):
+            w.writerow([cell_text(x) for x in (c.host.name, c.host.ip, c.script_name, states[c.id])]
+                       + ["" if c.exit_code is None else c.exit_code, fmt(c.done_at) if c.done_at else "",
+                          f"{i} of {len(parts)}" if len(parts) > 1 else "", cell_text(part)])
+    return buf.getvalue()
+
+
+def compare_csv(cmds, states) -> str:
+    """3.54.0: the Compare view: a row per script, a column per host; cell = exit code (or why there is none) + output."""
+    scripts, hosts, grid = compare_grid(cmds, states)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["Script"] + [cell_text(f"{h.name} ({h.ip})") for h in hosts])
+    for sn in scripts:
+        cols = []
+        for h in hosts:
+            c = grid.get((sn, h.id))
+            if c is None:
+                cols.append(["-"])
+                continue
+            st = states[c.id]
+            head = f"exit code {c.exit_code}" if st == "done" else STATE_TEXT.get(st, st)
+            parts = _parts(c.output)
+            cols.append([head + ("\n" + parts[0] if parts[0] else "")] + parts[1:])
+        for i in range(max(len(x) for x in cols)):
+            w.writerow([cell_text(sn) + (f" (continued {i + 1})" if i else "")]
+                       + [x[i] if i == 0 else cell_text(x[i]) if i < len(x) else "" for x in cols])
+    return buf.getvalue()
 
 
 def _block(c: HostCommand, st: str, fmt) -> str:

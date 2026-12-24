@@ -754,6 +754,24 @@ def script_run_page(rid: int, request: Request, view: str = "", user: User = Dep
     })
 
 
+@router.get("/scripts/runs/{rid}/{view}.csv")
+def script_run_csv(rid: int, view: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.54.0: the results as CSV, laid out like the List or the Compare view; the same hosts as on the page."""
+    from ...core import fmt_ts, to_local
+    from .agent_api import command_state
+    from .scriptruns import compare_csv, list_csv
+    run = _run_for(db, user, rid)
+    if view not in ("list", "compare"):
+        raise PermissionDenied("Unknown export.")
+    acc = Access(user, db)
+    cmds = [c for c in run_commands(db, rid) if acc.can_view_host(c.host)]
+    states = {c.id: command_state(c) for c in cmds}
+    text = compare_csv(cmds, states) if view == "compare" else list_csv(cmds, states, fmt_ts)
+    name = f"songjom-script-run-{run.id}-{view}-{to_local(run.created_at)[0]:%Y%m%d-%H%M}.csv"
+    return Response(("\ufeff" + text).encode("utf-8", "replace"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
 @router.get("/hosts/{hid}/command-state/{cid}")
 def host_command_state(hid: int, cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from ...models import HostCommand

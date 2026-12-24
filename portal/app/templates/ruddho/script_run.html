@@ -12,6 +12,10 @@
     {% set c_bad = states.values()|select('in', ['expired', 'lost'])|list|length %}{% if c_bad %}<span class="badge text-bg-warning">{{ c_bad }} no answer</span>{% endif %}
     <div class="btn-group btn-group-sm"><a class="btn btn-outline-secondary{{ ' active' if view == 'list' }}" href="?view=list"><i class="bi bi-list-ul"></i> List</a>
       <a class="btn btn-outline-secondary{{ ' active' if view == 'compare' }}" href="?view=compare" title="A row per script, a column per host"><i class="bi bi-table"></i> Compare</a></div>
+    {% if cmds %}<div class="dropdown"><button class="btn btn-outline-primary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" id="runExport"><i class="bi bi-download"></i> Export CSV</button>
+      <ul class="dropdown-menu dropdown-menu-end" style="z-index:1030"><li><a class="dropdown-item" href="/ruddho/scripts/runs/{{ run.id }}/list.csv"><i class="bi bi-list-ul"></i> List: a row per host and script</a></li>
+        <li><a class="dropdown-item" href="/ruddho/scripts/runs/{{ run.id }}/compare.csv"><i class="bi bi-table"></i> Compare: a row per script, a column per host</a></li>
+        {% if open %}<li><span class="dropdown-item-text small text-secondary">{{ open }} still waiting / running</span></li>{% endif %}</ul></div>{% endif %}
     {% if view == 'list' %}<input class="form-control form-control-sm" style="width:14em" placeholder="filter: host, script, text" data-table-filter="#runTable" data-unit="result(s)">{% endif %}
   </div>
 </div>
