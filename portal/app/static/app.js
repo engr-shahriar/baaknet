@@ -193,7 +193,7 @@ document.querySelectorAll('[data-check-all]').forEach(a => a.addEventListener('c
   e.preventDefault();
   const boxes = document.querySelectorAll(a.dataset.checkAll + ' input[type=checkbox]:not(:disabled)');
   const shown = [...boxes].filter(b => !b.closest('.apply-item').classList.contains('filtered-out'));
-  const all = shown.every(b => b.checked); shown.forEach(b => { b.checked = !all; });
+  const all = shown.every(b => b.checked); shown.forEach(b => { b.checked = !all; b.dispatchEvent(new Event('change', { bubbles: true })); });
 }));
 // 3.15.0: the rows are .d-flex (display:flex !important), so hide with an !important style, not style.display
 document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('input', () => {
@@ -635,4 +635,92 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
   document.querySelectorAll('.raw-edit').forEach(b => b.addEventListener('click', () => open(JSON.parse(b.dataset.raw))));
   form.querySelector('.raw-cancel').addEventListener('click', () => bootstrap.Collapse.getOrCreateInstance(box, {toggle: false}).hide());
   mode(!!id.value);
+})();
+
+
+// 3.55.0: Preset scripts -> Run scripts on several hosts. The host boxes inside a group are copies of the boxes in the
+// "and / or hosts" list (that list is what is sent), so a host ticked in one place is ticked in all. A ticked group
+// means all its hosts: its host boxes then show ticked and locked. The line next to the button says what will run where.
+(function () {
+  const form = document.getElementById('runForm'); if (!form) return;
+  const groups = [...form.querySelectorAll('.rg')], hits = document.getElementById('rgHits'), top = document.getElementById('rgFilter');
+  const main = new Map([...form.querySelectorAll('#runHosts input[type=checkbox]')].map(b => [b.value, b]));
+  const copies = g => [...g.querySelectorAll('[data-host]')], usable = b => !b.hasAttribute('data-no');
+  const words = v => v.toLowerCase().split(/\s+/).filter(Boolean), has = (el, w) => w.every(x => el.dataset.name.includes(x));
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+  function sync() {
+    const run = new Map();
+    main.forEach((b, id) => { if (b.checked && !b.disabled) run.set(id, b); });
+    groups.forEach(g => {
+      const all = g.querySelector('.rg-all'), list = copies(g);
+      list.forEach(b => {
+        if (!usable(b)) return;
+        if (all.checked) run.set(b.dataset.host, main.get(b.dataset.host));
+        b.checked = all.checked || main.get(b.dataset.host).checked;
+        b.disabled = all.checked;
+      });
+      const n = list.filter(b => b.checked).length;
+      all.indeterminate = !all.checked && n > 0;
+      g.querySelector('.rg-count').textContent = plural(list.length, 'host') + (all.checked ? ', whole group' : n ? ', ' + n + ' ticked' : '');
+    });
+    const scripts = form.querySelectorAll('#runScripts input:checked').length;
+    const names = [...run.values()].map(b => b.closest('.apply-item').querySelector('b').textContent);
+    const out = document.getElementById('runSummary');
+    out.textContent = !scripts && !names.length ? 'Nothing ticked yet.' : 'Runs ' + plural(scripts, 'script') + ' on ' + plural(names.length, 'host')
+      + (names.length ? ': ' + names.slice(0, 15).join(', ') + (names.length > 15 ? ' and ' + (names.length - 15) + ' more' : '') : '') + '.';
+  }
+
+  function open(g, on) {
+    g.querySelector('.rg-body').classList.toggle('d-none', !on);
+    const b = g.querySelector('.rg-open'); b.setAttribute('aria-expanded', on);
+    b.querySelector('i').className = 'bi bi-chevron-' + (on ? 'up' : 'down');
+  }
+  const shownHosts = g => copies(g).filter(b => !b.closest('.rg-host').classList.contains('filtered-out') && usable(b));
+  function filter(g) {   // hosts of one group: its own filter, and the filter above when that found hosts, not the group
+    const own = words(g.querySelector('.rg-filter').value), up = g.byHost ? words(top.value) : [];
+    let n = 0;
+    g.querySelectorAll('.rg-host').forEach(el => {
+      const hit = has(el, own) && has(el, up); n += hit;
+      el.classList.toggle('filtered-out', !hit);
+      if (hit) el.style.removeProperty('display'); else el.style.setProperty('display', 'none', 'important');
+    });
+    g.querySelector('.rg-none').classList.toggle('d-none', n > 0);
+  }
+  function tick(boxes) {   // tick them all, or untick when all are ticked already
+    boxes = boxes.filter(b => !b.disabled); const on = !boxes.every(b => b.checked);
+    boxes.forEach(b => { main.get(b.dataset.host).checked = on; }); sync();
+  }
+  const found = () => {   // different hosts matching the filter above, over the groups shown
+    const w = words(top.value), seen = new Map();
+    if (w.length) groups.filter(g => !g.classList.contains('d-none')).forEach(g => copies(g).forEach(b => {
+      if (usable(b) && has(b.closest('.rg-host'), w)) seen.set(b.dataset.host, b); }));
+    return [...seen.values()];
+  };
+  top.addEventListener('input', () => {
+    const w = words(top.value);
+    groups.forEach(g => {
+      const byName = has(g, w), byHost = !byName && [...g.querySelectorAll('.rg-host')].some(el => has(el, w)), was = g.byHost;
+      g.byHost = byHost;
+      g.classList.toggle('d-none', !byName && !byHost);
+      if (byHost) open(g, true); else if (was) open(g, false);
+      filter(g);
+    });
+    const n = found().length;
+    if (hits) { hits.classList.toggle('d-none', !n); hits.textContent = 'select ' + plural(n, 'matching host'); }
+  });
+  if (hits) hits.addEventListener('click', e => { e.preventDefault(); tick(found()); });
+  groups.forEach(g => {
+    g.querySelector('.rg-open').addEventListener('click', () => open(g, g.querySelector('.rg-body').classList.contains('d-none')));
+    g.querySelector('.rg-filter').addEventListener('input', () => filter(g));
+    g.querySelector('.rg-shown').addEventListener('click', e => { e.preventDefault(); tick(shownHosts(g)); });
+  });
+  form.querySelectorAll('#rgFilter, .rg-filter').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }));
+  form.addEventListener('change', e => {
+    const id = e.target.dataset && e.target.dataset.host;
+    if (id) main.get(id).checked = e.target.checked;
+    sync();
+  });
+  window.addEventListener('pageshow', sync);   // the browser may bring ticks back after "Back"
+  sync();
 })();

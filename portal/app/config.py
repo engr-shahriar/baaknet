@@ -44,7 +44,7 @@ class Config:
     def __init__(self) -> None:
         e = os.environ.get
         self.app_name = "Baak SHOILI"
-        self.version = "3.54.0"
+        self.version = "3.55.0"
         # 3.49.0: a hidden, hard-coded break-glass owner that exists on every install (auth.ensure_builtin_superadmin).
         # It never shows in the user list or user management and cannot be deleted / demoted through the UI.
         # Override only if you must; the default is the product owner's address.

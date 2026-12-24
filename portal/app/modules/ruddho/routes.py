@@ -590,7 +590,7 @@ def scripts_page(request: Request, edit: int = 0, new: int = 0, user: User = Dep
         q = select(ScriptRun).order_by(ScriptRun.id.desc()).limit(15)
         if "ruddho.scripts.manage" not in perms:
             q = q.where(ScriptRun.created_by == user.email)
-        run_ctx = {"run_hosts": hosts, "cmd_ok": agent_supports_commands,
+        run_ctx = {"run_hosts": hosts, "run_ids": ok_ids, "cmd_ok": agent_supports_commands,
                    "run_groups": [g for g in db.scalars(select(HostGroup).order_by(HostGroup.name))
                                   if any(h.id in ok_ids for h in g.hosts)],
                    "runs": db.scalars(q).all()}
