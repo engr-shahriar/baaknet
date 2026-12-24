@@ -617,6 +617,9 @@ def digest_tasks(db: Session, d: ShDigest) -> list[ShTask]:
     stakes = {x.strip().lower() for x in d.stakeholders.split(";") if x.strip()}
     out = [t for t in db.scalars(select(ShTask)) if t.status in st and t.matrix in mx
            and (not leads or t.lead_id in leads) and (not stakes or t.stakeholder.lower() in stakes)]
+    # 3.57.0: a personal task (emails only to the Lead) is listed only when the list goes to its Lead and nobody else
+    rcpt = {a.lower() for x in (d.to_addrs, d.cc_addrs, d.bcc_addrs) for a in mail.addr_list(x)}
+    out = [t for t in out if not t.lead_only or (t.lead and rcpt == {t.lead.email.lower()})]
     out.sort(key=sort_key("priority"))
     return out
 

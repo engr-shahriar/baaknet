@@ -16,17 +16,41 @@
         altFormat: time ? 'd-M-y H:i' : 'd-M-y', dateFormat: time ? 'Y-m-d H:i' : 'Y-m-d', minuteIncrement: 5,
         disableMobile: true, clickOpens: !el.disabled });
     });
-    // the reminder follows the start time (15 min earlier) until it is changed by hand
-    const st = pickers.start_at, rm = pickers.reminder_at;
-    if (st && rm) {
-      let manual = false;
-      rm.config.onChange.push(() => { manual = true; });
+    // 3.57.0: a new deadline sets the reminder to 9 AM of its day, every time; it can then be changed by hand. When 9 AM
+    // has passed (due today) the start time is used, as common.auto_reminder() does. Picker times are portal times.
+    const st = pickers.start_at, dl = pickers.deadline, rm = pickers.reminder_at, note = document.getElementById('shRemNote');
+    if (st && dl && rm && note && !rm.input.disabled) {
+      rm.input.form.elements.reminder_js.value = '1';
+      const isNew = note.dataset.new !== undefined, opened = Date.now(), base = new Date(note.dataset.now.replace(' ', 'T'));
+      const now = () => new Date(base.getTime() + Date.now() - opened), key = p => p.selectedDates.length ? p.input.value : '';
+      let manual = false, last = key(dl);
+      const tell = why => {
+        const r = rm.selectedDates[0], past = r && r <= now();
+        note.textContent = !r ? 'No reminder' : past ? 'This time has passed: no reminder will come. Pick a later one.' : why;
+        note.classList.toggle('text-danger', !!past);
+      };
+      const auto = () => {
+        const d = dl.selectedDates[0], s = st.selectedDates[0], n = now();
+        const nine = d && new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0);
+        let v = nine, why = '9 AM on the deadline; you can change it';
+        if (!nine || nine <= n) {
+          const alt = s ? [new Date(s.getTime() - 15 * 60000), s].find(x => x > n) : null;
+          if (alt) { v = alt; why = (nine ? '9 AM on the deadline has passed: ' : '') + 'set from the start time; you can change it'; }
+        }
+        if (v) rm.setDate(v, false);
+        manual = false; tell(why);
+      };
+      const deadlineMoved = () => { if (key(dl) !== last) { last = key(dl); if (last) auto(); } };
+      rm.config.onChange.push(() => { manual = true; tell('Set by you'); });
+      dl.config.onChange.push(deadlineMoved);
       st.config.onChange.push(sel => {
-        if (manual || !sel.length) return;
-        rm.setDate(new Date(sel[0].getTime() - 15 * 60000), false);
-        const dl = pickers.deadline;
-        if (dl && dl.selectedDates.length && dl.selectedDates[0] < new Date(sel[0].toDateString())) dl.setDate(sel[0], false);
+        if (!sel.length) return;
+        if (dl.selectedDates.length && dl.selectedDates[0] < new Date(sel[0].toDateString())) { dl.setDate(sel[0], false); deadlineMoved(); }
+        else if (isNew && !manual) auto();
       });
+      if (isNew && rm.selectedDates.length) {
+        const r = rm.selectedDates[0]; tell(r.getHours() === 9 && !r.getMinutes() && last === rm.input.value.slice(0, 10) ? '9 AM on the deadline; you can change it' : 'Set from the start time (9 AM on the deadline has passed); you can change it');
+      }
     }
   }
 
@@ -159,4 +183,33 @@
     badge.classList.remove('d-none');
     document.getElementById('shTasksSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
+})();
+
+/* 3.57.0: "Personal task: don't email teammates" asks with a caution first; the server refuses it unconfirmed. */
+(function () {
+  const box = document.getElementById('shLeadOnly'), m = document.getElementById('shLeadOnlyModal');
+  if (!box || !m) return;
+  const f = box.form, ok = f.elements.lead_only_ok;
+  const label = o => o.textContent.trim(), mail = o => (label(o).match(/<([^>]+)>/) || [0, label(o)])[1].toLowerCase();
+  let answered = false, send = false;
+  function ask() {
+    const lead = f.elements.lead_id.selectedOptions[0], has = lead && lead.value;
+    const co = [...f.querySelector('select[name="colead_ids[]"]').selectedOptions].filter(o => !has || o.value !== lead.value);
+    const names = co.map(o => label(o) + ' (Co-Lead)'), who = box.dataset.creator;
+    if (who && !(has && mail(lead) === who.toLowerCase()) && !co.some(o => mail(o) === who.toLowerCase())) names.push(who + ' (creator)');
+    m.querySelector('[data-lead]').textContent = has ? label(lead) : 'not chosen yet';
+    m.querySelector('[data-names]').textContent = names.join(', ');
+    m.querySelector('[data-lose]').hidden = !names.length;
+    answered = false;
+    bootstrap.Modal.getOrCreateInstance(m).show();
+  }
+  const need = () => box.checked && !box.dataset.was && ok.value !== '1';
+  box.addEventListener('change', () => { ok.value = ''; send = false; if (need()) ask(); });
+  m.querySelector('[data-yes]').addEventListener('click', () => { answered = true; ok.value = '1'; bootstrap.Modal.getInstance(m).hide(); });
+  m.querySelector('[data-no]').addEventListener('click', () => bootstrap.Modal.getInstance(m).hide());
+  m.addEventListener('hidden.bs.modal', () => {   // Cancel, Esc: not ticked, nothing sent
+    if (!answered) box.checked = false; else if (send) f.requestSubmit();
+    send = false;
+  });
+  f.addEventListener('submit', e => { if (need()) { e.preventDefault(); send = true; ask(); } });
 })();

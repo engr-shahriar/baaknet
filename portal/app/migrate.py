@@ -101,6 +101,7 @@ ADDED_COLUMNS = {
     },
     "sh_tasks": {
         "additional_info": "TEXT NULL",                      # 3.28.0
+        "lead_only": "BOOLEAN NOT NULL DEFAULT 0",           # 3.57.0
     },
     "boraddo_numbers": {
         "channel": "VARCHAR(32) NOT NULL DEFAULT ''",

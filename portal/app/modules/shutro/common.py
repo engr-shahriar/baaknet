@@ -22,10 +22,10 @@ SNOOZE_MINUTES = (5, 10, 15, 30, 60, 180)
 FIELD_LABELS = {"taskid": "Taskid", "stakeholder": "Stakeholder", "agenda": "Agenda", "status": "Status",
                 "matrix": "Priority Matrix", "weight": "Priority Weight", "lead": "Lead", "colead": "Co-Lead", "details": "Details",
                 "additional_info": "Additional Information",
-                "reference": "Reference", "start_at": "Start Time", "deadline": "Deadline", "reminder_at": "Reminder",
+                "reference": "Reference", "start_at": "Start Time", "deadline": "Deadline", "reminder_at": "Reminder", "lead_only": "Emails only to the Lead",
                 "created_at": "Created time", "created_by": "Created by"}
 EDIT_FIELDS = ("stakeholder", "agenda", "status", "matrix", "weight", "lead", "colead", "details", "additional_info", "reference", "start_at",
-               "deadline", "reminder_at")
+               "deadline", "reminder_at", "lead_only")
 SORTS = {"deadline": "Deadline", "start_at": "Start time", "priority": "Priority (matrix, then weight)",
          "weight": "Priority weight", "status": "Status", "agenda": "Agenda", "stakeholder": "Stakeholder",
          "lead": "Lead", "created_at": "Created", "position": "Manual (drag and drop order)"}
@@ -98,6 +98,22 @@ def default_start() -> dt.datetime:
     n = local_now().replace(second=0, microsecond=0)
     n += dt.timedelta(minutes=(15 - n.minute % 15) % 15 + 15)
     return to_utc(n)
+
+
+REMINDER_HOUR = 9   # 3.57.0: the reminder is set to this hour on the day of the deadline
+
+
+def auto_reminder(start: dt.datetime | None, deadline: dt.datetime | None) -> dt.datetime | None:
+    """Reminder for a deadline (all UTC): 9 AM of its day. When that has passed already (e.g. due today) it would never
+    come, so 15 min before the start time, or the start time itself, if still ahead. static/shutro.js does the same."""
+    now = utcnow()
+    nine = to_utc(local(deadline).replace(hour=REMINDER_HOUR, minute=0, second=0, microsecond=0)) if deadline else None
+    if nine and nine > now:
+        return nine
+    for v in (start - dt.timedelta(minutes=15), start) if start else ():
+        if v > now:
+            return v
+    return nine
 
 
 # ------------------------------------------------------------------ permissions
@@ -178,6 +194,8 @@ def value_text(task: ShTask, field: str) -> str:
         return fmt_dt(getattr(task, field))
     if field == "deadline":
         return fmt_d(task.deadline)
+    if field == "lead_only":
+        return "Yes" if task.lead_only else "No"
     if field == "created_at":
         return fmt_ts(task.created_at, short=True)
     return str(getattr(task, field, "") or "")

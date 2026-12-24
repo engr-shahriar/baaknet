@@ -169,6 +169,10 @@ def push_targets(db: Session, people: list[str], s: dict, by: str = "") -> list[
 def _send(db: Session, event: str, task: ShTask, to: list[str], title: str, intro: str, tables_t, tables_h,
           by: str = "", bell_people: list[str] | None = None, files: list | None = None, **subject_extra) -> None:
     s = settings(db)[event]
+    if task.lead_only:   # 3.57.0 personal task: only the Lead; no Co-Leads, creator, Cc / Bcc or chosen roles
+        lead = [task.lead.email] if task.lead else []
+        to, bell_people = _mailable(*lead), lead
+        s = {**s, "cc": "", "bcc": "", "push_to": []}
     bell = push_targets(db, to if bell_people is None else bell_people, s, by)
     if bell:
         notify(db, bell, SEVERITY.get(event, "info"), _subject(s["subject"], task, by=by, **subject_extra),
@@ -216,6 +220,8 @@ def update_tables(db: Session, task: ShTask) -> tuple[list, list]:
 def new_task(db: Session, task: ShTask, by: str, reassigned: bool = False, only: list[str] | None = None) -> None:
     """New task or a new Lead: every field that has a value plus every update so far (3.31.0).
     Goes to the Lead and the Co-Leads; only = just these addresses (e.g. Co-Leads added later)."""
+    if only is not None and task.lead_only:
+        return   # 3.57.0: added Co-Leads of a personal task are not told, and the Lead has nothing new
     people = only if only is not None else _leads(task)
     to = _mailable(*people)
     title = f"{task.taskid}: {'task assigned to you' if reassigned else 'new task'}"

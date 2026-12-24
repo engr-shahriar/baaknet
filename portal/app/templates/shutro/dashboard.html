@@ -50,7 +50,7 @@
 <thead><tr><th>Taskid</th><th>Stakeholder</th><th>Agenda</th><th>Status</th><th>Priority</th><th>Lead</th><th>Co-Lead</th><th>Start</th><th>Deadline</th></tr></thead><tbody>
 {% for t in tasks %}<tr data-id="{{ t.id }}" class="{{ 'table-primary' if (t.lead_id == user.id or user in t.coleads) and t.status != 'completed' }}" data-search="{{ t.reference }} {{ t.details[:300] }} {% for u in t.coleads %}{{ short_user(u) }} {{ u.email }} {% endfor %}">
   <td data-sort="{{ '%06d' % t.id }}"><a href="/shutro/tasks/{{ t.id }}" class="fw-semibold text-decoration-none">{{ t.taskid }}</a></td>
-  <td>{{ t.stakeholder }}</td><td>{{ t.agenda }}</td>
+  <td>{{ t.stakeholder }}</td><td>{{ t.agenda }}{% if t.lead_only %} <i class="bi bi-person-lock text-secondary" title="Personal task: emails only to the Lead"></i>{% endif %}</td>
   <td data-sort="{{ {'pending': 1, 'progress': 2, 'hold': 3, 'completed': 4}.get(t.status, 9) }}"><span class="badge text-bg-{{ status_badges.get(t.status) }}">{{ statuses.get(t.status) }}</span></td>
   <td data-sort="{{ t.matrix }}{{ 9 - (t.weight or 0) }}"><span class="badge text-bg-{{ matrix_badges.get(t.matrix) }}">{{ matrix.get(t.matrix) }}</span>{% if t.weight %} <span class="small text-secondary">W{{ t.weight }}</span>{% endif %}</td>
   <td>{{ short_user(t.lead) }}</td>

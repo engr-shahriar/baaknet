@@ -16,7 +16,7 @@ from ...models import ShAttachment, ShChange, ShStakeholder, ShTask, ShUpdate, S
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render
 from . import attach, mail
 from .common import (EDIT_FIELDS, FIELD_LABELS, GROUPS, MATRIX, MATRIX_BADGES, MATRIX_SHORT, SNOOZE_MINUTES, SORTS,
-                     STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, default_start, fmt_d, leads_task,
+                     STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, auto_reminder, default_start, fmt_d, leads_task,
                      fmt_dt, iso_local, log_change, parse_local, perms_of, short_user, snapshot, sort_key, user_label,
                      users, visible_query)
 
@@ -55,7 +55,7 @@ def _ctx(**extra) -> dict:
     return {"statuses": STATUSES, "status_badges": STATUS_BADGES, "matrix": MATRIX, "matrix_short": MATRIX_SHORT,
             "matrix_badges": MATRIX_BADGES, "weights": WEIGHTS, "fmt_d": fmt_d, "fmt_dt": fmt_dt,
             "iso_local": iso_local, "short_user": short_user, "user_label": user_label, "field_labels": FIELD_LABELS,
-            "sorts": SORTS, "groups": GROUPS, "snooze": SNOOZE_MINUTES, **extra}
+            "now_local": iso_local(utcnow()), "sorts": SORTS, "groups": GROUPS, "snooze": SNOOZE_MINUTES, **extra}
 
 
 def stakeholder_names(db: Session, keep: str = "") -> list[str]:
@@ -109,6 +109,12 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
         start = parse_local(str(data.get("start_at", "")))
         deadline = parse_local(str(data.get("deadline", "")), end_of_day=True)
         reminder = parse_local(str(data.get("reminder_at", "")))
+        # 3.57.0: a new deadline moves the reminder to 9 AM of its day. The page does it (reminder_js) so the user sees
+        # and can change it; without its script it is done here, unless the reminder was changed too.
+        if data.get("deadline_was") is not None and not data.get("reminder_js") and deadline \
+                and deadline != parse_local(str(data["deadline_was"]), end_of_day=True) \
+                and reminder == parse_local(str(data.get("reminder_was", ""))):
+            reminder = auto_reminder(start, deadline)
     except ValueError as e:
         raise ValueError(str(e)) from None
     if start and deadline and deadline < start:
@@ -129,6 +135,10 @@ def apply_form(db: Session, task: ShTask, data: dict, new: bool) -> list[tuple[s
         task.completed_at = utcnow()
     elif status != "completed":
         task.completed_at = None
+    if data.get("has_lead_only"):   # 3.57.0; a page opened before the upgrade does not post it
+        was, task.lead_only = bool(task.lead_only), data.get("lead_only") == "1"
+        if task.lead_only and not was and data.get("lead_only_ok") != "1":
+            raise ValueError("Not saved: 'Emails only to the Lead' needs your confirmation. Tick it again and confirm the caution.")
     if new:
         return []
     after = snapshot(task)
@@ -288,7 +298,8 @@ def task_new(request: Request, user: User = Depends(_any), db: Session = Depends
     _need(user, "shutro.create")
     start = default_start()
     t = ShTask(status="pending", matrix=1, lead_id=user.id, start_at=start,
-               deadline=parse_local(fmt_d(start), end_of_day=True), reminder_at=start - dt.timedelta(minutes=15))
+               deadline=parse_local(fmt_d(start), end_of_day=True), lead_only=False)
+    t.reminder_at = auto_reminder(t.start_at, t.deadline)
     t.lead = user
     return render(request, "shutro/task.html", _ctx(t=t, new=True, users=users(db), stake_info=stakeholder_info(db), stakeholders=stakeholder_names(db),
                                                     editable=True, updates=[], history=[]))
@@ -566,7 +577,7 @@ async def move(request: Request, user: User = Depends(_any), db: Session = Depen
 def reminders(user: User = Depends(_any), db: Session = Depends(get_db)):
     from ...models import sh_task_coleads
     co = select(sh_task_coleads.c.task_id).where(sh_task_coleads.c.user_id == user.id)   # 3.38.0: Co-Leads too
-    rows = db.scalars(select(ShTask).where((ShTask.lead_id == user.id) | ShTask.id.in_(co), ShTask.reminder_state == "open")
+    rows = db.scalars(select(ShTask).where((ShTask.lead_id == user.id) | (ShTask.id.in_(co) & ShTask.lead_only.is_(False)), ShTask.reminder_state == "open")
                       .order_by(ShTask.reminder_at)).all()
     return {"items": [{"id": t.id, "taskid": t.taskid, "agenda": t.agenda, "stakeholder": t.stakeholder,
                        "at": fmt_dt(t.reminder_at), "start": fmt_dt(t.start_at), "deadline": fmt_d(t.deadline),

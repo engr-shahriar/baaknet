@@ -883,6 +883,7 @@ class ShTask(Base):
     deadline: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     reminder_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     reminder_state: Mapped[str] = mapped_column(String(8), default="")   # "" waiting | open (shown) | done
+    lead_only: Mapped[bool] = mapped_column(Boolean, default=False)   # 3.57.0: personal task, emails / bell only to the Lead
     position: Mapped[float] = mapped_column(default=0.0)   # order inside a board column (drag and drop)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     created_by: Mapped[str] = mapped_column(String(255), default="")

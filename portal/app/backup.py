@@ -783,8 +783,8 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
 
 
 # ---------------------------------------------------------------- Baak Shutro (3.23.0)
-_SH_TASK = ("stakeholder", "agenda", "status", "matrix", "weight", "details", "reference", "start_at", "deadline",
-            "reminder_at", "reminder_state", "position", "created_at", "created_by", "updated_at", "updated_by",
+_SH_TASK = ("stakeholder", "agenda", "status", "matrix", "weight", "details", "additional_info", "reference", "start_at", "deadline",
+            "reminder_at", "reminder_state", "lead_only", "position", "created_at", "created_by", "updated_at", "updated_by",
             "completed_at")
 _SH_DT = {"start_at", "deadline", "reminder_at", "created_at", "updated_at", "completed_at", "at", "edited_at", "last_sent"}
 
@@ -802,7 +802,7 @@ def _export_shutro(db: Session) -> dict:
     for x in db.scalars(select(ShChange).order_by(ShChange.id)):
         chs.setdefault(x.task_id, []).append(_row(x, ("at", "by", "kind", "field", "old", "new")))
     return {
-        "stakeholders": [_row(x, ("name", "description", "source", "active")) for x in
+        "stakeholders": [_row(x, ("name", "description", "description2", "description3", "source", "active")) for x in
                          db.scalars(select(ShStakeholder).order_by(ShStakeholder.name))],
         "tasks": [{"id": t.id, **_row(t, _SH_TASK), "lead": emails.get(t.lead_id, ""),
                    "coleads": [u.email for u in t.coleads],
@@ -845,6 +845,9 @@ def _restore_shutro(db: Session, data: dict, replace: bool, rep: Report) -> None
         else:
             u += 1
         x.description, x.source, x.active = r.get("description") or "", r.get("source") or "manual", bool(r.get("active", True))
+        for k in ("description2", "description3"):   # not in backups made before 3.57.0
+            if k in r:
+                setattr(x, k, r[k] or "")
     db.flush()
     rep.add("shutro stakeholders", c, u)
     c = u = sk = 0
