@@ -53,7 +53,8 @@ document.getElementById('scriptFile').addEventListener('change', function () {
         <span><b>{{ sc.name }}</b> <span class="small text-secondary">{{ sc.description }} · {{ sc.timeout }} s</span></span></label>{% endfor %}</div>
     <div class="form-text">Several scripts run one after the other on each host, in this order.</div></div>
   <div class="col-lg-4"><div class="d-flex justify-content-between small mb-1"><b>2. Host groups</b>{% if run_groups %}<a href="#" id="rgHits" class="d-none"></a>{% endif %}</div>
-    <input class="form-control form-control-sm mb-1" placeholder="Filter: group, or host name / IP in a group" id="rgFilter" aria-label="Filter host groups and their hosts">
+    <div class="d-flex gap-1 mb-1"><input class="form-control form-control-sm" placeholder="Filter: group, or host name / IP / status" id="rgFilter" aria-label="Filter host groups and their hosts">
+      <select class="form-select form-select-sm" style="width:auto" id="rgStatus" aria-label="Agent status"><option value="">any status</option><option>online</option><option>offline</option><option>pending</option></select></div>
     <div class="apply-list border rounded" id="runGroups" style="max-height:420px">{% for g in run_groups %}
       <div class="rg border-bottom" data-name="{{ g.name|lower }}">
         <div class="d-flex align-items-center gap-2 px-2 py-1 apply-item">
@@ -61,16 +62,16 @@ document.getElementById('scriptFile').addEventListener('change', function () {
             <span><b>{{ g.name }}</b> <span class="small text-secondary rg-count"></span></span></label>
           <button type="button" class="btn btn-sm btn-link p-0 text-nowrap rg-open" aria-expanded="false">hosts <i class="bi bi-chevron-down"></i></button></div>
         <div class="rg-body d-none ps-4 pe-2 pb-2">
-          <div class="d-flex gap-2 align-items-center mb-1"><input class="form-control form-control-sm rg-filter" placeholder="Filter hosts of {{ g.name }}, e.g. linux" aria-label="Filter hosts of {{ g.name }}">
+          <div class="d-flex gap-2 align-items-center mb-1"><input class="form-control form-control-sm rg-filter" placeholder="Filter hosts, e.g. linux online" aria-label="Filter hosts of {{ g.name }}">
             <a href="#" class="small text-nowrap rg-shown">select shown</a></div>
-          {% for h in g.hosts|sort(attribute='name') if h.id in run_ids %}<label class="rg-host d-flex gap-2 align-items-start" data-name="{{ (h.name ~ ' ' ~ h.ip ~ ' ' ~ (h.hostname or ''))|lower }}"><input type="checkbox" class="form-check-input mt-1" data-host="{{ h.id }}" {% if not cmd_ok(h) %}disabled data-no{% endif %}>
+          {% for h in g.hosts|sort(attribute='name') if h.id in run_ids %}<label class="rg-host d-flex gap-2 align-items-start" data-status="{{ h.status }}" data-name="{{ (h.name ~ ' ' ~ h.ip ~ ' ' ~ (h.hostname or '') ~ ' ' ~ h.status)|lower }}"><input type="checkbox" class="form-check-input mt-1" data-host="{{ h.id }}" {% if not cmd_ok(h) %}disabled data-no{% endif %}>
             <span class="small"><b>{{ h.name }}</b> <code>{{ h.ip }}</code> <span class="badge text-bg-{{ {'online':'success','offline':'danger'}.get(h.status,'secondary') }}">{{ h.status }}</span>{% if not cmd_ok(h) %} <span class="text-secondary">(cannot run scripts)</span>{% endif %}</span></label>
           {% endfor %}<div class="small text-secondary rg-none d-none">No host of this group matches.</div>
         </div></div>
     {% else %}<div class="small text-secondary p-2">No host group with hosts you may manage.</div>{% endfor %}</div>
-    <div class="form-text">Tick a group for all its hosts, or open <b>hosts</b> to filter and tick only some of them.</div></div>
+    <div class="form-text">Tick a group for all its hosts, or open <b>hosts</b> to filter and tick only some of them. A status shows only those hosts; ticking the group still means all its hosts.</div></div>
   <div class="col-lg-4"><div class="d-flex justify-content-between small mb-1"><b>…and / or hosts</b><a href="#" data-check-all="#runHosts" title="Ticks the hosts shown below">select shown</a></div>
-    <input class="form-control form-control-sm mb-1" placeholder="Filter hosts: name, IP, group" data-filter="#runHosts" aria-label="Filter hosts">
+    <input class="form-control form-control-sm mb-1" placeholder="Filter hosts: name, IP, group, status" data-filter="#runHosts" aria-label="Filter hosts">
     <div class="apply-list border rounded" id="runHosts">{% for h in run_hosts %}{% set ok = cmd_ok(h) %}
       <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ (h.name ~ ' ' ~ h.ip ~ ' ' ~ h.groups|map(attribute='name')|join(' '))|lower }}"><input type="checkbox" class="form-check-input mt-1" name="host_ids[]" value="{{ h.id }}" {% if not ok %}disabled{% endif %}>
         <span><b>{{ h.name }}</b> <code class="small">{{ h.ip }}</code> <span class="badge text-bg-{{ {'online':'success','offline':'danger'}.get(h.status,'secondary') }}">{{ h.status }}</span>{% if not ok %} <span class="small text-secondary">(agent {{ h.agent_version or 'not enrolled' }}: needs 1.12.0+)</span>{% endif %}</span></label>

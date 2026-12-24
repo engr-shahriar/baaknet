@@ -386,7 +386,7 @@ SOPS = [
                  marks={5: "#runForm input[name='script_ids[]']", 6: "#runHosts", 7: "#runForm select[name=email_split]",
                         8: "#runForm .card-footer button"}),
             "Under **Run scripts**, tick the script(s). Type in the filter box above a list to shorten it.",
-            "Tick the hosts or host groups. For only some hosts of a group, click **hosts** beside the group, type e.g. *linux* and click **select shown**.",
+            "Tick the hosts or host groups. For only some hosts of a group, click **hosts** beside the group, type e.g. *linux* and click **select shown**. The status list above the groups shows only online, offline or pending hosts.",
             "Optional: have the results emailed (one email, one per host, or a comparison table).",
             "Check the line beside the button: it says which hosts it will run on. Click **Run on the selected hosts**. The results page fills in as the hosts answer.",
         ],

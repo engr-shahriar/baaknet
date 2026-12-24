@@ -643,7 +643,7 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
 // means all its hosts: its host boxes then show ticked and locked. The line next to the button says what will run where.
 (function () {
   const form = document.getElementById('runForm'); if (!form) return;
-  const groups = [...form.querySelectorAll('.rg')], hits = document.getElementById('rgHits'), top = document.getElementById('rgFilter');
+  const groups = [...form.querySelectorAll('.rg')], hits = document.getElementById('rgHits'), top = document.getElementById('rgFilter'), state = document.getElementById('rgStatus');
   const main = new Map([...form.querySelectorAll('#runHosts input[type=checkbox]')].map(b => [b.value, b]));
   const copies = g => [...g.querySelectorAll('[data-host]')], usable = b => !b.hasAttribute('data-no');
   const words = v => v.toLowerCase().split(/\s+/).filter(Boolean), has = (el, w) => w.every(x => el.dataset.name.includes(x));
@@ -677,11 +677,13 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
     b.querySelector('i').className = 'bi bi-chevron-' + (on ? 'up' : 'down');
   }
   const shownHosts = g => copies(g).filter(b => !b.closest('.rg-host').classList.contains('filtered-out') && usable(b));
-  function filter(g) {   // hosts of one group: its own filter, and the filter above when that found hosts, not the group
+  const isOpen = g => !g.querySelector('.rg-body').classList.contains('d-none');
+  const okState = el => !state.value || el.dataset.status === state.value;
+  function filter(g) {   // hosts of one group: its own filter, the status, and the filter above when that found hosts, not the group
     const own = words(g.querySelector('.rg-filter').value), up = g.byHost ? words(top.value) : [];
     let n = 0;
     g.querySelectorAll('.rg-host').forEach(el => {
-      const hit = has(el, own) && has(el, up); n += hit;
+      const hit = has(el, own) && has(el, up) && okState(el); n += hit;
       el.classList.toggle('filtered-out', !hit);
       if (hit) el.style.removeProperty('display'); else el.style.setProperty('display', 'none', 'important');
     });
@@ -691,28 +693,34 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
     boxes = boxes.filter(b => !b.disabled); const on = !boxes.every(b => b.checked);
     boxes.forEach(b => { main.get(b.dataset.host).checked = on; }); sync();
   }
-  const found = () => {   // different hosts matching the filter above, over the groups shown
-    const w = words(top.value), seen = new Map();
-    if (w.length) groups.filter(g => !g.classList.contains('d-none')).forEach(g => copies(g).forEach(b => {
-      if (usable(b) && has(b.closest('.rg-host'), w)) seen.set(b.dataset.host, b); }));
+  const found = () => {   // different hosts to be seen in the open groups: the link ticks what is shown, nothing else
+    const seen = new Map();
+    if (top.value.trim() || state.value) groups.filter(g => !g.classList.contains('d-none') && isOpen(g))
+      .forEach(g => shownHosts(g).forEach(b => seen.set(b.dataset.host, b)));
     return [...seen.values()];
   };
-  top.addEventListener('input', () => {
+  function showHits() {
+    const n = found().length;
+    if (hits) { hits.classList.toggle('d-none', !n); hits.textContent = 'select ' + plural(n, 'shown host'); }
+  }
+  function filterAll() {
     const w = words(top.value);
     groups.forEach(g => {
-      const byName = has(g, w), byHost = !byName && [...g.querySelectorAll('.rg-host')].some(el => has(el, w)), was = g.byHost;
-      g.byHost = byHost;
-      g.classList.toggle('d-none', !byName && !byHost);
-      if (byHost) open(g, true); else if (was) open(g, false);
+      const rows = [...g.querySelectorAll('.rg-host')].filter(okState), match = rows.some(el => has(el, w));
+      const byName = has(g, w) && (!state.value || rows.length > 0), was = g.auto;
+      g.byHost = !byName && match;
+      g.classList.toggle('d-none', !byName && !g.byHost);
+      g.auto = (w.length > 0 && match) || (!!state.value && rows.length > 0);
+      if (g.auto) open(g, true); else if (was) open(g, false);
       filter(g);
     });
-    const n = found().length;
-    if (hits) { hits.classList.toggle('d-none', !n); hits.textContent = 'select ' + plural(n, 'matching host'); }
-  });
+    showHits();
+  }
+  top.addEventListener('input', filterAll); state.addEventListener('change', filterAll);
   if (hits) hits.addEventListener('click', e => { e.preventDefault(); tick(found()); });
   groups.forEach(g => {
-    g.querySelector('.rg-open').addEventListener('click', () => open(g, g.querySelector('.rg-body').classList.contains('d-none')));
-    g.querySelector('.rg-filter').addEventListener('input', () => filter(g));
+    g.querySelector('.rg-open').addEventListener('click', () => { open(g, !isOpen(g)); showHits(); });
+    g.querySelector('.rg-filter').addEventListener('input', () => { filter(g); showHits(); });
     g.querySelector('.rg-shown').addEventListener('click', e => { e.preventDefault(); tick(shownHosts(g)); });
   });
   form.querySelectorAll('#rgFilter, .rg-filter').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }));
@@ -721,6 +729,6 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
     if (id) main.get(id).checked = e.target.checked;
     sync();
   });
-  window.addEventListener('pageshow', sync);   // the browser may bring ticks back after "Back"
+  window.addEventListener('pageshow', () => { sync(); if (top.value || state.value) filterAll(); });   // the browser may bring ticks back after "Back"
   sync();
 })();
