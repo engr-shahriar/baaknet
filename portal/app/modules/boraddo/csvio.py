@@ -54,7 +54,7 @@ def parse_import(db: Session, raw: bytes, unlimited: bool = False) -> dict:
     head = [re.sub(r"\s+", " ", h.strip().lower()) for h in rows[0]]
     cols = {i: _COLUMN[h] for i, h in enumerate(head) if h in _COLUMN}
     if not prefixes(db):
-        out["errors"].append("No number prefix is set on this server yet: add it under Baak Boraddo → Prefixes & "
+        out["errors"].append("No number prefix is set on this server yet: add it under IlmAIS TelcoCore → Prefixes & "
                              "approvers (e.g. prefix 09609, number length 11), then import again.")
         return out
     if "number" not in cols.values():
@@ -93,7 +93,7 @@ def parse_import(db: Session, raw: bytes, unlimited: bool = False) -> dict:
                 continue
             wanted[n] = vals
         if len(wanted) > limit:
-            out["errors"].append(f"More than {limit:,} numbers: split the file (Baak Boraddo settings → most numbers "
+            out["errors"].append(f"More than {limit:,} numbers: split the file (IlmAIS TelcoCore settings → most numbers "
                                  f"per request).")
             return out
     current = rows_for(db, list(wanted))
@@ -134,5 +134,5 @@ def _expand(raw: str, pfx, max_range: int = 100000) -> list[str]:
 
 def _allowed(pfx) -> str:
     if not pfx:
-        return "no prefix is set on this server: add one under Baak Boraddo → Prefixes & approvers"
+        return "no prefix is set on this server: add one under IlmAIS TelcoCore → Prefixes & approvers"
     return "allowed: " + ", ".join(f"{p.prefix}{'X' * p.suffix_len} = {p.length} digits" for p in pfx)

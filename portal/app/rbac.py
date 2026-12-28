@@ -14,7 +14,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "alerts.receive": ("admin", "Receive alert / notification emails"),
     "backup.manage": ("admin", "Download, store and restore backups (full or partial, including settings and users)"),
     "system.view": ("admin", "See the Server and Docker widgets on the dashboard (live CPU, memory, storage, containers) and get the server resource alerts"),
-    # Module 1: Baak Songjom
+    # Module 1: IlmAIS Fortify
     "ruddho.hosts.view": ("ruddho", "View target hosts, status and events"),
     "ruddho.hosts.manage": ("ruddho", "Add / edit / delete target hosts and enroll agents"),
     "ruddho.profiles.view": ("ruddho", "View whitelist policies"),
@@ -25,24 +25,24 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "ruddho.apply": ("ruddho", "Apply / remove / push / disable policies on ALL target hosts"),
     "ruddho.access.manage": ("ruddho", "Manage host groups and scoped access grants (who may apply/edit which policies on which hosts)"),
     "ruddho.approvals.manage": ("ruddho", "Approve or reject any change request (besides the approvers named on the requester's role)"),
-    "ruddho.scripts.manage": ("ruddho", "Add / edit / delete preset scripts (Baak Songjom → Preset scripts)"),
+    "ruddho.scripts.manage": ("ruddho", "Add / edit / delete preset scripts (IlmAIS Fortify → Preset scripts)"),
     "ruddho.scripts.run": ("ruddho", "Run preset scripts as root on the hosts they may manage (Run preset script on the host page)"),
-    "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (Baak Songjom → GeoIP countries)"),
+    "ruddho.geoip.manage": ("ruddho", "Update / upload the GeoIP country lists and set where they are downloaded from (IlmAIS Fortify → GeoIP countries)"),
     "ruddho.hosts.command": ("ruddho", "Run any shell command as root on the hosts they may manage (Run command on the host page; every command is audited)"),
-    "ruddho.baseline.global": ("ruddho", "Add / edit / delete global baseline rules (BR_BASE_TOP_IN / BR_BASE_TOP_OUT on EVERY host, Baak Songjom → Global baseline)"),
+    "ruddho.baseline.global": ("ruddho", "Add / edit / delete global baseline rules (BR_BASE_TOP_IN / BR_BASE_TOP_OUT on EVERY host, IlmAIS Fortify → Global baseline)"),
     "ruddho.baseline.override": ("ruddho", "Switch off or move a global baseline rule on a single host they may manage (host page)"),
 }
 
 MODULES: dict[str, dict] = {
     # key: shown in the sidebar (collapsible section) and on the role page
-    "ruddho": {"title": "Baak Songjom", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
-    "sutra": {"title": "Baakkalap", "subtitle": "Accessing Remote Host", "icon": "terminal"},
-    "boraddo": {"title": "Baak Boraddo", "subtitle": "Search, Book, Allot", "icon": "telephone-plus"},
-    "shutro": {"title": "Baak Shutro", "subtitle": "Agile Task, Ticket & Workflow Tracker", "icon": "kanban"},
+    "ruddho": {"title": "IlmAIS Fortify", "subtitle": "Securing Remote Host", "icon": "shield-lock"},
+    "sutra": {"title": "IlmAIS AccessHub", "subtitle": "Accessing Remote Host", "icon": "terminal"},
+    "boraddo": {"title": "IlmAIS TelcoCore", "subtitle": "Search, Book, Allot", "icon": "telephone-plus"},
+    "shutro": {"title": "IlmAIS TeamFlow", "subtitle": "Agile Task, Ticket & Workflow Tracker", "icon": "kanban"},
     "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},
 }
 
-# Module 2: Baakkalap
+# Module 2: IlmAIS AccessHub
 PERMISSIONS.update({
     "sutra.hosts.view": ("sutra", "See ALL remote-access hosts"),
     "sutra.connect": ("sutra", "Connect (SSH / RDP / VNC) to ALL remote-access hosts (others only through access grants)"),
@@ -53,18 +53,18 @@ PERMISSIONS.update({
     "sutra.logs.view": ("sutra", "Read and export every user's session logs (everyone can read their own)"),
 })
 
-# Module 3: Baak Boraddo
+# Module 3: IlmAIS TelcoCore
 PERMISSIONS.update({
     "boraddo.view": ("boraddo", "Search the number pool, see status, history and change requests, export CSV"),
     "boraddo.request": ("boraddo", "Request changes of numbers (book, allot, release, client, remarks; single or bulk)"),
     "boraddo.import": ("boraddo", "Import numbers from CSV (creates a change request)"),
-    "boraddo.approve": ("boraddo", "Approve / reject any number change request (besides the approvers set in Baak Boraddo settings)"),
-    "boraddo.settings": ("boraddo", "Manage number prefixes, approvers and Baak Boraddo settings"),
+    "boraddo.approve": ("boraddo", "Approve / reject any number change request (besides the approvers set in IlmAIS TelcoCore settings)"),
+    "boraddo.settings": ("boraddo", "Manage number prefixes, approvers and IlmAIS TelcoCore settings"),
     "boraddo.status_all": ("boraddo", "Request any status (Allotted, Discontinued); without it a requester may only "
                                       "request Free or Prebooked (3.31.0)"),
 })
 
-# Module 4: Baak Shutro (3.23.0)
+# Module 4: IlmAIS TeamFlow (3.23.0)
 PERMISSIONS.update({
     "shutro.view": ("shutro", "See every task, the dashboard, the Eisenhower matrix and the task history"),
     "shutro.create": ("shutro", "Add tasks (and edit / delete the tasks they created or lead)"),
@@ -72,7 +72,7 @@ PERMISSIONS.update({
     "shutro.delete": ("shutro", "Delete any task"),
     "shutro.update": ("shutro", "Add updates to any task, and edit / delete any update"),
     "shutro.stakeholders": ("shutro", "Stakeholder Management: add / edit / import stakeholders, API / curl sources"),
-    "shutro.settings": ("shutro", "Baak Shutro email settings (per event on / off, cc, bcc) and scheduled task-list emails"),
+    "shutro.settings": ("shutro", "IlmAIS TeamFlow email settings (per event on / off, cc, bcc) and scheduled task-list emails"),
 })
 
 
@@ -95,15 +95,15 @@ DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
                        ["ruddho.hosts.view", "ruddho.profiles.view", "ruddho.profiles.create",
                         "ruddho.profiles.edit"]),
     "Viewer": ("Read only", ["ruddho.hosts.view", "ruddho.profiles.view", "sutra.hosts.view"]),
-    "Remote Access User": ("Baakkalap: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect",
+    "Remote Access User": ("IlmAIS AccessHub: connect to every remote-access host", ["sutra.hosts.view", "sutra.connect",
                                                                                      "sutra.sessions.idle"]),
-    "Number Booking User": ("Baak Boraddo: search numbers and request bookings / allotments",
+    "Number Booking User": ("IlmAIS TelcoCore: search numbers and request bookings / allotments",
                             ["boraddo.view", "boraddo.request", "boraddo.import"]),
-    "Number Approver": ("Baak Boraddo: approve or reject number change requests (default approver role)",
+    "Number Approver": ("IlmAIS TelcoCore: approve or reject number change requests (default approver role)",
                         ["boraddo.view", "boraddo.approve", "boraddo.status_all"]),
-    "Task User": ("Baak Shutro: see all tasks, add tasks, edit own tasks, add updates",
+    "Task User": ("IlmAIS TeamFlow: see all tasks, add tasks, edit own tasks, add updates",
                   ["shutro.view", "shutro.create", "shutro.update"]),
-    "Task Manager": ("Baak Shutro: everything on tasks and stakeholders",
+    "Task Manager": ("IlmAIS TeamFlow: everything on tasks and stakeholders",
                      ["shutro.view", "shutro.create", "shutro.edit", "shutro.delete", "shutro.update",
                       "shutro.stakeholders"]),
 }
@@ -125,7 +125,7 @@ def seed_roles(db: Session) -> None:
             db.add(r)
     db.flush()
     from .core import get_setting, set_setting
-    if get_setting(db, "roles_upgraded_v2") != "true":  # v2.0: the built-in Admin role also gets Baakkalap, once
+    if get_setting(db, "roles_upgraded_v2") != "true":  # v2.0: the built-in Admin role also gets IlmAIS AccessHub, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "sutra"})
@@ -136,7 +136,7 @@ def seed_roles(db: Session) -> None:
             if r is not None:
                 r.permissions = sorted(set(r.permissions) | {"sutra.sessions.idle"})
         set_setting(db, "roles_upgraded_v21", "true")
-    if get_setting(db, "roles_upgraded_v3") != "true":  # v3.0: the built-in Admin role also gets Baak Boraddo, once
+    if get_setting(db, "roles_upgraded_v3") != "true":  # v3.0: the built-in Admin role also gets IlmAIS TelcoCore, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "boraddo"})
@@ -162,7 +162,7 @@ def seed_roles(db: Session) -> None:
             if r is not None:
                 r.permissions = sorted(set(r.permissions) | {"boraddo.status_all"})
         set_setting(db, "roles_upgraded_v331", "true")
-    if get_setting(db, "roles_upgraded_v323") != "true":  # v3.23: the built-in Admin role also gets Baak Shutro, once
+    if get_setting(db, "roles_upgraded_v323") != "true":  # v3.23: the built-in Admin role also gets IlmAIS TeamFlow, once
         admin = db.scalar(select(Role).where(Role.name == "Admin", Role.is_system.is_(True)))
         if admin is not None:
             admin.permissions = sorted(set(admin.permissions) | {p for p, (m, _) in PERMISSIONS.items() if m == "shutro"})

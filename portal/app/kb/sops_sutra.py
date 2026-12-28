@@ -1,4 +1,4 @@
-"""Knowledge base: Baakkalap (module key sutra), SSH / RDP / VNC / WinBox in the browser."""
+"""Knowledge base: IlmAIS AccessHub (module key sutra), SSH / RDP / VNC / WinBox in the browser."""
 from .model import SOP, Shot, check, click, fill, goto, js, select, wait  # noqa: F401
 
 SHOW = "document.getElementById('{}').classList.add('show')"
@@ -27,21 +27,22 @@ SOPS = [
                  then=[click(ADD + "button.btn-baak"),
                        goto("/sutra/hosts"), js(SHOW.format("addHost")), fill(ADD + "input[name=name]", "win-ad01"),
                        fill(ADD + "input[name=address]", "10.10.2.10"), select(ADD + "select[name=protocol]", "rdp"),
-                       fill(ADD + "input[name=description]", "Windows domain controller"), click(ADD + "button.btn-baak"),
+                       fill(ADD + "input[name=description]", "Windows domain controller"), click(ADD + "button.btn-baak"), click("#hostOnlyHere"),
                        goto("/sutra/hosts"), js(SHOW.format("addHost")), fill(ADD + "input[name=name]", "core-rtr01"),
                        fill(ADD + "input[name=address]", "10.10.0.1"), select(ADD + "select[name=protocol]", "ssh"),
-                       fill(ADD + "input[name=description]", "MikroTik core router"), click(ADD + "button.btn-baak")]),
-            "Open **Baakkalap → Hosts** and click **Add host**.",
+                       fill(ADD + "input[name=description]", "MikroTik core router"), click(ADD + "button.btn-baak"), click("#hostOnlyHere")]),
+            "Open **IlmAIS AccessHub → Hosts** and click **Add host**.",
             "Type a short **Name**, e.g. *web-01*.",
             "Type the **Address**: IP address or DNS name.",
             "Pick the **Default protocol**: **SSH** for Linux / network devices, **Telnet** for old devices without SSH, **RDP** for Windows, **VNC** for desktops.",
             "Change a **port** only if the host does not use the standard one (SSH 22, Telnet 23, RDP 3389, VNC 5900). "
             "For a MikroTik router, type its **WinBox port** (usually 8291).",
-            "Click **Add host**.",
+            "Click **Add host**. If IlmAIS Fortify does not have this host yet, the portal asks whether to add it there too: **Yes, add to both** or **No, only IlmAIS AccessHub**.",
         ],
         result="The host is in the list. People with access can open it from **Console**.",
-        tips=["Import many hosts at once with **Import** (CSV). Export first to get the right columns.",
-              "With *Settings → Baakkalap → Shared host list*, a host added in Baak Songjom can appear here automatically."],
+        tips=["Deleting a host asks the same way: the matching IlmAIS Fortify host (same IP or name) is deleted only if you confirm it.",
+              "Import many hosts at once with **Import** (CSV). Export first to get the right columns.",
+              "With *Settings → IlmAIS AccessHub → Shared host list*, a host added in IlmAIS Fortify can appear here automatically."],
         related=["ssh-session", "access"]),
 
     SOP("sutra", "save-credential", "Save your login (credential) privately",
@@ -57,7 +58,7 @@ SOPS = [
                         3: CRED + "input[name=username]", 4: CRED + "select[name=kind]", 5: CRED + "input[type=password]",
                         6: CRED + "button.btn-baak"},
                  then=[click(CRED + "button.btn-baak")]),
-            "Open **Baakkalap → My credentials** and click **New credential**.",
+            "Open **IlmAIS AccessHub → My credentials** and click **New credential**.",
             "Give it a **Name** you will recognise, e.g. *root on lab servers*.",
             "Type the **User name** used on the host.",
             "Pick the **Type**: *Password* or *SSH key*.",
@@ -72,7 +73,7 @@ SOPS = [
         perms=["sutra.connect", "sutra.scoped"], pages=["/sutra/console"],
         steps=[
             Shot("/sutra/console", marks={1: ["nav:/sutra/console", "#sutraNew"]}),
-            "Open **Baakkalap → Console** and click **New session** (or press **Alt+N**).",
+            "Open **IlmAIS AccessHub → Console** and click **New session** (or press **Alt+N**).",
             Shot(None, do=[*NEW_SESSION, js(PICK_CRED), check("#sfLog")],
                  marks={2: ["#sfHostFilter", "#sfHost"], 3: "#sfProtos", 4: "#sfCred", 5: "#sfSftp", 6: "#sfLog", 7: "#sfGo"}),
             "Type part of the host name in the filter and click the **host**.",
@@ -105,7 +106,7 @@ SOPS = [
             "Use the buttons on top to **upload** a file from your computer, make a **new folder** or **refresh**.",
             "Click a file's **download** button to save it on your computer. Click a column title to sort by name, size or time.",
         ],
-        tips=["The biggest file size is set by the administrator (Settings → Baakkalap → Sessions & emails)."],
+        tips=["The biggest file size is set by the administrator (Settings → IlmAIS AccessHub → Sessions & emails)."],
         related=["ssh-session"]),
 
     SOP("sutra", "other-protocols", "Open Windows (RDP), VNC, WinBox or Telnet",
@@ -138,7 +139,7 @@ SOPS = [
             "The top box of **Sessions & logs** lists every **active session** with user, host, protocol, start time and idle time.",
             "Click **Terminate** and confirm to disconnect that session right away.",
         ],
-        tips=["Sessions end by themselves after the idle timeout (Settings → Baakkalap → Sessions & emails, default 15 minutes)."]),
+        tips=["Sessions end by themselves after the idle timeout (Settings → IlmAIS AccessHub → Sessions & emails, default 15 minutes)."]),
 
     SOP("sutra", "session-logs", "Find and download session logs",
         "Read what was typed and shown in a logged SSH session, and download logs as a ZIP.",
@@ -146,7 +147,7 @@ SOPS = [
         steps=[
             Shot("/sutra/sessions", marks={1: "nav:/sutra/sessions", 2: "input[name=q]", 3: ".log-tick",
                                            4: "form[action='/sutra/logs/export'] button.btn-baak"}),
-            "Open **Baakkalap → Sessions & logs**.",
+            "Open **IlmAIS AccessHub → Sessions & logs**.",
             "Search the history by host, user, login, protocol or date.",
             "Click a log name to read it, or tick the logs you need.",
             "Click **Export ticked logs** to download them as one ZIP file.",
@@ -159,7 +160,7 @@ SOPS = [
         perms=["sutra.access.manage"], pages=["/sutra/access"], level="advanced",
         steps=[
             Shot("/sutra/access", marks={1: "nav:/sutra/access", 2: "form[action='/sutra/access/groups/save']", 3: "form[action='/sutra/access/grants']"}),
-            "Open **Baakkalap → Host groups & access**.",
+            "Open **IlmAIS AccessHub → Host groups & access**.",
             "Under **Host groups**, make a group (e.g. *Lab servers*), tick its hosts and save.",
             "Under **Access grants**, choose **who** (user, user group, role), **which hosts** (all, a group or one host) and save.",
         ],

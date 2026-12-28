@@ -196,7 +196,7 @@ def ssh_guessing(f, host):
     if n >= FAILED_MANY:
         return _warn("medium", A_SSH, t, f"{many}, and nothing blocks repeated attempts.",
                      "Allow SSH only from trusted addresses in the host's whitelist policy, and / or install fail2ban "
-                     "(its `f2b-` chains are left alone by Baak Songjom).")
+                     "(its `f2b-` chains are left alone by IlmAIS Fortify).")
     if isinstance(s, dict) and _pw_login(s):
         return _warn("low", A_SSH, t, "SSH accepts passwords and no fail2ban (or similar) is running.",
                      "Install fail2ban, or switch password login off.")
@@ -305,7 +305,7 @@ def net_firewall(f, host):
     if st["has_input_drop"]:
         return _ok(A_NET, t, f"INPUT ends in DROP ({clean(st.get('drop_chain') or 'policy ' + str(st.get('input_policy', '')))})")
     return _warn("high", A_NET, t, "INPUT has no DROP: every open port can be reached by anyone.",
-                 "Apply whitelist policies to this host (SSH from your own address first!), then set BR_BASE_END_IN to *always* on its page in Baak Songjom.")
+                 "Apply whitelist policies to this host (SSH from your own address first!), then set BR_BASE_END_IN to *always* on its page in IlmAIS Fortify.")
 
 
 def net_ipv6(f, host):
@@ -317,7 +317,7 @@ def net_ipv6(f, host):
         return _unknown(A_NET, t, "This host has a public IPv6 address; its IPv6 rules could not be read.")
     if v["filtered"]:
         return _ok(A_NET, t, "IPv6 connections are filtered")
-    return _warn("high", A_NET, t, "Public IPv6 address " + _names(_l(v["public"]), 3) + " without a firewall. Baak Songjom rules are IPv4 only, "
+    return _warn("high", A_NET, t, "Public IPv6 address " + _names(_l(v["public"]), 3) + " without a firewall. IlmAIS Fortify rules are IPv4 only, "
                  "so its open ports can be reached over IPv6.",
                  "If IPv6 is not used: `sysctl -w net.ipv6.conf.all.disable_ipv6=1` (and in /etc/sysctl.d/). Else add ip6tables rules that end in DROP "
                  "(keep ICMPv6 allowed).")

@@ -1,4 +1,4 @@
-"""Baak Shutro: Stakeholder Management (own list, CSV, API / curl sources) and settings (emails, scheduled lists)."""
+"""IlmAIS TeamFlow: Stakeholder Management (own list, CSV, API / curl sources) and settings (emails, scheduled lists)."""
 from __future__ import annotations
 
 import csv
@@ -122,8 +122,8 @@ def _req(src: dict) -> dict:
     return req
 
 
-def names_of(src: dict, rows: list[dict], seen: set | None = None) -> list[tuple[str, str, str, str]]:
-    """(name, description, description2, description3) of records, each name once (case-insensitive)."""
+def names_of(src: dict, rows: list[dict], seen: set | None = None) -> list[tuple[str, str, str, str, str]]:
+    """(name, description, description2, description3, description4) of records, each name once (case-insensitive)."""
     from ..boraddo.apisync import _dig
     out, seen = [], set() if seen is None else seen
     for r in rows:
@@ -135,7 +135,7 @@ def names_of(src: dict, rows: list[dict], seen: set | None = None) -> list[tuple
             continue
         seen.add(name.lower())
         descs = []
-        for key in ("desc_field", "desc_field2", "desc_field3"):
+        for key in ("desc_field", "desc_field2", "desc_field3", "desc_field4"):
             d = _dig(r, src[key]) if src.get(key) else ""
             descs.append("" if d is None or isinstance(d, (dict, list)) else str(d).strip()[:255])
         out.append((name, *descs))
@@ -149,24 +149,26 @@ def fetch_names(src: dict, max_pages: int = TEST_PAGES) -> list[tuple[str, str]]
 
 
 def merge(db: Session, items: list[tuple], source: str, update: bool, sync: bool = False) -> tuple[int, int, int]:
-    """Add / update stakeholders from (name, description[, description2[, description3]]) tuples; sync=True also
+    """Add / update stakeholders from (name, description[, description2 ... description4]) tuples; sync=True also
     deactivates this source's stakeholders that are gone. An empty description keeps the stored one. (added, updated, off)."""
     have = {s.name.lower(): s for s in db.scalars(select(ShStakeholder))}
     a = u = off = 0
     names = set()
     for item in items:
-        name, descs = item[0], (list(item[1:]) + ["", "", ""])[:3]
+        name, descs = item[0], (list(item[1:]) + [""] * 4)[:4]
         names.add(name.lower())
         s = have.get(name.lower())
         if s is None:
-            s = ShStakeholder(name=name, description=descs[0], description2=descs[1], description3=descs[2], source=source)
+            s = ShStakeholder(name=name, description=descs[0], description2=descs[1], description3=descs[2],
+                              description4=descs[3], source=source)
             db.add(s)
             have[name.lower()] = s
             a += 1
         elif update:
-            new = [d or old for d, old in zip(descs, (s.description, s.description2 or "", s.description3 or ""))]
-            if new != [s.description, s.description2 or "", s.description3 or ""] or not s.active:
-                s.description, s.description2, s.description3 = new
+            old = [s.description, s.description2 or "", s.description3 or "", s.description4 or ""]
+            new = [d or o for d, o in zip(descs, old)]
+            if new != old or not s.active:
+                s.description, s.description2, s.description3, s.description4 = new
                 s.active, s.updated_at = True, utcnow()
                 u += 1
     if sync:
@@ -368,6 +370,8 @@ async def stakeholders_save(request: Request, user: User = Depends(_any), db: Se
     s.description = str(data.get("description", "")).strip()[:255]
     s.description2 = str(data.get("description2", "")).strip()[:255]
     s.description3 = str(data.get("description3", "")).strip()[:255]
+    if "description4" in data:   # 3.58.0; a page opened before the upgrade does not post it
+        s.description4 = str(data["description4"]).strip()[:255]
     s.updated_at = utcnow()
     log(db, request, user, "shutro.stakeholder_save", name)
     db.commit()
@@ -379,9 +383,10 @@ async def stakeholders_save(request: Request, user: User = Depends(_any), db: Se
 def stakeholders_csv(user: User = Depends(_any), db: Session = Depends(get_db)):
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["name", "description", "description2", "description3", "active", "source"])
+    w.writerow(["name", "description", "description2", "description3", "description4", "active", "source"])
     for s in db.scalars(select(ShStakeholder).order_by(ShStakeholder.name)):
-        w.writerow([s.name, s.description, s.description2 or "", s.description3 or "", "yes" if s.active else "no", s.source])
+        w.writerow([s.name, s.description, s.description2 or "", s.description3 or "", s.description4 or "",
+                    "yes" if s.active else "no", s.source])
     return Response("﻿" + buf.getvalue(), media_type="text/csv", headers={
         "Content-Disposition": f'attachment; filename="shutro-stakeholders-{utcnow():%Y%m%d-%H%M}.csv"'})
 
@@ -409,13 +414,15 @@ async def stakeholders_import(request: Request, user: User = Depends(_any), db: 
     else:
         head = ["name", "description"]
     ni = head.index("name") if "name" in head else 0
-    di = head.index("description") if "description" in head else (1 if len(head) > 1 else None)
+    di = head.index("description") if "description" in head else (
+        1 if len(head) > 1 and head[1] not in ("description2", "description3", "description4", "active", "source") else None)
     d2 = head.index("description2") if "description2" in head else None
     d3 = head.index("description3") if "description3" in head else None
+    d4 = head.index("description4") if "description4" in head else None
 
     def cell(r, i):
         return r[i].strip()[:255] if i is not None and len(r) > i else ""
-    items = [(r[ni].strip()[:128], cell(r, di), cell(r, d2), cell(r, d3)) for r in rows if len(r) > ni and r[ni].strip()]
+    items = [(r[ni].strip()[:128], cell(r, di), cell(r, d2), cell(r, d3), cell(r, d4)) for r in rows if len(r) > ni and r[ni].strip()]
     a, u, _ = merge(db, items, "csv", data.get("mode") == "update")
     log(db, request, user, "shutro.stakeholder_import", files["file"][0], f"{a} added, {u} updated")
     db.commit()
@@ -448,7 +455,8 @@ async def source_save(request: Request, user: User = Depends(_any), db: Session 
            "body": str(data.get("body", "")), "format": data.get("format") if data.get("format") in ("json", "csv") else "",
            "records": str(data.get("records", "")).strip(), "name_field": str(data.get("name_field", "")).strip() or "name",
            "desc_field": str(data.get("desc_field", "")).strip(),
-           "desc_field2": str(data.get("desc_field2", "")).strip(), "desc_field3": str(data.get("desc_field3", "")).strip(), "mode": "sync" if data.get("mode") == "sync" else "add",
+           "desc_field2": str(data.get("desc_field2", "")).strip(), "desc_field3": str(data.get("desc_field3", "")).strip(),
+           "desc_field4": str(data.get("desc_field4", "")).strip(), "mode": "sync" if data.get("mode") == "sync" else "add",
            "every": max(0, int(data.get("every") or 0)) if str(data.get("every", "0")).isdigit() else 0,
            "verify_tls": data.get("verify_tls") == "on", "enabled": data.get("enabled") == "on",
            "last_run": src.get("last_run", 0) if src else 0, "last_status": src.get("last_status", "") if src else ""}
@@ -628,7 +636,7 @@ def send_digest(db: Session, d: ShDigest) -> int:
     tasks = digest_tasks(db, d)
     title = f"{d.name} · {local_now():%d-%b-%y %H:%M}"
     text, html = mail.digest_html(title, tasks, f"{config.public_url}/shutro")
-    queue_email(db, f"Baak Shutro: {d.name} ({len(tasks)} task(s))", text, to=mail.addr_list(d.to_addrs), html=html,
+    queue_email(db, f"IlmAIS TeamFlow: {d.name} ({len(tasks)} task(s))", text, to=mail.addr_list(d.to_addrs), html=html,
                 cc=mail.addr_list(d.cc_addrs), bcc=mail.addr_list(d.bcc_addrs), module="shutro")
     d.last_sent = utcnow()
     return len(tasks)

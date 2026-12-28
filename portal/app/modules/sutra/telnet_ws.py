@@ -219,7 +219,7 @@ async def run_telnet(ws: WebSocket, user: User, host: SutraHost, client_ip: str)
             await _send(ws, t="status", msg=f"Warning: no session log, the log folder is not writable ({exc.strerror})")
         if logf:
             local, label = to_local(utcnow())
-            logf.write(f"# Baakkalap session log (telnet)\n# host: {host.name} ({host.address}:{port})\n"
+            logf.write(f"# IlmAIS AccessHub session log (telnet)\n# host: {host.name} ({host.address}:{port})\n"
                        f"# user: {user.email} as {cred['username'] or '(typed in the terminal)'}  from {client_ip}\n"
                        f"# started: {local:%Y-%m-%d %H:%M:%S} ({label})\n\n".encode())
             live.set_log(log_name)

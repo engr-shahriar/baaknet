@@ -107,7 +107,7 @@ def _mail(db: Session, to: list[str], severity: str, subject: str, event: str, w
             + "Requested changes:\n" + (fields_text(req.fields) or "per number, see below") + "\n\n"
             + (extra + "\n\n" if extra else "")
             + "Numbers:\n" + _numbers_block(req) + "\n\n"
-            + f"-- \n{config.app_name} - Baak Boraddo (Search, Book, Allot). This is an automatic message.\n")
+            + f"-- \n{config.app_name} - IlmAIS TelcoCore (Search, Book, Allot). This is an automatic message.\n")
     for addr in to:  # one email per person
         queue_email(db, subject, body, to=[addr], module="boraddo")
 
@@ -152,7 +152,7 @@ def create(db: Session, user: User, numbers: list[str], fields: dict, note: str 
         raise RequestError("Choose at least one number.")
     limit = 10 ** 9 if getattr(user, "is_superadmin", False) else max(1, get_int(db, "boraddo_max_request", 10000))   # 3.44.0
     if len(clean) > limit:
-        raise RequestError(f"{len(clean):,} numbers: at most {limit:,} per request (Baak Boraddo settings).")
+        raise RequestError(f"{len(clean):,} numbers: at most {limit:,} per request (IlmAIS TelcoCore settings).")
     if not fields and not any(per_number.values() if per_number else []):
         raise RequestError("Nothing to change: tick at least one field.")
     check_statuses(user, fields, per_number)
@@ -279,7 +279,7 @@ def approve(db: Session, req: BoraddoRequest, user: User, fields: dict | None, n
     _mail(db, list(dict.fromkeys([req.requested_by, user.email])), "INFO",
           f"APPROVED: number request #{req.id} (requested by {req.requested_by}, approved by {user.email})",
           f"Approved: {summary(req)} - requested by {req.requested_by}, approved by {user.email}", user.email,
-          f"None. The {changed} changed number(s) are saved in Baak Boraddo.", req, extra)
+          f"None. The {changed} changed number(s) are saved in IlmAIS TelcoCore.", req, extra)
     return changed
 
 

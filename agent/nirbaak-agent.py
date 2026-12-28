@@ -48,7 +48,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.23.0"
+VERSION = "1.24.0"
+# 1.24.0: desired "backend": the managed rules can live in nftables (own tables BR_FILTER, BR_NAT, ...) or ufw instead of
+#         iptables; the agent reports what the host has and suggests a type (fw_detect), the portal decides.
 # 1.23.0: security facts (accounts, logins, sshd, open ports, updates ...) for the portal's hardening report, collected
 #         read-only and only when a report asks for them (want_security): security_facts()
 # 1.22.0: raw rules ("raw": the match / action part of an iptables command) in policies and baseline. Each one is
@@ -948,6 +950,8 @@ def managed_lines(text):
 
 
 def inspect(settings):
+    if FW["backend"] != "iptables":   # 1.24.0
+        return fw_inspect(settings)
     raw = iptables_save()
     try:
         ignore = re.compile(settings.get("ignore_chain_regex") or r"^$")
@@ -964,7 +968,7 @@ def inspect(settings):
     version, backend = iptables_version()
     norm = normalize(raw, ignore)
     return {
-        "raw": raw, "norm": norm, "ruleset_hash": sha(norm), "managed_hash": sha(managed_lines(raw)),
+        "raw": raw, "norm": norm, "ruleset_hash": sha(norm), "managed_hash": sha(managed_lines(raw)), "managed": managed_lines(raw),
         "has_input_drop": has_drop, "drop_chain": "policy" if input_policy == "DROP" else drop_chain,
         "input_policy": input_policy, "input_rules": len(input_rules),
         "total_rules": total, "flushed": total == 0 and not non_accept_policy,
@@ -985,7 +989,7 @@ def list_managed_chains(raw):
 # ------------------------------------------------------------------- apply
 def validate_desired(desired):
     """Re-validate everything from the portal; never pass free text to iptables."""
-    chains = []
+    chains, backend = [], desired_backend(desired)
     for c in (desired or {}).get("chains", []):
         table, parent, name = c.get("table"), c.get("parent"), c.get("name", "")
         if table not in TABLE_CHAINS or parent not in TABLE_CHAINS[table] or not CHAIN_NAME_RE.match(name):
@@ -1000,8 +1004,11 @@ def validate_desired(desired):
             for cc in (geo or [None]):
                 rules.append(rule_args(r, parent, cc))
         chains.append({"table": table, "parent": parent, "name": name, "rules": rules})
-    chains.extend(baseline_chains((desired or {}).get("baseline") or {}))
-    dk = docker_chain((desired or {}).get("baseline") or {}, chains)
+    base = (desired or {}).get("baseline") or {}
+    if backend == "ufw":   # loopback, RELATED,ESTABLISHED and ping are always accepted by ufw's own before.rules
+        base = dict(base, docker=None, top_rules=[r for r in base.get("top_rules") or [] if r.get("kind") == "custom"])
+    chains.extend(baseline_chains(base))
+    dk = docker_chain(base, chains)
     if dk:
         chains.append(dk)
     return chains
@@ -1037,6 +1044,8 @@ def geo_ensure(codes):
 
 def geo_load(cc, cidrs):
     """Replace a country set's content atomically (temporary set + swap)."""
+    if FW["backend"] == "nftables":
+        return geo_load_nft(cc, cidrs)
     ips = ipset_cmd()
     name, tmp = GEO_PREFIX + cc.lower(), GEO_PREFIX + cc.lower() + "_new"
     lines = ["create %s hash:net family inet maxelem 1048576 -exist" % name,
@@ -1173,6 +1182,8 @@ def rule_args(r, parent, cc=None):
     """iptables arguments of one validated rule (cc = a GeoIP country code, 1.15.0)."""
     if r.get("raw"):
         return raw_args(r)
+    if r.get("raw_nft"):   # 1.24.0
+        return nft_raw(r)
     args = []
     for key, flag in (("src", "-s"), ("dst", "-d")):
         if r.get(key):
@@ -1505,6 +1516,718 @@ def restore_filter_table(rules_text):
 
 
 
+# ------------------------------------------------------------------ nftables and ufw (1.24.0)
+# The portal says which firewall program holds this host's rules (desired "backend": iptables when missing). The rules
+# are validated once (validate_desired -> iptables arguments); to_nft() / to_ufw() write the same rule for the others.
+BACKENDS = ("iptables", "nftables", "ufw")
+FW = {"backend": "iptables"}         # the one in use now (state "backend")
+NFT_TABLES = {"filter": "BR_FILTER", "nat": "BR_NAT", "mangle": "BR_MANGLE", "raw": "BR_RAW"}
+NFT_PRIORITY = {"filter": 0, "mangle": -150, "raw": -300}
+NFT_NAT_PRIORITY = {"PREROUTING": -100, "OUTPUT": -100, "INPUT": 100, "POSTROUTING": 100}
+NFT_COMMENT_MAX = 128                # bytes; nft refuses longer comments
+END_DROP = "Baak Songjom default DROP"
+GEO_DIR = os.path.join(STATE_DIR, "geo")
+UFW_DIR, UFW_DEFAULT = "/etc/ufw", "/etc/default/ufw"
+# nft raw rules: the same checks as portal/app/modules/ruddho/fwbackend.py
+NFT_RAW_OK = re.compile(r'^(?:[A-Za-z0-9 _.,:/{}=!<>&|^@*()+-]|"[A-Za-z0-9 _.,:/@*()+-]{0,64}")+$')
+NFT_RAW_BAD_WORDS = re.compile(r"\b(jump|goto|include|define|table|chain|flush|delete|destroy|ruleset)\b")
+NFT_RAW_ACTION = re.compile(r"\b(accept|drop|reject|return|queue|log|counter|masquerade|dnat|snat|redirect|notrack|set)\b")
+
+
+def which(name):
+    return shutil.which(name, path=COMMAND_PATH)
+
+
+class NftRaw(str):
+    """A raw rule typed as an nft statement; left out (RAW_REFUSED) when this host's nft refuses it."""
+
+
+def nft_raw(r):
+    text = " ".join(str(r["raw_nft"]).split())
+    bare = re.sub(r'"[^"]*"', '""', text)
+    if len(text) > 1000 or not NFT_RAW_OK.match(text) or NFT_RAW_BAD_WORDS.search(bare) or not NFT_RAW_ACTION.search(bare):
+        raise ValueError("bad raw nftables rule %r" % text[:200])
+    comment = nft_comment(r.get("comment", ""))
+    if comment and not re.search(r"\bcomment\b", bare):
+        text += ' comment "%s"' % comment
+    return NftRaw(text)
+
+
+def nft_comment(text):
+    text = COMMENT_BAD.sub(" ", str(text)).strip()
+    return text.encode()[:NFT_COMMENT_MAX].decode("utf-8", "ignore").strip()
+
+
+def port_list(value):
+    """'443,80,1000:2000' -> [(80, 80), (443, 443), (1000, 2000)], sorted, overlaps joined (nft refuses them)."""
+    out = []
+    for lo, hi in sorted((int(p.split(":")[0]), int(p.split(":")[-1])) for p in value.split(",")):
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(hi, out[-1][1]))
+        else:
+            out.append((lo, hi))
+    return out
+
+
+def nft_ports(value):
+    items = ["%d" % a if a == b else "%d-%d" % (a, b) for a, b in port_list(value)]
+    return items[0] if len(items) == 1 else "{ %s }" % ", ".join(items)
+
+
+def rule_fields(args):
+    """The arguments made by rule_args() / baseline_chains() / docker_chain() as a dict (never a raw rule)."""
+    f, i, neg = {}, 0, False
+    names = {"-s": "src", "-d": "dst", "-i": "in", "-o": "out", "-p": "proto", "--sport": "sport", "--sports": "sport",
+             "--dport": "dport", "--dports": "dport", "--comment": "comment", "--ctstate": "state",
+             "--ctorigdstport": "origport", "-j": "target"}
+    while i < len(args):
+        a = args[i]
+        if a == "!":
+            neg, i = True, i + 1
+            continue
+        if a == "--match-set":
+            f["set"], i = args[i + 1], i + 3
+        elif a == "-m":
+            i += 2
+        elif a in names:
+            f["not_" + names[a] if neg else names[a]] = args[i + 1]
+            i += 2
+        else:
+            raise ValueError("cannot translate %r" % a)
+        neg = False
+    return f
+
+
+def to_nft(args):
+    """One rule in nft's own words, written the way 'nft list' prints it."""
+    if isinstance(args, NftRaw):
+        return str(args)
+    f, out = rule_fields(args), []
+    for key, word in (("in", "iifname"), ("out", "oifname")):
+        if f.get(key):
+            out.append('%s "%s"' % (word, re.sub(r"\+$", "*", f[key])))
+    for key, word in (("src", "saddr"), ("dst", "daddr")):
+        if f.get(key) and not f[key].endswith("/0"):
+            out.append("ip %s %s" % (word, re.sub(r"/32$", "", f[key])))
+    if f.get("set"):
+        out.append("ip saddr @" + f["set"])
+    if f.get("origport"):
+        out.append("meta l4proto %s ct original proto-dst %s" % (f["proto"], f["origport"].replace(":", "-")))
+    elif f.get("sport") or f.get("dport"):
+        out += ["%s %s %s" % (f["proto"], k, nft_ports(f[k])) for k in ("sport", "dport") if f.get(k)]
+    elif f.get("proto"):
+        out.append("ip protocol " + f["proto"])
+    if f.get("state"):
+        out.append("ct state established,related")
+    if f.get("not_state"):   # ! --ctstate DNAT
+        out.append("ct status and dnat == 0")
+    out.append("counter")
+    t = f["target"]
+    out.append(t.lower() if t in RULE_TARGETS else "jump " + t)
+    comment = nft_comment(f.get("comment", ""))
+    if comment:
+        out.append('comment "%s"' % comment)
+    return " ".join(out)
+
+
+_NFT_LIST = None
+
+
+def nft_list():
+    """The whole nftables ruleset without counters and, where nft can, without the content of sets."""
+    global _NFT_LIST
+    if not which("nft"):
+        return ""
+    for opt in ([_NFT_LIST] if _NFT_LIST is not None else [["-s", "-t"], ["-s"], []]):
+        p = run([which("nft")] + opt + ["list", "ruleset"], check=False)
+        if p.returncode == 0:
+            _NFT_LIST = opt
+            return p.stdout
+    raise RuntimeError("nft list ruleset failed: " + (p.stderr.strip() or p.stdout.strip())[:500])
+
+
+def nft_parse(text):
+    """[(family, table, {chain: {"head": "type filter hook ...", "rules": [...]}})]"""
+    out, chains, chain, skip = [], None, None, False
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = re.match(r"^table (\w+) (\S+) \{$", s)
+        if m and not line[0].isspace():
+            chains, chain, skip = {}, None, False
+            out.append((m.group(1), m.group(2), chains))
+        elif s == "}" and skip and line.startswith("\t}"):
+            skip = False
+        elif skip:
+            continue
+        elif s == "}":
+            chain = None
+        elif chain is None and re.match(r"^chain (\S+) \{$", s):
+            chain = chains.setdefault(s.split()[1], {"head": "", "rules": []})
+        elif chain is None:
+            skip = s.endswith("{")   # set / map / counter ... block
+        elif re.match(r"^type \w+ hook ", s):
+            chain["head"] = s
+        else:
+            chain["rules"].append(re.sub(r"counter packets \d+ bytes \d+", "counter", s))
+    return out
+
+
+def nft_is_ours(family, table):
+    return family == "ip" and table in NFT_TABLES.values()
+
+
+def nft_is_iptables(chains):
+    """A table made by iptables-nft: its built-in chains have the iptables names."""
+    return any(c in chains for c in ("INPUT", "FORWARD", "OUTPUT", "PREROUTING", "POSTROUTING"))
+
+
+def nft_catch_all(rule):
+    r = re.sub(r'comment "[^"]*"|log( (prefix "[^"]*"|level \w+|flags \w+))*|counter', "", rule).strip()
+    return r == "drop" or re.match(r"^reject( with .*)?$", r) is not None
+
+
+def nft_drops(tables, ours):
+    """Input base chains that stop everything not accepted: ['inet filter input', ...]."""
+    out = []
+    for fam, table, chains in tables:
+        if fam not in ("ip", "inet") or nft_is_ours(fam, table) != ours:
+            continue
+        for name, c in chains.items():
+            if not re.match(r"^type filter hook input ", c["head"]):
+                continue
+            seen, stack = set(), [name]
+            hit = "policy drop" in c["head"]
+            while stack and not hit:
+                cur = stack.pop()
+                if cur in seen or cur.startswith(PREFIX) and not ours:
+                    continue
+                seen.add(cur)
+                for r in chains.get(cur, {"rules": []})["rules"]:
+                    hit = hit or nft_catch_all(r)
+                    m = re.search(r"\b(?:jump|goto) (\S+)", r)
+                    if m:
+                        stack.append(m.group(1))
+            if hit:
+                out.append("%s %s %s" % (fam, table, name))
+    return out
+
+
+def geo_file(cc):
+    return os.path.join(GEO_DIR, cc.upper() + ".txt")
+
+
+def geo_cached(cc):
+    try:
+        with open(geo_file(cc)) as fh:
+            return fh.read().split()
+    except OSError:
+        return []
+
+
+def geo_store(cc, cidrs):
+    nets = []
+    for n in cidrs:
+        try:
+            net = ipaddress.ip_network(str(n), strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            nets.append(net)
+    os.makedirs(GEO_DIR, exist_ok=True)
+    write_file(geo_file(cc), "\n".join(str(n) for n in ipaddress.collapse_addresses(nets)) + "\n")
+
+
+def geo_load_nft(cc, cidrs):
+    """Fill the country set of the filter / mangle / raw tables that have it (and keep the list for the next apply)."""
+    geo_store(cc, cidrs)
+    nets, name, lines = geo_cached(cc), GEO_PREFIX + cc.lower(), []
+    for table in NFT_TABLES.values():
+        if run([which("nft"), "list", "set", "ip", table, name], check=False).returncode == 0:
+            lines.append("flush set ip %s %s" % (table, name))
+            if nets:
+                lines.append("add element ip %s %s { %s }" % (table, name, ", ".join(nets)))
+    if lines:
+        nft_load("\n".join(lines) + "\n")
+
+
+def nft_load(text, check_only=False):
+    """nft reads the file as one transaction: all of it is in place or nothing changes."""
+    p = run([which("nft")] + (["-c"] if check_only else []) + ["-f", "-"], data=text, check=False)
+    if p.returncode != 0:
+        raise RuntimeError("nft: " + (p.stderr.strip() or p.stdout.strip() or "failed")[:2000])
+
+
+def nft_try_raw(chains):
+    """Leave out (RAW_REFUSED) the raw rules this host's nft or kernel refuses, like try_raw()."""
+    del RAW_REFUSED[:]
+    for c in chains:
+        keep = []
+        for a in c["rules"]:
+            if isinstance(a, NftRaw):
+                table = NFT_TABLES[c["table"]] + "_TEST"
+                parent = "FORWARD" if c["parent"] == DOCKER_USER else c["parent"]
+                try:   # -c: nft and the kernel check it, nothing is added
+                    nft_load("table ip %s {\n%s}\nadd rule ip %s %s %s\n" % (
+                        table, nft_base_chain(c["table"], parent, []), table, parent, a), check_only=True)
+                except RuntimeError as exc:
+                    why = re.findall(r"Error: (.+)", str(exc))
+                    RAW_REFUSED.append((c["name"], str(a), ("nft: " + why[0] if why else str(exc))[:500]))
+                    log.warning("raw rule left out of %s: %s (%s)", c["name"], a, exc)
+                    continue
+            keep.append(a)
+        c["rules"] = keep
+
+
+def nft_base_chain(table, parent, jumps):
+    kind = "nat" if table == "nat" else ("route" if (table, parent) == ("mangle", "OUTPUT") else "filter")
+    prio = NFT_NAT_PRIORITY[parent] if table == "nat" else NFT_PRIORITY[table]
+    body = ["\t\ttype %s hook %s priority %d; policy accept;" % (kind, parent.lower(), prio)]
+    return "\tchain %s {\n%s\n\t}\n" % (parent, "\n".join(body + ["\t\tjump " + j for j in jumps]))
+
+
+def nft_text(chains):
+    """The managed tables as an nft file: BR_FILTER / BR_NAT / BR_MANGLE / BR_RAW, each with base chains named like the
+    iptables ones, and in them the jumps in the same order as the iptables backend: top, policies, end."""
+    out = []
+    for table, name in NFT_TABLES.items():
+        out.append("table ip %s\ndelete table ip %s\n" % (name, name))   # creating it first: delete never fails
+        cs = [c for c in chains if c["table"] == table]
+        if not cs:
+            continue
+        cs.sort(key=lambda c: c["name"] == BASE_DOCKER)   # it jumps to the policy chains: they must be there already
+        body = []
+        codes = sorted({f["set"] for c in cs for a in c["rules"] if not isinstance(a, NftRaw)
+                        for f in [rule_fields(a)] if f.get("set")})
+        for s in codes:
+            nets = geo_cached(s[len(GEO_PREFIX):])
+            body.append("\tset %s {\n\t\ttype ipv4_addr\n\t\tflags interval\n%s\t}\n" % (
+                s, "\t\telements = { %s }\n" % ", ".join(nets) if nets else ""))
+        for c in cs:
+            body.append("\tchain %s {\n%s\t}\n" % (c["name"], "".join("\t\t%s\n" % to_nft(a) for a in c["rules"])))
+        for parent in TABLE_CHAINS[table]:
+            mine = [c for c in cs if ("FORWARD" if c["parent"] == DOCKER_USER else c["parent"]) == parent]
+            rank = {"top": 0, "end": 2}
+            jumps = [c["name"] for c in sorted(mine, key=lambda c: rank.get(c.get("position"), 1))]
+            if jumps:
+                body.append(nft_base_chain(table, parent, jumps))
+        out.append("table ip %s {\n%s}\n" % (name, "".join(body)))
+    return "".join(out)
+
+
+def nft_apply(chains):
+    if not which("nft"):
+        raise RuntimeError("this host has no 'nft' program: install nftables (apt install nftables / yum install nftables)")
+    if any(c.get("conditional") for c in chains) and nft_foreign_drops():
+        chains = [c for c in chains if not c.get("conditional")]   # 'auto': something else on the host already drops
+    if any(c["name"] == BASE_END for c in chains):
+        chains = [c for c in chains if not c.get("fallback")]
+    nft_try_raw(chains)
+    nft_load(nft_text(chains))
+    return chains
+
+
+def nft_release():
+    if which("nft"):
+        nft_load("".join("table ip %s\ndelete table ip %s\n" % (t, t) for t in NFT_TABLES.values()))
+
+
+def legacy_drop():
+    """'iptables INPUT' when the iptables INPUT chain (not counting Baak Songjom's own chains) drops the rest."""
+    try:
+        filt = parse(iptables_save()).get("filter", {"policies": {}, "rules": []})
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return []
+    drop = filt["policies"].get("INPUT") == "DROP" or input_drop_chain(filt, PREFIX)
+    return ["iptables INPUT"] if drop else []
+
+
+def nft_foreign_drops():
+    """Everything besides our own nftables tables that drops incoming traffic. In nftables a packet must be accepted
+    by EVERY table, so what our policies accept is still stopped by these."""
+    native = [t for t in nft_parse(nft_list()) if not nft_is_iptables(t[2])]
+    return nft_drops(native, False) + legacy_drop()
+
+
+# ---- ufw: every rule is a normal ufw rule ("ufw status" shows it); the chain it belongs to starts its comment
+def outside(script, timeout=900):
+    """Run a shell script where /etc is writable: the service sandbox (ProtectSystem=full) makes it read-only here, so
+    enter the mount namespace of PID 1 for ufw's own files. Returns (exit code, output)."""
+    cmd = ["/bin/sh", "-s"]
+    if not os.access(UFW_DIR, os.W_OK):
+        cmd = [which("nsenter") or "nsenter", "-t", "1", "-m", "--"] + cmd
+    p = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
+                       timeout=timeout, cwd="/", env=dict(os.environ, PATH=COMMAND_PATH, LANG="C", LC_ALL="C"))
+    return p.returncode, p.stdout
+
+
+def ufw_ports(value):
+    return ",".join("%d" % a if a == b else "%d:%d" % (a, b) for a, b in port_list(value)) if value else "any"
+
+
+def ufw_rule(route, action, proto, dport, dst, sport, src, in_if, out_if, direction, comment, log_=""):
+    return {"route": route, "action": action, "proto": proto, "dport": dport, "dst": dst, "sport": sport, "src": src,
+            "in": in_if, "out": out_if, "dir": direction, "comment": comment, "log": log_}
+
+
+def ufw_match(r):
+    """ufw keeps one rule per match: the same match with another action or comment replaces the first."""
+    return tuple(r[k] for k in ("route", "proto", "dport", "dst", "sport", "src", "in", "out", "dir"))
+
+
+def ufw_same(a, b):
+    return ufw_match(a) == ufw_match(b) and all(a[k] == b[k] for k in ("action", "comment", "log"))
+
+
+def ufw_managed(r):
+    return r["comment"].startswith(PREFIX)
+
+
+def to_ufw(args, parent, chain):
+    f = rule_fields(args)
+    if parent not in ("INPUT", "OUTPUT", "FORWARD") or f.get("set") or f.get("state") or f.get("origport") \
+            or f["target"] not in ("ACCEPT", "DROP", "REJECT") or f.get("proto") == "icmp":
+        raise ValueError("ufw cannot hold this rule of %s: %s" % (chain, " ".join(args)))
+    addr = lambda v: re.sub(r"/32$", "", v or "0.0.0.0/0")  # noqa: E731
+    comment = "%s: %s" % (chain, f.get("comment", ""))
+    return ufw_rule(parent == "FORWARD", {"ACCEPT": "allow", "DROP": "deny", "REJECT": "reject"}[f["target"]],
+                    f.get("proto", "any"), ufw_ports(f.get("dport")), addr(f.get("dst")), ufw_ports(f.get("sport")),
+                    addr(f.get("src")), f.get("in", ""), f.get("out", ""), "out" if parent == "OUTPUT" else "in",
+                    comment.strip()[:250])
+
+
+def ufw_words(r, comment=True):
+    """'allow in on eth0 from 10.0.0.0/8 to 0.0.0.0/0 port 22 proto tcp comment '...''"""
+    out = [r["action"]]
+    if r["route"]:
+        out += (["in", "on", r["in"]] if r["in"] else []) + (["out", "on", r["out"]] if r["out"] else [])
+    else:
+        iface = r["in"] or r["out"]
+        out += [r["dir"]] + (["on", iface] if iface else [])
+    out += [r["log"]] if r["log"] else []
+    for word, addr, port in (("from", "src", "sport"), ("to", "dst", "dport")):
+        out += [word, r[addr]] + (["port", r[port]] if r[port] != "any" else [])
+    out += ["proto", r["proto"]] if r["proto"] != "any" else []
+    out += ["comment", "'%s'" % r["comment"].replace("'", "")] if comment and r["comment"] else []
+    return " ".join(out)
+
+
+def ufw_text(r):
+    return "ufw %s%s" % ("route " if r["route"] else "", ufw_words(r))
+
+
+def ufw_rules():
+    """The IPv4 rules ufw keeps, in order, from user.rules (what 'ufw status numbered' reads)."""
+    out = []
+    for line in _lines(os.path.join(UFW_DIR, "user.rules")) or _lines("/lib/ufw/user.rules"):
+        if not line.startswith("### tuple ### "):
+            continue
+        w = line[len("### tuple ### "):].split()
+        comment = ""
+        if w[-1].startswith("comment="):
+            comment = bytes.fromhex(w.pop()[8:]).decode("utf-8", "replace")
+        if len(w) < 7:
+            continue
+        route = w[0].startswith("route:")
+        action, _, logged = w[0].replace("route:", "").partition("_")
+        in_if = out_if = ""
+        for part in w[-1].split("!"):
+            d, _, iface = part.partition("_")
+            in_if, out_if = (iface, out_if) if d == "in" else (in_if, iface)
+        out.append(ufw_rule(route, action, w[1], ufw_ports("" if w[2] == "any" else w[2]), w[3],
+                            ufw_ports("" if w[4] == "any" else w[4]), w[5], in_if, out_if,
+                            "out" if w[-1].startswith("out") else "in", comment, logged))
+    return out
+
+
+def ufw_config():
+    """(enabled, default incoming policy DROP / REJECT / ACCEPT)"""
+    on = any(re.match(r"^ENABLED=[\"']?yes", x, re.I) for x in _lines(os.path.join(UFW_DIR, "ufw.conf")))
+    pol = next((x.split("=", 1)[1].strip("\"' ").upper() for x in _lines(UFW_DEFAULT)
+                if x.startswith("DEFAULT_INPUT_POLICY=")), "DROP")
+    return on, pol
+
+
+def ufw_plan(have, want_top, want_end):
+    """Commands that turn the list `have` into: want_top, the host's own ufw rules, want_end. Rules already in place
+    are not touched, so an unchanged rule never disappears for a moment. -> (commands, own rules taken over)"""
+    ours, taken = {ufw_match(r) for r in want_top + want_end}, []
+    own = [r for r in have if not ufw_managed(r)]
+    taken = [r for r in own if ufw_match(r) in ours]   # ufw cannot keep the same match twice: ours replaces it
+    target = want_top + [r for r in own if ufw_match(r) not in ours] + want_end
+    cur, cmds, wanted = list(have), [], {ufw_match(r) for r in target}
+
+    def delete(r):
+        cmds.append("ufw %sdelete %s" % ("route " if r["route"] else "", ufw_words(r, comment=False)))
+        cur.remove(r)
+    for i, t in enumerate(target):
+        while i < len(cur) and not ufw_same(cur[i], t) and (
+                ufw_match(cur[i]) not in wanted or (ufw_managed(cur[i]) and not ufw_managed(t))):
+            delete(cur[i])
+        if i < len(cur) and ufw_same(cur[i], t):
+            continue
+        for old in [r for r in cur if ufw_match(r) == ufw_match(t)]:
+            delete(old)
+        at = "insert %d " % (i + 1) if i < len(cur) else ""
+        cmds.append("ufw %s%s%s" % ("route " if t["route"] else "", at, ufw_words(t)))
+        cur.insert(i, t)
+    for r in cur[len(target):]:
+        delete(r)
+    return cmds, taken
+
+
+def ufw_run(cmds):
+    if not cmds:
+        return
+    script = "".join("%s || { echo \"failed: %s\"; exit 1; }\n" % (c, re.sub(r"[\"\\$`]", "", c)) for c in cmds)
+    rc, out = outside(script)
+    if rc != 0:
+        raise RuntimeError("ufw: " + out.strip()[-1500:])
+
+
+def ufw_backup():
+    return {p: "\n".join(_lines(p)) + "\n" for p in (os.path.join(UFW_DIR, "user.rules"), os.path.join(UFW_DIR, "user6.rules"),
+                                                     UFW_DEFAULT) if os.path.exists(p)}
+
+
+def ufw_restore(files, enabled):
+    script = "".join("cat > %s <<'BR_EOF'\n%sBR_EOF\n" % (p, text) for p, text in files.items())
+    outside(script + ("ufw --force enable\nufw reload\n" if enabled else "ufw --force disable\n"))
+
+
+def ufw_split(chains):
+    """Managed chains -> (rules for the top of the list, rules for its end). The order is the one of the iptables
+    backend: baseline top, policies, baseline end. The default DROP is ufw's default policy, not a rule."""
+    top, end, seen = [], [], set()
+    rank = {"top": 0, "end": 2}
+    for c in sorted(chains, key=lambda c: rank.get(c.get("position"), 1)):
+        if c["table"] != "filter" or c["name"] == BASE_DOCKER:
+            raise ValueError("ufw has no %s table / Docker guard (chain %s)" % (c["table"], c["name"]))
+        for a in c["rules"]:
+            if a[-1] == "DROP" and END_DROP in a:
+                continue
+            r = to_ufw(a, c["parent"], c["name"])
+            if ufw_match(r) in seen:   # the first rule with this match decides; a later one would never be reached
+                continue
+            seen.add(ufw_match(r))
+            (end if c.get("position") == "end" else top).append(r)
+    return top, end
+
+
+def ufw_apply(chains, drop_mode, mem):
+    if not which("ufw"):
+        raise RuntimeError("this host has no 'ufw' program: install it (apt install ufw)")
+    enabled, policy = ufw_config()
+    if not mem.get("taken"):
+        mem.update(taken=True, was_enabled=enabled, was_policy=policy, replaced=[])
+    if any(c["name"] == BASE_END for c in chains):
+        chains = [c for c in chains if not c.get("fallback")]
+    top, end = ufw_split(chains)
+    del RAW_REFUSED[:]
+    files = ufw_backup()
+    have = ufw_rules()
+    wanted = {ufw_match(r) for r in top + end}
+    # an own rule of the host that one of ours replaced comes back when ours is gone
+    back = [r for r in mem.get("replaced", []) if ufw_match(r) not in wanted and ufw_match(r) not in
+            {ufw_match(x) for x in have if not ufw_managed(x)}]
+    gone = [r for r in have if ufw_managed(r) and ufw_match(r) in {ufw_match(b) for b in back}]
+    cmds = ["ufw %sdelete %s" % ("route " if r["route"] else "", ufw_words(r, comment=False)) for r in gone]
+    cmds += [ufw_text(r) for r in back]
+    more, taken = ufw_plan([r for r in have if r not in gone] + back, top, end)
+    cmds += more
+    want = policy
+    if drop_mode in ("auto", "always"):
+        want = policy if policy in ("DROP", "REJECT") else "DROP"
+    elif mem.get("set_policy"):
+        want = mem["was_policy"]
+    if want != policy:
+        cmds.append("ufw default %s incoming" % {"DROP": "deny", "REJECT": "reject", "ACCEPT": "allow"}[want])
+    if not enabled:
+        cmds.append("ufw --force enable")
+    try:
+        ufw_run(cmds)
+        now = [r for r in ufw_rules() if ufw_managed(r)]
+        if len(now) != len(top + end) or not all(ufw_same(a, b) for a, b in zip(now, top + end)):
+            raise RuntimeError("ufw did not take every rule:\n" + "\n".join(ufw_text(r) for r in now))
+    except Exception:
+        ufw_restore(files, enabled)
+        raise
+    mem["set_policy"] = want != mem["was_policy"]
+    mem["replaced"] = [r for r in mem.get("replaced", []) if ufw_match(r) in wanted] + taken
+
+
+def ufw_release(mem):
+    """Give ufw back as it was: our rules out, replaced rules back, its default policy and on / off as before."""
+    if not mem.get("taken") or not which("ufw"):
+        return
+    cmds = ["ufw %sdelete %s" % ("route " if r["route"] else "", ufw_words(r, comment=False))
+            for r in ufw_rules() if ufw_managed(r)] + [ufw_text(r) for r in mem.get("replaced", [])]
+    if mem.get("set_policy"):
+        cmds.append("ufw default %s incoming" % {"DROP": "deny", "REJECT": "reject"}.get(mem["was_policy"], "allow"))
+    if not mem.get("was_enabled"):
+        cmds.insert(0, "ufw --force disable")
+    ufw_run(cmds)
+    mem.clear()
+
+
+# ufw does not put its jumps back while its (emptied) chains still exist, so they are deleted between off and on
+UFW_REBUILD = """ufw --force disable
+for t in filter nat mangle raw; do
+  c=$(iptables -t $t -S 2>/dev/null | awk '$1 == "-N" && $2 ~ /^ufw-/ {print $2}')
+  for x in $c; do iptables -t $t -F $x; done
+  for x in $c; do iptables -t $t -X $x; done
+done
+ufw --force enable
+"""
+
+
+def ufw_hooked(raw):
+    return "-A INPUT -j ufw-before-input" in raw
+
+
+# ---- one entry for all three
+def desired_backend(desired):
+    b = (desired or {}).get("backend") or "iptables"
+    if b not in BACKENDS:
+        raise ValueError("unknown firewall type %r" % b)
+    return b
+
+
+def put_firewall(state, desired):
+    """Bring the host's firewall to the desired state with the program the portal chose. When that program changed,
+    the new rules are in place before the old ones are taken away."""
+    backend, chains = desired_backend(desired), validate_desired(desired)
+    used = state.setdefault("fw_used", ["iptables"])
+    if backend not in used:
+        used.append(backend)
+    mode = (desired.get("baseline") or {}).get("drop_mode", "off")
+
+    def put():
+        if backend == "nftables":
+            nft_apply(validate_desired(desired))
+        elif backend == "ufw":
+            ufw_apply(validate_desired(desired), mode, state.setdefault("ufw", {}))
+        else:
+            geo_ensure(geo_codes(desired))
+            apply_chains(validate_desired(desired))
+    put()
+    FW["backend"] = state["backend"] = backend
+    if len(used) > 1:
+        if backend != "iptables" and "iptables" in used:
+            if list_managed_chains(iptables_save()):
+                apply_chains([])
+            geo_cleanup(set())
+        if backend != "nftables" and "nftables" in used:
+            nft_release()
+        if backend != "ufw" and "ufw" in used:
+            ufw_release(state.setdefault("ufw", {}))
+        state["fw_used"] = [backend]
+        if mode == "auto":   # 'auto' looked at a DROP of the old firewall that is gone now
+            put()
+    return chains
+
+
+def fw_detect():
+    """What this host has, and which firewall type fits it: a hint on the portal's host page, never acted on."""
+    have_nft, have_ufw = which("nft"), which("ufw")
+    ufw_on = bool(have_ufw) and ufw_config()[0]
+    native = []
+    if have_nft:
+        native = ["%s %s" % (f, t) for f, t, chains in nft_parse(nft_list())
+                  if not nft_is_ours(f, t) and not nft_is_iptables(chains) and any(c["rules"] for c in chains.values())
+                  and not re.match(r"^(docker|kube|cni|f2b|libvirt|netavark|firewalld)", t)]
+    nft_on = bool(have_nft) and _out(["systemctl", "is-active", "nftables"])[1].strip() == "active"
+    if ufw_on:
+        hint, why = "ufw", "ufw is active on this host"
+    elif native:
+        hint, why = "nftables", "this host has its own nftables rules (%s)" % ", ".join(native[:3])
+    elif nft_on:
+        hint, why = "nftables", "the nftables service is active on this host"
+    else:
+        hint, why = "iptables", "neither ufw nor its own nftables rules are in use"
+    ver = lambda c: (re.search(r"v?(\d[\d.]*)", _out(c)[1]) or [None, "?"])[1]  # noqa: E731
+    return {"iptables": bool(which("iptables")), "nftables": ver(["nft", "--version"]) if have_nft else "",
+            "ufw": ("active" if ufw_on else "inactive") if have_ufw else "", "suggest": hint, "why": why[:200],
+            "firewalld": _out(["systemctl", "is-active", "firewalld"])[1].strip() == "active"}
+
+
+def fw_conflicts():
+    """Other firewalls on this host that drop incoming traffic whatever Baak Songjom accepts."""
+    if FW["backend"] == "nftables":
+        return nft_foreign_drops()
+    if not which("nft"):
+        return []
+    return nft_drops([t for t in nft_parse(nft_list()) if not nft_is_iptables(t[2])], False)
+
+
+def fw_inspect(settings):
+    """inspect() for a host on nftables or ufw: the same facts, from that firewall."""
+    try:
+        ignore = re.compile(settings.get("ignore_chain_regex") or r"^$")
+    except re.error:
+        ignore = None
+    try:
+        ipt_raw = iptables_save()
+        version, _ = iptables_version()
+    except (OSError, RuntimeError):
+        ipt_raw, version = "", "?"
+    ipt_tables = parse(ipt_raw)
+    ipt_rules = sum(len(t["rules"]) for t in ipt_tables.values())
+    filt = ipt_tables.get("filter", {"policies": {}, "rules": []})
+    if FW["backend"] == "ufw":
+        enabled, policy = ufw_config()
+        rules = ufw_rules()
+        managed = "\n".join(ufw_text(r) for r in rules if ufw_managed(r))
+        text = "\n".join(ufw_text(r) for r in rules)
+        head = "# ufw %s, default incoming: %s" % ("active" if enabled else "INACTIVE", policy)
+        pol, chain = filt["policies"].get("INPUT", "ACCEPT"), input_drop_chain(filt)
+        norm = head + "\n" + text + "\n" + normalize(ipt_raw, ignore)
+        return {"raw": "# backend: ufw\n%s\n%s\n\n%s" % (head, text, ipt_raw), "norm": norm, "ruleset_hash": sha(norm),
+                "managed": managed, "managed_hash": sha(head + "\n" + managed), "has_input_drop": pol == "DROP" or chain is not None,
+                "drop_chain": "ufw default policy" if pol == "DROP" else chain, "input_policy": pol,
+                "input_rules": sum(1 for r in rules if r["dir"] == "in" and not r["route"]), "total_rules": len(rules),
+                "flushed": not enabled, "iptables_version": version, "backend": "ufw", "ufw_broken": enabled and not ufw_hooked(ipt_raw)}
+    text = nft_list()
+    tables = nft_parse(text)
+    native = [t for t in tables if not nft_is_iptables(t[2]) or nft_is_ours(*t[:2])]
+    lines, managed = [], []
+    for fam, table, chains in native:
+        for name, c in chains.items():
+            if ignore is not None and (ignore.match(name) or ignore.match(table)):
+                continue
+            block = ["%s %s %s: %s" % (fam, table, name, x) for x in ([c["head"]] if c["head"] else []) + c["rules"]]
+            lines += block or ["%s %s %s:" % (fam, table, name)]
+            if nft_is_ours(fam, table):
+                managed += block
+    norm = "\n".join(lines) + "\n" + normalize(ipt_raw, ignore)
+    ours, foreign = nft_drops(native, True), nft_drops(native, False) + legacy_drop()
+    total = sum(len(c["rules"]) for t in native for c in t[2].values()) + ipt_rules
+    own_input = next((t[2]["INPUT"]["rules"] for t in tables if nft_is_ours(*t[:2]) and "INPUT" in t[2]
+                      and t[1] == NFT_TABLES["filter"]), [])
+    return {"raw": "# backend: nftables\n" + text + (("\n" + ipt_raw) if ipt_rules else ""), "norm": norm, "ruleset_hash": sha(norm),
+            "managed": "\n".join(managed), "managed_hash": sha("\n".join(managed)), "has_input_drop": bool(ours or foreign),
+            "drop_chain": BASE_END if ours else (foreign[0] if foreign else None), "input_policy": "ACCEPT",
+            "input_rules": len(own_input), "total_rules": total, "flushed": total == 0, "iptables_version": version,
+            "backend": "nftables", "conflicts": foreign}
+
+
+def fw_listing():
+    """The readable view with packet counters (want_listing) for nftables / ufw."""
+    if FW["backend"] == "ufw":
+        return "# ufw status numbered\n%s\n\n%s" % (_out(["ufw", "status", "numbered"])[1].strip(), iptables_listing())
+    out, skip = [], False
+    for line in _out(["nft", "list", "ruleset"], timeout=60)[1].splitlines():
+        if not skip and re.match(r"^\s+elements = \{", line):   # country lists: thousands of lines
+            out.append("\t\telements = { ... }")
+            skip = "}" not in line
+        elif skip:
+            skip = "}" not in line
+        else:
+            out.append(line)
+    return "# nft list ruleset\n" + "\n".join(out)
+
+
 # ------------------------------------------------------- who changed it?
 def setup_audit():
     """Ask auditd to record who (login uid, even after sudo/su) runs iptables/systemctl.
@@ -1722,6 +2445,8 @@ class Agent:
         self.state.setdefault("revision", 0)
         self.state.setdefault("events", [])
         self.settings = dict(DEFAULT_SETTINGS, **self.state.get("settings", {}))
+        FW["backend"] = self.state.get("backend") or "iptables"   # 1.24.0
+        self.detected, self.detected_at = {}, 0.0
         self.ruleset_dirty = True
         self.synced = False
         self.last_check = time.time()
@@ -1812,6 +2537,10 @@ class Agent:
         return st
 
     def save_last_good(self, st):
+        if FW["backend"] != "iptables":   # the desired state is what gets restored there (restore_backend)
+            self.state["last_good_at"] = now_iso() if self.state.get("last_good_hash") != st["ruleset_hash"] else self.state.get("last_good_at")
+            self.state["last_good_hash"] = st["ruleset_hash"]
+            return
         if self.state.get("last_good_hash") != st["ruleset_hash"]:
             write_file(LAST_GOOD, st["raw"])
             self.state["last_good_hash"] = st["ruleset_hash"]
@@ -2013,8 +2742,8 @@ class Agent:
             return
         self.state["raw_refused"] = now
         if now:
-            self.event("raw_rule_refused", "warning", "%d raw rule(s) refused by iptables on this host and left out: %s"
-                       % (len(now), "; ".join("%s: %s" % (c, err) for c, _, err in now)[:350]),
+            self.event("raw_rule_refused", "warning", "%d raw rule(s) refused by %s on this host and left out: %s"
+                       % (len(now), FW["backend"], "; ".join("%s: %s" % (c, err) for c, _, err in now)[:350]),
                        "\n\n".join("%s\n  %s\n  error: %s" % (c, rule, err) for c, rule, err in now)
                        + "\n\nEvery other rule is in place.")
         else:
@@ -2022,13 +2751,13 @@ class Agent:
 
     # ---- apply
     def apply(self, desired, revision, reason="portal"):
-        chains = validate_desired(desired)
-        snapshot = iptables_save()
+        old, new = FW["backend"], desired_backend(desired)
+        snapshot = iptables_save() if "iptables" in (old, new) else ""
         try:
-            geo_ensure(geo_codes(desired))
-            apply_chains(chains)
+            chains = put_firewall(self.state, desired)
         except Exception as exc:
-            run(["iptables-restore"], data=snapshot, check=False)
+            if snapshot and old == "iptables":
+                run(["iptables-restore"], data=snapshot, check=False)   # nft and ufw undo their own part
             self.event("apply_failed", "critical", "Applying revision %s failed and was rolled back" % revision,
                        str(exc))
             raise
@@ -2036,7 +2765,12 @@ class Agent:
         self.state["desired"] = desired
         self.state["revision"] = revision
         self.state.pop("failed_revision", None)
-        geo_cleanup(set(geo_codes(desired)))
+        if new == "iptables":
+            geo_cleanup(set(geo_codes(desired)))
+        if old != new:   # the country lists must be loaded into the new firewall's sets
+            self.geo_loaded, self.detected_at = {}, 0.0
+            self.event("backend_changed", "info", "Firewall type changed from %s to %s" % (old, new),
+                       "The managed rules are now in %s; the ones in %s were removed." % (new, old))
         st = self.baseline()
         if st["has_input_drop"]:
             self.save_last_good(st)
@@ -2067,6 +2801,16 @@ class Agent:
                 self.apply(desired, self.state["revision"], reason="portal-ip")
         st = inspect(self.settings)
         now = time.time()
+        if st.get("ufw_broken"):
+            # someone flushed iptables under ufw: its INPUT policy is still DROP, so nothing gets in or answers the
+            # agent any more. Waiting for the grace period would only keep the host cut off.
+            who, whod = self.actor()
+            rc, out = outside(UFW_REBUILD)
+            self.event("flushed", "critical", "The iptables rules behind ufw were flushed; ufw was started again at once"
+                       if rc == 0 else "The iptables rules behind ufw were flushed and ufw could not be started again",
+                       whod + "\n\n" + out[-2000:], who)
+            st = inspect(self.settings)
+        self.watch_conflicts(st)
         # 1) Managed chains changed by someone else?
         if self.state.get("applied_hash") and st["managed_hash"] != self.state["applied_hash"]:
             if not self.state.get("managed_drift"):
@@ -2074,7 +2818,7 @@ class Agent:
                 who, whod = self.actor()
                 self.event("managed_tampered", "critical",
                            "Baak Songjom chains were modified or removed outside the portal",
-                           whod + "\n\nCurrent managed rules:\n" + (managed_lines(st["raw"]) or "(none)"), who)
+                           whod + "\n\nCurrent managed rules:\n" + (st["managed"] or "(none)"), who)
             if self.settings.get("enforce_managed") and self.state.get("desired") is not None:
                 self.apply(self.state["desired"], self.state["revision"], reason="enforce")
                 self.event("managed_enforced", "warning", "Managed chains re-applied automatically")
@@ -2094,10 +2838,11 @@ class Agent:
                                                   "before", "after", lineterm="", n=0))
             who, whod = self.actor()
             if st["flushed"]:
-                self.event("flushed", "critical", "iptables was flushed / disabled (no rules, all policies ACCEPT)",
+                self.event("flushed", "critical", "%s was flushed / disabled (%s)" % (
+                    FW["backend"], "ufw is off" if FW["backend"] == "ufw" else "no rules, all policies ACCEPT"),
                            whod + "\n\n" + diff[:20000], who)
             else:
-                self.event("ruleset_changed", "warning", "iptables rules were changed outside the portal",
+                self.event("ruleset_changed", "warning", "%s rules were changed outside the portal" % FW["backend"],
                            whod + "\n\n" + diff[:20000], who)
             self.state["ruleset_hash"] = st["ruleset_hash"]
             write_file(LAST_SEEN, st["norm"])
@@ -2126,12 +2871,48 @@ class Agent:
                 self.save_last_good(st)
         return st
 
+    def watch_conflicts(self, st):
+        """1.24.0: another firewall on an nftables host that drops what the policies accept (told once per change)."""
+        now = st.get("conflicts") or []
+        before = self.state.get("fw_conflicts") or []
+        if now == before:
+            return
+        self.state["fw_conflicts"] = now
+        if now:
+            self.event("fw_conflict", "warning", "Another firewall on this host also drops incoming traffic: " + ", ".join(now)[:350],
+                       "In nftables a packet must be accepted by every table. What the policies accept is still dropped by: "
+                       + ", ".join(now) + ".\nSwitch that firewall off, or accept the same traffic there.")
+        else:
+            self.event("fw_conflict_gone", "info", "No other firewall on this host drops incoming traffic any more")
+
+    def restore_backend(self):
+        """auto_restore() for nftables / ufw: put the managed rules back (other tables and rules are not touched)."""
+        mins = self.settings["drop_grace_seconds"] // 60
+        try:
+            put_firewall(self.state, self.state["desired"])
+            st = self.baseline()
+        except Exception as exc:  # noqa: BLE001
+            self.state["no_drop_since"] = time.time()
+            self.event("auto_restore_failed", "critical", "Auto-restore failed", str(exc))
+            return
+        if st["has_input_drop"]:
+            self.state["no_drop_since"] = None
+            self.event("auto_restored", "critical", "INPUT had no DROP for %d min: put the managed %s rules back" % (mins, FW["backend"]))
+        else:
+            self.state["no_drop_since"] = time.time()
+            if not self.state.get("no_good_reported"):
+                self.state["no_good_reported"] = True
+                self.event("restore_unavailable", "critical", "INPUT has no DROP beyond the grace period and the portal's default "
+                           "DROP is off for this host")
+
     def auto_restore(self):
+        if FW["backend"] != "iptables" and self.state.get("desired") is not None:
+            return self.restore_backend()
         if not os.path.isfile(LAST_GOOD):
             base = ((self.state.get("desired") or {}).get("baseline") or {})
             if base.get("drop_mode") in ("auto", "always"):
                 try:
-                    apply_chains(validate_desired(self.state["desired"]))
+                    put_firewall(self.state, self.state["desired"])
                     st = self.baseline()
                     self.state["no_drop_since"] = None if st["has_input_drop"] else time.time()
                     self.event("baseline_drop_added", "critical",
@@ -2150,7 +2931,7 @@ class Agent:
         try:
             restore_filter_table(snapshot)
             if self.state.get("desired") is not None:
-                apply_chains(validate_desired(self.state["desired"]))
+                put_firewall(self.state, self.state["desired"])
             st = self.baseline()
             self.state["no_drop_since"] = None if st["has_input_drop"] else time.time()
             self.event("auto_restored", "critical",
@@ -2161,7 +2942,14 @@ class Agent:
             self.event("auto_restore_failed", "critical", "Auto-restore failed", str(exc))
 
     def status_payload(self, st):
+        if time.time() - self.detected_at > 60:
+            self.detected_at = time.time()
+            try:
+                self.detected = dict(fw_detect(), conflicts=fw_conflicts())
+            except Exception as exc:  # noqa: BLE001 - only a hint
+                log.warning("firewall detection failed: %s", exc)
         return {
+            "firewall": FW["backend"], "fw": self.detected,
             "has_input_drop": st["has_input_drop"], "drop_chain": st.get("drop_chain"),
             "input_policy": st["input_policy"],
             "input_rules": st["input_rules"], "total_rules": st["total_rules"],
@@ -2234,7 +3022,7 @@ class Agent:
         listing = self.listing_due
         if listing:
             try:
-                payload["listing"] = iptables_listing()
+                payload["listing"] = iptables_listing() if FW["backend"] == "iptables" else fw_listing()
             except (OSError, subprocess.SubprocessError) as exc:
                 payload["listing"] = "# could not run iptables -nvL: %s" % exc
         diag = list(self.diag_due)
@@ -2309,7 +3097,8 @@ class Agent:
                 continue
             try:
                 data = self.post("/api/agent/geo", {"cc": cc}, timeout=120)
-                geo_ensure([cc])
+                if FW["backend"] == "iptables":
+                    geo_ensure([cc])
                 geo_load(cc, data.get("cidrs") or [])
                 self.geo_loaded[cc] = digest
                 log.info("GeoIP list %s loaded (%d networks)", cc, len(data.get("cidrs") or []))
@@ -2344,8 +3133,7 @@ class Agent:
         if self.state.get("desired") is not None:
             # e.g. after reboot the chains are gone: rebuild them before monitoring
             try:
-                geo_ensure(geo_codes(self.state["desired"]))   # empty after a reboot; filled at the next sync
-                apply_chains(validate_desired(self.state["desired"]))
+                put_firewall(self.state, self.state["desired"])   # country sets are filled at the next sync
                 self.report_raw()
             except Exception as exc:  # noqa: BLE001
                 self.event("apply_failed", "critical", "Re-applying cached rules at startup failed", str(exc))
@@ -2384,7 +3172,7 @@ class Agent:
         else:
             who, whod = who_changed(time.time() - 120)
             self.event("agent_stopped", "critical",
-                       "Agent service was stopped (signal %s): iptables is no longer watched" % signum, whod, who)
+                       "Agent service was stopped (signal %s): %s is no longer watched" % (signum, FW["backend"]), whod, who)
         try:
             st = inspect(self.settings)
             self.sync(st, timeout=8)
@@ -2483,9 +3271,11 @@ def main():
     if args.cmd == "enroll":
         cmd_enroll(args)
     elif args.cmd == "status":
+        FW["backend"] = read_json(STATE_FILE, {}).get("backend") or "iptables"
         st = inspect(DEFAULT_SETTINGS)
-        st.pop("raw")
-        st.pop("norm")
+        for k in ("raw", "norm", "managed"):
+            st.pop(k)
+        st["detected"] = fw_detect()
         st["state"] = {k: v for k, v in read_json(STATE_FILE, {}).items() if k not in ("events", "desired")}
         print(json.dumps(st, indent=2, default=str))
     elif args.cmd == "security":

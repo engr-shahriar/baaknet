@@ -238,8 +238,15 @@ def raw_values(parsed: dict, rule_date: dt.date, reference: str) -> dict:
             "reference": clean_reference(reference), "target": "RAW", "raw": parsed["raw"]}
 
 
-def validate_rule(form: dict) -> dict:
+def validate_rule(form: dict, backend: str = "iptables") -> dict:
+    """backend (3.62.0) = the policy's firewall type: ufw cannot hold every rule, raw rules are typed in its own words."""
+    from .fwbackend import parse_nft, unsupported
+    if (form.get("raw") or "").strip() and backend == "nftables":
+        return raw_values(parse_nft(form["raw"], form.get("table_name") or "filter", form.get("chain") or ""),
+                          _rule_date(form), form.get("reference", ""))
     if (form.get("raw") or "").strip():   # 3.48.0 (CSV import, restore): a raw iptables rule
+        if backend == "ufw":
+            raise RuleError(unsupported("ufw", "filter", "", {"raw": form["raw"]}))
         from .rawrule import parse
         return raw_values(parse(form["raw"], form.get("table_name") or "filter", form.get("chain") or ""),
                           _rule_date(form), form.get("reference", ""))
@@ -270,6 +277,9 @@ def validate_rule(form: dict) -> dict:
     rule_date = _rule_date(form)
     src_geo = norm_geo(form.get("src_geo", ""))
     target = norm_target(form.get("target", ""), table, chain)
+    why = unsupported(backend, table, chain, {"protocol": proto, "src_geo": src_geo, "target": target})
+    if why:
+        raise RuleError(why)
     if src_geo and chain not in IN_CHAINS:
         raise RuleError(f"Source countries need a chain that sees incoming traffic (INPUT, FORWARD, PREROUTING), not {chain}.")
     return {"table_name": table, "chain": chain, "protocol": proto, "src": src, "dst": dst, "src_geo": src_geo,
@@ -287,11 +297,12 @@ def rule_comment(rule) -> str:
 
 
 def profile_snapshot(profile) -> list[dict]:
+    raw_key = "raw_nft" if getattr(profile, "backend", "") == "nftables" else "raw"   # 3.62.0
     return [{
         "table": r.table_name, "chain": r.chain, "protocol": r.protocol, "src": r.src, "dst": r.dst,
         "sport": r.sport, "dport": r.dport, "in_iface": r.in_iface or "", "out_iface": r.out_iface or "",
         "src_geo": r.src_geo or "", "comment": rule_comment(r), "target": r.target or "ACCEPT",
-        **({"raw": r.raw} if r.raw else {}),
+        **({raw_key: r.raw} if r.raw else {}),
     } for r in profile.rules]
 
 
@@ -302,13 +313,15 @@ def _any(ip: str) -> str:
 
 def build_desired(host) -> dict:
     """Desired managed chains for a host, in apply order (first profile = first jump)."""
+    from .fwbackend import effective, of_policy
     chains: list[dict] = []
+    backend = effective(host)   # 3.62.0: only the policies made for the host's firewall type
     iface_ok = agent_supports_iface(host)
     geo_ok = agent_supports_geo(host)
     target_ok = agent_supports_target(host)
     raw_ok = agent_supports_raw(host)
     for hp in sorted(host.assignments, key=lambda a: (a.position, a.id)):
-        if not hp.active:  # disabled on this host or disabled everywhere: its chains are removed
+        if not hp.active or of_policy(hp.profile) != backend:  # disabled on this host or everywhere: its chains are removed
             continue
         rules = json.loads(hp.snapshot_json or "[]")
         groups: dict[tuple[str, str], list[dict]] = {}
@@ -331,15 +344,17 @@ def build_desired(host) -> dict:
                                 for k in ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "comment")},
                                **({"src_geo": r["src_geo"]} if r.get("src_geo") else {}),
                                **({"raw": r["raw"]} if r.get("raw") else {}),
+                               **({"raw_nft": r["raw_nft"]} if r.get("raw_nft") else {}),
                                **({"target": r["target"]} if (r.get("target") or "ACCEPT") != "ACCEPT" else {}))
                           for r in rs if (iface_ok or not (r.get("in_iface") or r.get("out_iface")))
                           and (geo_ok or not r.get("src_geo"))],
             })
-    return {"chains": chains, "baseline": {
+    # "backend" is left out for iptables: the desired state (and the hash of open change requests) stays as it was
+    return {**({"backend": backend} if backend != "iptables" else {}), "chains": chains, "baseline": {
         "drop_mode": host.baseline_drop or "off", "established": bool(host.base_established),
         "loopback": bool(host.base_loopback), "icmp": bool(host.base_icmp),
         "top": bool(getattr(host, "base_top", True)),   # 3.23.1: False = no BR_BASE_TOP_IN (agent 1.18.0+)
-        **_base_rules(host),                            # 3.23.2: rule order + custom rules (agent 1.19.0+)
+        **_base_rules(host, backend=backend),           # 3.23.2: rule order + custom rules (agent 1.19.0+)
         "docker": _docker(host),                        # 3.25.0: BR_BASE_DOCKER (agent 1.21.0+, older ignore it)
         "allow_portal": True}}
 
@@ -350,13 +365,15 @@ def _docker(host) -> dict:
         ports = parse_open_ports(getattr(host, "base_docker_open", "") or "")
     except Exception:  # noqa: BLE001 - stored text was validated on save
         ports = []
-    return {"on": bool(getattr(host, "base_docker", False)), "open": ports}
+    from .fwbackend import effective
+    return {"on": bool(getattr(host, "base_docker", False)) and effective(host) != "ufw", "open": ports}
 
 
-def _base_rules(host, data: dict | None = None) -> dict:
+def _base_rules(host, data: dict | None = None, backend: str = "") -> dict:
     """data: baseline rules already loaded (3.30.0: a held host's approved baseline with new global rules)."""
     from .baseline import for_agent, load
-    d = for_agent(data if data is not None else load(host))
+    from .fwbackend import base_filter, effective
+    d = base_filter(for_agent(data if data is not None else load(host)), backend or effective(host))
     if not agent_supports_target(host):   # agent 1.19.0 knows ACCEPT / DROP / REJECT only and no out_rules
         d = {k: [r for r in v if r.get("target", "ACCEPT") != "RETURN"] for k, v in d.items() if k != "out_rules"}
     if not agent_supports_raw(host):   # 3.48.0
@@ -364,10 +381,12 @@ def _base_rules(host, data: dict | None = None) -> dict:
     return d  # the agent must always be able to reach the portal
 
 
-def ssh_allowed(host) -> bool:
-    """True if some applied profile accepts tcp/22 in filter/INPUT (lockout guard)."""
+def ssh_allowed(host, backend: str = "") -> bool:
+    """True if some applied profile accepts tcp/22 in filter/INPUT (lockout guard). backend: as if the host ran it."""
+    from .fwbackend import effective, of_policy
+    backend = backend or effective(host)
     for hp in host.assignments:
-        if not hp.active:
+        if not hp.active or of_policy(hp.profile) != backend:
             continue
         for r in json.loads(hp.snapshot_json or "[]"):
             if r.get("src_geo") or (r.get("target") or "ACCEPT") != "ACCEPT":
@@ -385,7 +404,11 @@ def ssh_allowed(host) -> bool:
 def preview_commands(host) -> list[str]:
     """Human readable iptables commands equivalent to the desired state (for the UI)."""
     out = []
-    for c in build_desired(host)["chains"]:
+    desired = build_desired(host)
+    if desired.get("backend"):   # 3.62.0: nft / ufw commands
+        from .fwbackend import preview
+        return preview(host, desired)
+    for c in desired["chains"]:
         t, n = c["table"], c["name"]
         out.append(f"iptables -t {t} -N {n}  # policy: {c['profile']}")
         for r in geo_expand(c["rules"]):
@@ -505,14 +528,17 @@ def _parse_save(text: str) -> tuple[list[str], dict]:
 
 def expected_save(host, desired: dict | None = None) -> str:
     """The host's iptables-save as it should look once `desired` is applied: the last ruleset the agent
-    reported, with every Baak Songjom chain and jump replaced by the desired ones. An approximation of
+    reported, with every IlmAIS Fortify chain and jump replaced by the desired ones. An approximation of
     what the agent does (same placement rules), used for approval emails and the approval page."""
     desired = desired if desired is not None else build_desired(host)
+    if desired.get("backend"):   # 3.62.0
+        from .fwbackend import expected
+        return expected(host, desired)
     order, tables = _parse_save(host.last_ruleset or "")
     head = ["# Expected iptables-save for %s after the change (based on the ruleset the agent last reported)"
             % host.name]
     if not order:
-        head.append("# The agent has not reported a ruleset yet: only the Baak Songjom part is shown.")
+        head.append("# The agent has not reported a ruleset yet: only the IlmAIS Fortify part is shown.")
     portal_top = [l for l in tables.get("filter", {}).get("rules", [])
                   if (l.startswith(f"-A {BASE_TOP} ") or l.startswith(f"-A {BASE_END} "))
                   and ("Baak SHOILI portal" in l or "Baak SAL portal" in l)]
@@ -650,8 +676,11 @@ BUILTIN_ORDER = ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"]
 
 
 def managed_lines(save_text: str) -> list[str]:
-    """Only the Baak Songjom part of an iptables-save (BR_* chains, their rules, the jumps into them), in a
+    """Only the IlmAIS Fortify part of an iptables-save (BR_* chains, their rules, the jumps into them), in a
     stable order (tables, chain names; rule order inside a chain kept) so a diff shows only real changes."""
+    from .fwbackend import is_native, managed_lines as native_lines
+    if is_native(save_text):   # 3.62.0: reported by an agent on nftables / ufw
+        return native_lines(save_text)
     decl, rules, table = [], [], ""
     for line in (save_text or "").splitlines():
         line = line.rstrip()

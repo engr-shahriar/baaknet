@@ -21,6 +21,7 @@
   <div class="col-md-3"><label class="form-label small">Existing names</label><select name="mode" class="form-select form-select-sm"><option value="add">Skip (add new only)</option><option value="update">Update them</option></select></div>
   <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="dry_run" id="dry" checked><label class="form-check-label small" for="dry">Dry run</label></div></div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100">Import</button></div>
+  {% if 'ruddho' in config.modules and 'ruddho.hosts.manage' in perms %}<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="also_other" id="csvOther"><label class="form-check-label small" for="csvOther">Also add the new hosts to IlmAIS Fortify (waiting for their agent), unless it has the same IP or name</label></div></div>{% endif %}
   <div class="col-12 form-text">Hosts columns: <code>name, address, protocol, ssh_port, rdp_port, vnc_port, winbox_port, telnet_port, rdp_security, description, groups</code> (groups separated by <code>;</code>). Groups columns: <code>name, description, hosts</code>. Export first to get a template. No passwords are ever exported or imported.</div>
 </form></div></div>
 <div class="collapse {% if not hosts or prefill %}show{% endif %} mb-3" id="addHost"><div class="card card-body">

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SHOILI - server installer
-#  Module 1: Baak Songjom (centralized iptables manager)
+#  ilmGRID - server installer
+#  Module 1: IlmAIS Fortify (centralized iptables manager)
 #
 #  * Detects the OS (Debian / Ubuntu / Linux Mint / Pop!_OS ... and RHEL / Rocky /
 #    Alma / CentOS Stream / Fedora)
@@ -65,7 +65,7 @@ CHOOSE_MODULES=0     # --choose-modules: accepted for old scripts; the module qu
 
 usage() {
 cat <<EOF
-Baak SHOILI installer
+ilmGRID installer
 
   sudo ./install.sh [options]
 
@@ -82,13 +82,13 @@ Baak SHOILI installer
   --smtp-host H --smtp-port P --smtp-user U --smtp-password P --smtp-from F --smtp-tls starttls|ssl|none
   --modules WHICH          all | none | one or more of ruddho,sutra,boraddo,shutro to install (no question; with -y: all).
                            Installed modules are switched on / off in the portal: Settings -> Modules.
-                           The WinBox gateway is never asked: it comes with Baakkalap and is switched in the portal
-                             ruddho  = Baak Songjom  (Securing Remote Host, iptables manager)
-                             sutra   = Baakkalap    (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
-                             boraddo = Baak Boraddo (Search, Book, Allot: number pool booking)
-                             shutro = Baak Shutro (Agile Task, Ticket & Workflow Tracker)
+                           The WinBox gateway is never asked: it comes with IlmAIS AccessHub and is switched in the portal
+                             ruddho  = IlmAIS Fortify   (Securing Remote Host, iptables manager)
+                             sutra   = IlmAIS AccessHub (Accessing Remote Host, SSH / RDP / VNC / WinBox in the browser)
+                             boraddo = IlmAIS TelcoCore (Search, Book, Allot: number pool booking)
+                             shutro  = IlmAIS TeamFlow  (Agile Task, Ticket & Workflow Tracker)
                              none    = Administration only. Administration is always installed.
-  --winbox yes|no          Baakkalap: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
+  --winbox yes|no          IlmAIS AccessHub: WinBox gateway for MikroTik routers (downloads WinBox from mikrotik.com)
   --skip-firewall          Do not open the port in ufw / firewalld
   -y, --yes                Non-interactive (use flags / defaults, no questions)
   -h, --help               This help
@@ -150,11 +150,11 @@ rand() { head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c "${1:-48}
 
 echo -e "${C_B}"
 cat <<'BANNER'
-  ____              _       ____   _   _   ___   ___  _      ___  
- | __ )  __ _  __ _| | __  / ___| | | | | / _ \ |_ _|| |    |_ _|    Baak SHOILI - System Hardening, Orchestration,
- |  _ \ / _` |/ _` | |/ /  \___ \ | |_| || | | | | | | |     | |     Inventory & Lifecycle Integration
- | |_) | (_| | (_| |   <    ___) ||  _  || |_| | | | | |___  | |     Modules: Baak Songjom | Baakkalap | Baak Boraddo | Baak Shutro
- |____/ \__,_|\__,_|_|\_\  |____/ |_| |_| \___/ |___||_____||___|    A Project of BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)
+  _ _            ____ ____  ___ ____
+ (_) |_ __ ___  / ___|  _ \|_ _|  _ \     ilmGRID - System Hardening, Orchestration,
+ | | | '_ ` _ \| |  _| |_) || || | | |    Inventory & Lifecycle Integration
+ | | | | | | | | |_| |  _ < | || |_| |    Modules: IlmAIS Fortify | IlmAIS AccessHub | IlmAIS TelcoCore | IlmAIS TeamFlow
+ |_|_|_| |_| |_|\____|_| \_\___|____/     A Project of BUSINESS ADVANCED AUTOMATION KEYHOLDERS (BAAK)
 BANNER
 echo -e "${C_0}"
 echo "Started : $(date -Is)"
@@ -340,22 +340,22 @@ normalize_modules() {  # "all" / "1,3" / "ruddho boraddo" ... -> "ruddho,sutra,b
   esac
   for t in $v; do
     case "$t" in
-      1|ruddho|baakruddho|module1) r=1;;
-      2|sutra|baakkalap|kalap|baaksutra|module2) s=1;;
-      3|boraddo|baakboraddo|module3) b=1;;
-      4|shutro|baakshutro|tasks|module4) t4=1;;
+      1|ruddho|fortify|songjom|baakruddho|module1) r=1;;
+      2|sutra|accesshub|baakkalap|kalap|baaksutra|module2) s=1;;
+      3|boraddo|telcocore|baakboraddo|module3) b=1;;
+      4|shutro|teamflow|baakshutro|tasks|module4) t4=1;;
       *) bad=1;;
     esac
   done
   [ -n "$bad" ] && { echo "?"; return; }
   echo "${r:+ruddho,}${s:+sutra,}${b:+boraddo,}${t4:+shutro,}" | sed 's/,$//'
 }
-modules_label() {  # "ruddho,boraddo" -> "Baak Songjom + Baak Boraddo"
+modules_label() {  # "ruddho,boraddo" -> "IlmAIS Fortify + IlmAIS TelcoCore"
   local out=""
-  case ",$1," in *,ruddho,*) out="Baak Songjom";; esac
-  case ",$1," in *,sutra,*) out="${out:+$out + }Baakkalap";; esac
-  case ",$1," in *,boraddo,*) out="${out:+$out + }Baak Boraddo";; esac
-  case ",$1," in *,shutro,*) out="${out:+$out + }Baak Shutro";; esac
+  case ",$1," in *,ruddho,*) out="IlmAIS Fortify";; esac
+  case ",$1," in *,sutra,*) out="${out:+$out + }IlmAIS AccessHub";; esac
+  case ",$1," in *,boraddo,*) out="${out:+$out + }IlmAIS TelcoCore";; esac
+  case ",$1," in *,shutro,*) out="${out:+$out + }IlmAIS TeamFlow";; esac
   echo "${out:-none}"
 }
 modules_numbers() {  # "ruddho,boraddo" -> "1,3" (default answer of the question)
@@ -384,10 +384,10 @@ elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
   ok "all modules installed; switch them on or off in the portal: Administration -> Settings -> Modules"
 else
   echo "  Which modules should this server run? Administration (users, roles, settings, backup, audit) is always installed."
-  echo "    1) Baak Songjom   - Securing Remote Host (centralized iptables manager with agents)"
-  echo "    2) Baakkalap     - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
-  echo "    3) Baak Boraddo  - Search, Book, Allot (number pool booking with approval)"
-  echo "    4) Baak Shutro   - Agile Task, Ticket & Workflow Tracker (tasks, updates, reminders, Eisenhower matrix)"
+  echo "    1) IlmAIS Fortify   - Securing Remote Host (centralized iptables manager with agents)"
+  echo "    2) IlmAIS AccessHub - Accessing Remote Host (SSH / RDP / VNC / WinBox in the browser, session logs)"
+  echo "    3) IlmAIS TelcoCore - Search, Book, Allot (number pool booking with approval)"
+  echo "    4) IlmAIS TeamFlow  - Agile Task, Ticket & Workflow Tracker (tasks, updates, reminders, Eisenhower matrix)"
   echo "    Answer one or more numbers (e.g. 1,3), 'all' or 'none'. Current: $(modules_label "$CURRENT_MODULES")"
   echo "    No answer within ${MODULE_WAIT}s (or just Enter) installs all modules, so the script can run unattended."
   echo "    (Installed modules can also be switched on / off later in the portal: Administration -> Settings -> Modules.)"
@@ -411,7 +411,7 @@ WINBOX="false"
 if [[ ",$MODULES," == *,sutra,* ]]; then
   case "${BAAKNET_WINBOX:-true}" in true|1|yes) WB_DEF="y";; *) WB_DEF="n";; esac
   if [ -z "$WINBOX_ARG" ]; then
-    WINBOX="true"   # 3.20.0: never asked; installed with Baakkalap, switched on / off in the portal (Settings -> Modules)
+    WINBOX="true"   # 3.20.0: never asked; installed with IlmAIS AccessHub, switched on / off in the portal (Settings -> Modules)
     case "${BAAKNET_WINBOX:-true}" in true|1|yes) ;; *) [ "$UPGRADE" = 1 ] && ! grep -q "^BAAKNET_WINBOX_INITIAL=" "$INSTALL_DIR/.env" 2>/dev/null && WINBOX_INITIAL="false";; esac
   elif [ -n "$WINBOX_ARG" ]; then
     case "$(echo "$WINBOX_ARG" | tr 'A-Z' 'a-z')" in y|yes|true|1|on) WINBOX="true";; n|no|false|0|off) WINBOX="false";;
@@ -419,7 +419,7 @@ if [[ ",$MODULES," == *,sutra,* ]]; then
   elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
     [ "$WB_DEF" = "y" ] && WINBOX="true"
   else
-    WB_CHOICE=""; ask WB_CHOICE "Baakkalap: enable the WinBox gateway for MikroTik routers? It downloads WinBox from mikrotik.com (Y/n)" "$WB_DEF"
+    WB_CHOICE=""; ask WB_CHOICE "IlmAIS AccessHub: enable the WinBox gateway for MikroTik routers? It downloads WinBox from mikrotik.com (Y/n)" "$WB_DEF"
     [[ "$WB_CHOICE" =~ ^[Yy] ]] && WINBOX="true"
   fi
   if [ "$WINBOX" = "true" ]; then ok "WinBox gateway: on"; else ok "WinBox gateway: off"; fi
@@ -437,7 +437,7 @@ case "${TLS_MODE_ENV:-$TLS_MODE}" in selfsigned|custom|https) NGINX_MODE="https"
 step "Checking port $PORT"
 if ss -ltnH "( sport = :$PORT )" 2>/dev/null | grep -q .; then
   if [ "$UPGRADE" = 1 ] && docker ps --format '{{.Names}} {{.Ports}}' | grep -q ":$PORT->"; then
-    ok "port $PORT is used by the existing Baak SHOILI stack"
+    ok "port $PORT is used by the existing ilmGRID stack"
   else
     die "Port $PORT is already in use: $(ss -ltnpH "( sport = :$PORT )" | head -1)"
   fi
@@ -453,7 +453,7 @@ if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
 fi
 mkdir -p "$INSTALL_DIR/certs" "$INSTALL_DIR/backups"
 chown 10001:10001 "$INSTALL_DIR/backups"; chmod 750 "$INSTALL_DIR/backups"   # portal/worker run as uid 10001
-mkdir -p "$INSTALL_DIR/sutra-logs"   # Baakkalap SSH session logs (mounted even when the module is off)
+mkdir -p "$INSTALL_DIR/sutra-logs"   # IlmAIS AccessHub SSH session logs (mounted even when the module is off)
 chown 10001:10001 "$INSTALL_DIR/sutra-logs"; chmod 750 "$INSTALL_DIR/sutra-logs"
 chmod 750 "$INSTALL_DIR"
 ok "files copied"
@@ -507,7 +507,7 @@ EOF
       [ -n "${DEFAULT_IP:-}" ] && [ "$DEFAULT_IP" != "$DOMAIN" ] && SAN="$SAN,IP:$DEFAULT_IP"
       openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
         -keyout "$INSTALL_DIR/certs/portal.key" -out "$INSTALL_DIR/certs/portal.crt" \
-        -subj "/CN=$DOMAIN/O=Baak SHOILI" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+        -subj "/CN=$DOMAIN/O=ilmGRID" -addext "subjectAltName=$SAN" >/dev/null 2>&1
       chmod 644 "$INSTALL_DIR/certs/portal.crt"
       ok "self-signed certificate created for $SAN (agents pin it automatically)"
     fi
@@ -541,7 +541,7 @@ if [ -n "$COMPOSE_PROFILES" ]; then
 else
   step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12)"
   docker compose pull db web
-  # Baakkalap switched off: stop its RDP / VNC gateway if an earlier run started it
+  # IlmAIS AccessHub switched off: stop its RDP / VNC gateway if an earlier run started it
   docker compose --profile sutra rm -sf guacd >/dev/null 2>&1 || true
 fi
 if [ "$WINBOX" != "true" ]; then
@@ -631,7 +631,7 @@ chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs"
 chown -R 10001:10001 "$INSTALL_DIR/certs"; chmod 755 "$INSTALL_DIR/certs"   # 3.42.0: Settings -> HTTPS certificate writes here (the key stays 600, nginx runs as root)
 echo
 echo -e "${C_G}=====================================================================${C_0}"
-echo -e "${C_G}  Baak SHOILI is running${C_0}"
+echo -e "${C_G}  ilmGRID is running${C_0}"
 echo -e "${C_G}=====================================================================${C_0}"
 echo "  Portal URL          : $BAAKNET_PUBLIC_URL"
 echo "  Modules             : $(modules_label "$MODULES") + Administration   (change: re-run install.sh)"

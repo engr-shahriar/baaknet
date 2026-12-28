@@ -1,4 +1,4 @@
-"""Baak Songjom web pages: target hosts, whitelist profiles, applying profiles to hosts."""
+"""IlmAIS Fortify web pages: target hosts, whitelist profiles, applying profiles to hosts."""
 from __future__ import annotations
 
 import datetime as dt
@@ -18,6 +18,7 @@ from ...db import get_db
 from ...models import (AccessGrant, GeoList, Host, HostEvent, HostGroup, HostProfile, PolicyGroup, Profile, ProfileEditor, ProfileRule,
                        Role, User, utcnow)
 from . import geoip
+from ... import hostsync
 from ...rbac import user_permissions
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render, require
 from .access import Access, describe
@@ -26,6 +27,7 @@ from .approvals import begin_change, needs_approval, open_request, record_change
 from .rules import (PROTOCOLS, iface_rules_skipped, TABLE_CHAINS, RuleError, build_desired, chain_name, make_slug,
                     preview_commands, profile_snapshot, rule_comment, ssh_allowed, validate_rule, parse_rule_date,
                     raw_rules_held, raw_values)
+from . import fwbackend as fwb
 from . import rawrule
 
 router = APIRouter(prefix="/ruddho")
@@ -148,9 +150,13 @@ async def hosts_bulk(request: Request, user: User = Depends(current_user), db: S
     if action == "delete":
         if "ruddho.hosts.manage" not in perms:
             raise PermissionDenied("Deleting hosts needs ruddho.hosts.manage.")
+        ask, others = hostsync.on_delete(request, db, user, "ruddho", hosts, data, "/ruddho/hosts")
+        if ask:
+            return ask
         for h in hosts:
             log(db, request, user, "host.delete", h.name, "bulk")
             db.delete(h)
+        hostsync.finish_delete(request, db, user, "ruddho", hosts, others)
         db.commit()
         flash(request, f"{len(hosts)} host(s) deleted: {names}. Uninstall the agent on each with: "
                        "sudo /opt/nirbaak/uninstall.sh")
@@ -194,11 +200,15 @@ async def host_create(request: Request, user: User = Depends(require("ruddho.hos
     if db.scalar(select(Host).where(Host.name == name)):
         flash(request, "A host with that name already exists.", "danger")
         return back("/ruddho/hosts")
+    ask, plan = hostsync.on_create(request, db, user, "ruddho", name, ip, data, "/ruddho/hosts")
+    if ask:
+        return ask
     host = Host(name=name, ip=ip, description=data.get("description", "").strip()[:255], created_by=user.email)
     token = new_enroll_token(host)
     db.add(host)
     db.flush()
     log(db, request, user, "host.create", name, ip)
+    hostsync.finish_create(request, db, user, "ruddho", host, plan)
     db.commit()
     request.session[f"enroll_{host.id}"] = token
     flash(request, "Host added. Run the enrollment command on it to install the agent.")
@@ -226,10 +236,13 @@ async def host_duplicate(hid: int, request: Request, user: User = Depends(requir
     if db.scalar(select(Host).where(Host.name == name)):
         flash(request, "A host with that name already exists.", "danger")
         return back(f"/ruddho/hosts/{hid}")
+    ask, plan = hostsync.on_create(request, db, user, "ruddho", name, ip, data, f"/ruddho/hosts/{hid}")
+    if ask:
+        return ask
     host = Host(name=name, ip=ip, description=src.description, created_by=user.email,
                 baseline_drop=src.baseline_drop, base_established=src.base_established,
                 base_loopback=src.base_loopback, base_icmp=src.base_icmp, base_portal=True, base_top=src.base_top,
-                base_docker=src.base_docker, base_docker_open=src.base_docker_open)
+                base_docker=src.base_docker, base_docker_open=src.base_docker_open, fw_backend=src.fw_backend or "iptables")
     host.groups = list(src.groups)
     for a in sorted(src.assignments, key=lambda x: (x.position, x.id)):
         host.assignments.append(HostProfile(profile=a.profile, position=a.position, enabled=a.enabled,
@@ -239,6 +252,7 @@ async def host_duplicate(hid: int, request: Request, user: User = Depends(requir
     db.add(host)
     db.flush()
     log(db, request, user, "host.duplicate", name, f"{ip}, copy of {src.name} ({len(host.assignments)} policy(ies))")
+    hostsync.finish_create(request, db, user, "ruddho", host, plan)
     db.commit()
     request.session[f"enroll_{host.id}"] = token
     flash(request, f"Host {name} created as a copy of {src.name}: {len(host.assignments)} policy(ies), "
@@ -296,7 +310,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "host": host, "available": available, "events": events, "status": host.last_status,
         "enroll_cmd": enroll_command(token) if token else None,
         "preview": preview_commands(host),
-        "base": (base := _bl().load(host)), "base_text": _bl().text, "base_labels": _bl().LABELS,
+        "base": (base := _bl().load(host)), "base_text": lambda r, c: fwb.base_words(r, c, fwb.effective(host)), "base_labels": _bl().LABELS, "raw_command": _bl().raw_command,
         "base_first": {c: _bl().enforced_count(base, c) for c in ("top", "end", "out")},
         "can_override": "ruddho.baseline.override" in user_permissions(user),
         "base_rules_ok": _agent_at_least(host, _bl().BASE_RULES_AGENT_MIN),
@@ -311,6 +325,7 @@ def host_detail(hid: int, request: Request, user: User = Depends(current_user),
         "iface_skipped": iface_rules_skipped(host),
         "target_held": _target_held(host),
         "raw_held": raw_rules_held(host), "raw_draft": request.session.pop("raw_draft_h", None),   # 3.48.0
+        "fw": fw_info(host),   # 3.62.0: firewall type (iptables / nftables / ufw)
         "agent_new": agent_outdated(host),
         "net_views": NET_VIEWS, "can_command": "ruddho.hosts.command" in user_permissions(user) and Access(user, db).can_manage_host(host),
         "can_script": "ruddho.scripts.run" in user_permissions(user) and Access(user, db).can_manage_host(host),
@@ -368,8 +383,8 @@ async def host_unmute(hid: int, request: Request, user: User = Depends(current_u
 
 
 def _remote_access(user: User, db: Session, host: Host) -> dict | None:
-    """Baakkalap buttons on the host page (3.9.0): the Baakkalap host with the same IP and the protocols this
-    user may open there. None when Baakkalap is not installed."""
+    """IlmAIS AccessHub buttons on the host page (3.9.0): the IlmAIS AccessHub host with the same IP and the protocols this
+    user may open there. None when IlmAIS AccessHub is not installed."""
     from ...rbac import module_enabled, user_permissions
     if not module_enabled("sutra"):
         return None
@@ -418,7 +433,7 @@ def host_listing_state(hid: int, user: User = Depends(current_user), db: Session
 
 NET_VIEWS = {"ifconfig": ("ifconfig", "ethernet", "Network interfaces of the host (ifconfig -a, or ip addr where ifconfig is not installed)"),
              "route": ("route -n", "signpost-split", "Routing table of the host (route -n, or ip route)"),
-             "ping": ("ping -4", "broadcast", "Ping from the Baak SHOILI server to the host's IP (4 packets)")}
+             "ping": ("ping -4", "broadcast", "Ping from the ilmGRID server to the host's IP (4 packets)")}
 
 
 @router.get("/hosts/{hid}/net/{what}")
@@ -826,10 +841,14 @@ async def host_token(hid: int, request: Request, user: User = Depends(current_us
 @router.post("/hosts/{hid}/delete")
 async def host_delete(hid: int, request: Request, user: User = Depends(require("ruddho.hosts.manage")),
                       db: Session = Depends(get_db)):
-    await form_data(request)
+    data = await form_data(request)
     host = _host(db, hid)
+    ask, others = hostsync.on_delete(request, db, user, "ruddho", [host], data, f"/ruddho/hosts/{hid}")
+    if ask:
+        return ask
     log(db, request, user, "host.delete", host.name)
     db.delete(host)
+    hostsync.finish_delete(request, db, user, "ruddho", [host], others)
     db.commit()
     flash(request, "Host deleted. Uninstall the agent on it with: sudo /opt/nirbaak/uninstall.sh")
     return back("/ruddho/hosts")
@@ -877,6 +896,9 @@ def _apply_profiles(db, request, user, host: Host, profile_ids: list[int], acc: 
         log(db, request, user, "profile.apply", f"{profile.name} -> {host.name}", f"v{profile.version}")
         count += 1
         names.append(profile.name)
+        if fwb.of_policy(profile) != fwb.effective(host):   # 3.62.0
+            flash(request, f"'{profile.name}' is made for {fwb.of_policy(profile)} and {host.name} uses {fwb.effective(host)}: it waits "
+                           f"there without any effect until the host's firewall type is changed to {fwb.of_policy(profile)}.", "warning")
     if count:
         bump_host(host, user, f"apply policy(ies) {', '.join(names)}")
     return count
@@ -952,6 +974,47 @@ async def assignment_action(hid: int, aid: int, action: str, request: Request,
     return back(f"/ruddho/hosts/{hid}")
 
 
+def fw_info(host: Host) -> dict:
+    """What the host page shows about the firewall type (3.62.0)."""
+    seen = host.last_status.get("fw") or {}
+    now = fwb.effective(host)
+    return {"now": now, "set": host.fw_backend or "iptables", "seen": seen, "badge": fwb.BADGE, "types": fwb.BACKENDS,
+            "waiting": {hp.id for hp in fwb.waiting(host)}, "base_left": fwb.base_left_out(host),
+            "switch": {b: dict(zip(("stop", "warn"), fwb.switch_check(host, b))) for b in fwb.BACKENDS
+                       if b != (host.fw_backend or "iptables")}}
+
+
+@router.post("/hosts/{hid}/backend")
+async def host_backend(hid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """3.62.0: switch the host between iptables, nftables and ufw. Policies made for another type stay assigned but wait."""
+    data = await form_data(request)
+    host = _host(db, hid, Access(user, db), "manage")
+    to = f"/ruddho/hosts/{hid}#firewallType"
+    try:
+        new = fwb.norm_backend(str(data.get("backend", "")), host.fw_backend or "iptables")
+    except RuleError as exc:
+        flash(request, str(exc), "danger")
+        return back(to)
+    old = host.fw_backend or "iptables"
+    if new == old:
+        return back(to)
+    stop, warn = fwb.switch_check(host, new)
+    if stop:
+        flash(request, f"{host.name} was not switched to {new}: " + " ".join(stop), "danger")
+        return back(to)
+    if warn and data.get("confirm") != "1":
+        flash(request, f"{host.name} was not switched to {new}. Read the notes and tick the confirmation: " + " ".join(warn), "warning")
+        return back(to)
+    approval_guard(request, db, host, user)
+    host.fw_backend = new
+    bump_host(host, user, f"change firewall type from {old} to {new}")
+    log(db, request, user, "host.backend", host.name, f"{old} -> {new}")
+    db.commit()
+    flash(request, f"{host.name} uses {new} from the agent's next poll: it puts the {new} rules in place first, then removes the "
+                   f"{old} ones. If that fails, the host keeps its {old} rules and reports why.")
+    return back(to)
+
+
 @router.post("/hosts/{hid}/baseline")
 async def host_baseline(hid: int, request: Request, user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
@@ -970,6 +1033,10 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
         except RuleError as exc:
             flash(request, str(exc), "danger")
             return back(f"/ruddho/hosts/{hid}")
+        if data.get("base_docker") == "on" and fwb.effective(host) == "ufw":   # 3.62.0
+            flash(request, "ufw cannot do the Docker guard (BR_BASE_DOCKER); it was left off. Use nftables or iptables on this host "
+                           "for that.", "warning")
+            data["base_docker"] = ""
         host.base_docker = data.get("base_docker") == "on"
         host.base_docker_open = _bl().open_ports_text(ports)
     if "base_flags" in data:   # forms before 3.23.2 (the rules table switches them since)
@@ -994,7 +1061,7 @@ async def host_baseline(hid: int, request: Request, user: User = Depends(current
               "upgrade is on, until then the switch has no effect.", "warning")
     if not host.base_top:
         flash(request, "BR_BASE_TOP_IN is off: loopback, RELATED,ESTABLISHED and ICMP are no longer accepted by "
-              "Baak Songjom; your own rules (policies or another firewall) must allow them. The portal stays reachable "
+              "IlmAIS Fortify; your own rules (policies or another firewall) must allow them. The portal stays reachable "
               "(accepted just before the default DROP; with no default DROP the chain keeps only the portal rule). "
               "Needs agent 1.18.0; older agents keep the chain.", "warning")
     if host.baseline_drop != "off" and not ssh_allowed(host):
@@ -1016,7 +1083,7 @@ async def baseline_rule_save(hid: int, request: Request, user: User = Depends(cu
     if rid and old is None:
         return back(f"/ruddho/hosts/{hid}#baseRules")
     if old is not None and old["kind"] == "global":
-        flash(request, "This is a global baseline rule: change it on Baak Songjom → Global baseline (it changes on every "
+        flash(request, "This is a global baseline rule: change it on IlmAIS Fortify → Global baseline (it changes on every "
               "host). On this host you can only switch it off or move it.", "warning")
         return back(f"/ruddho/hosts/{hid}#baseRules")
     if old is None:
@@ -1086,6 +1153,10 @@ async def baseline_raw_save(hid: int, request: Request, user: User = Depends(cur
     flash(request, (f"Raw rule changed in {name}." if old is not None else
                     f"{'Raw rule' if len(rules) == 1 else str(len(rules)) + ' raw rules'} added to {name}{place}.")
           + " The agent applies it on its next poll (agent 1.22.0+).")
+    made_for = "nftables" if rules[0].get("raw_fw") == "nftables" else "iptables"
+    if made_for != fwb.effective(host):   # 3.62.0
+        flash(request, f"This is a rule for {made_for} and {host.name} uses {fwb.effective(host)}: the rule has no effect here until "
+                       f"the host uses {made_for}.", "warning")
     return back(f"/ruddho/hosts/{hid}#baseRules")
 
 
@@ -1137,7 +1208,7 @@ async def host_resync(hid: int, request: Request, user: User = Depends(current_u
     host.last_change_by = user.email
     log(db, request, user, "host.resync", host.name)
     db.commit()
-    flash(request, "Re-apply requested. The agent rebuilds all Baak Songjom chains on its next poll.")
+    flash(request, "Re-apply requested. The agent rebuilds all IlmAIS Fortify chains on its next poll.")
     return back(f"/ruddho/hosts/{hid}")
 
 
@@ -1202,6 +1273,7 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
         return back(err_to)
     try:
         slug = make_slug(name)
+        backend = fwb.norm_backend(str(data.get("backend", "")), fwb.effective(for_host) if for_host else "iptables")   # 3.62.0
     except RuleError as exc:
         flash(request, str(exc), "danger")
         return back(err_to)
@@ -1209,19 +1281,19 @@ async def profile_create(request: Request, user: User = Depends(require("ruddho.
         flash(request, f"A policy with that name (chain id {slug}) already exists.", "danger")
         return back(err_to)
     p = Profile(name=name, slug=slug, description=data.get("description", "").strip()[:255],
-                created_by=user.email, updated_by=user.email)
+                backend=backend, created_by=user.email, updated_by=user.email)
     db.add(p)
     db.flush()
-    log(db, request, user, "profile.create", name, f"from host {for_host.name}" if for_host else "")
+    log(db, request, user, "profile.create", name, backend + (f", from host {for_host.name}" if for_host else ""))
     db.commit()
     if for_host:
         made = dict(request.session.get("policy_for_host") or {})
         made[str(p.id)] = for_host.id
         request.session["policy_for_host"] = dict(list(made.items())[-20:])
-        flash(request, f"Policy '{name}' created for {for_host.name}. Add its whitelist rules below, then press "
+        flash(request, f"{backend} policy '{name}' created for {for_host.name}. Add its whitelist rules below, then press "
                        f"'Apply on {for_host.name}'.")
     else:
-        flash(request, f"Policy '{name}' created. Add its whitelist rules below.")
+        flash(request, f"{backend} policy '{name}' created. Add its whitelist rules below.")
     return back(f"/ruddho/profiles/{p.id}")
 
 
@@ -1246,7 +1318,8 @@ def _unique_slug(db: Session, name: str) -> str:
 @router.post("/profiles/{pid}/duplicate")
 async def profile_duplicate(pid: int, request: Request, user: User = Depends(require("ruddho.profiles.create")),
                             db: Session = Depends(get_db)):
-    """New policy with the same description, rules and policy groups (3.11.0 / 3.31.0). Not applied to any host, no editors copied."""
+    """New policy with the same description, rules and policy groups (3.11.0 / 3.31.0). Not applied to any host, no editors copied.
+    3.62.0: the copy may be for another firewall type; rules that type cannot hold are left out and named."""
     data = await form_data(request)
     src = _profile(db, pid, Access(user, db))
     name = str(data.get("name", "")).strip()
@@ -1258,20 +1331,25 @@ async def profile_duplicate(pid: int, request: Request, user: User = Depends(req
         return back(f"/ruddho/profiles/{pid}")
     try:
         slug = _unique_slug(db, name)
+        backend = fwb.norm_backend(str(data.get("backend", "")), fwb.of_policy(src))
     except RuleError as exc:
         flash(request, str(exc), "danger")
         return back(f"/ruddho/profiles/{pid}")
-    p = Profile(name=name, slug=slug, description=src.description, created_by=user.email, updated_by=user.email)
+    p = Profile(name=name, slug=slug, description=src.description, backend=backend, created_by=user.email, updated_by=user.email)
+    rules, left = fwb.convert_rules(list(src.rules), fwb.of_policy(src), backend)
     p.groups = list(src.groups)   # 3.31.0: same policy groups, so the same grants cover the copy
-    for r in src.rules:
-        p.rules.append(ProfileRule(position=r.position, created_by=user.email,
+    for n, r in enumerate(rules, 1):
+        p.rules.append(ProfileRule(position=n, created_by=user.email,
                                    **{k: getattr(r, k) for k in RULE_COPY_FIELDS}))
     db.add(p)
     db.flush()
-    log(db, request, user, "profile.duplicate", name, f"copy of '{src.name}' ({len(src.rules)} rule(s))")
+    log(db, request, user, "profile.duplicate", name, f"copy of '{src.name}' ({len(rules)} rule(s)), {backend}")
     db.commit()
-    flash(request, f"Policy '{name}' created as a copy of '{src.name}' with {len(src.rules)} rule(s). "
+    flash(request, f"{backend} policy '{name}' created as a copy of '{src.name}' with {len(rules)} rule(s). "
                    "It is not applied to any host yet.")
+    if left:
+        flash(request, f"{len(left)} rule(s) of '{src.name}' are not in the copy: " + "; ".join(left[:15])
+              + (" …" if len(left) > 15 else ""), "warning")
     return back(f"/ruddho/profiles/{p.id}")
 
 
@@ -1304,14 +1382,18 @@ def profile_detail(pid: int, request: Request, edit: int | None = None,
         "assignments": [a for a in p.assignments if acc.can_view_host(a.host)],
         "can_push_to": {a.id for a in p.assignments if acc.can_apply(a.host, p)}, "edit_rule": next((r for r in p.rules if r.id == edit), None),
         "can_acl": "ruddho.profiles.edit_all" in perms,
-        "tables": TABLE_CHAINS, "protocols": PROTOCOLS, "today": dt.date.today().isoformat(), "targets": _targets(),
+        "backend": (b := fwb.of_policy(p)), "backends": fwb.BACKENDS, "fw_badge": fwb.BADGE, "fw_effective": fwb.effective,   # 3.62.0
+        "tables": {"filter": TABLE_CHAINS["filter"]} if b == "ufw" else TABLE_CHAINS,
+        "protocols": [x for x in PROTOCOLS if x != "icmp" or b != "ufw"], "today": dt.date.today().isoformat(),
+        "targets": [x for x in _targets() if x != "RETURN" or b != "ufw"],
         "comment": rule_comment, "chain_name": chain_name, "geo_names": geoip.COUNTRIES,
         # 3.14.0: hosts this user may apply this policy on (scoped grants / ruddho.apply), for "Apply on hosts"
         "hosts": [h for h in sorted(acc.visible_hosts(), key=lambda x: x.name.lower())
                   if h.id not in assigned_host_ids and acc.can_apply(h, p)],
         "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         "gc": _grant_ctx(db, acc, profile=p),
-        "raw_view": rawrule.view, "raw_command": rawrule.command, "raw_draft": request.session.pop(f"raw_draft_{p.id}", None),   # 3.48.0
+        "raw_view": lambda raw: rawrule.view(raw, b), "raw_command": lambda t, c, raw: rawrule.command(t, c, raw, b),
+        "raw_draft": request.session.pop(f"raw_draft_{p.id}", None),   # 3.48.0
         "rule_draft": request.session.pop(f"rule_draft_{p.id}", None),   # 3.40.0: rules sent back after an error
         "pgroups": db.scalars(select(PolicyGroup).order_by(PolicyGroup.name)).all(),   # 3.31.0
     })
@@ -1404,7 +1486,7 @@ async def rule_save(pid: int, request: Request, user: User = Depends(current_use
     checked = []
     for i, raw in enumerate(blocks, 1):
         try:
-            values = validate_rule(raw)
+            values = validate_rule(raw, fwb.of_policy(p))
             if not values["reference"]:
                 raise RuleError("Reference is required: give the ticket, change request or reason for this rule.")
         except RuleError as exc:
@@ -1467,7 +1549,8 @@ async def raw_rule_save(pid: int, request: Request, user: User = Depends(current
     if rid and rule is None:
         return back(f"/ruddho/profiles/{pid}")
     try:
-        parsed = rawrule.parse_many(data.get("commands", ""), rule.table_name if rule else "", rule.chain if rule else "")
+        parsed = rawrule.parse_many(data.get("commands", ""), rule.table_name if rule else "", rule.chain if rule else "",
+                                    fwb.of_policy(p))
         for x in parsed:
             own = x["br"] and x["br"] != chain_name(p.slug, x["chain"])
             if own:
@@ -2133,7 +2216,7 @@ def export_csv_route(kind: str, request: Request, ids: str = "", group: int = 0,
     log(db, request, user, f"csv.export_{kind}", f"{len(text.splitlines()) - 1} row(s)")
     db.commit()
     return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="baakshoili-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
+                    headers={"Content-Disposition": f'attachment; filename="ilmgrid-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
 IMPORT_RETURN = {"/ruddho/hosts", "/ruddho/profiles", "/ruddho/access", "/ruddho/scripts"}
@@ -2168,6 +2251,7 @@ async def import_csv_route(request: Request, user: User = Depends(current_user),
         jobs.append((IMPORT_ORDER.get("scripts" if kind == "scriptfile" else kind or "", 9), name, text, kind))
     results = []
     had_groups = set(db.scalars(select(HostGroup.name)))
+    had_hosts = set(db.scalars(select(Host.id)))
     new_groups: set[str] = set()
     for _, name, text, kind in sorted(jobs, key=lambda j: j[0]):
         if kind == "groups":   # groups a hosts file of this import created count as new for the groups file
@@ -2183,6 +2267,10 @@ async def import_csv_route(request: Request, user: User = Depends(current_user),
         left = max(0, 40 - sum(len(r["messages"]) for r in results))   # the report travels in the session cookie
         msgs = [m[:160] for m in rep.messages[:left]] + ([f"... and {len(rep.messages) - left} more"] if len(rep.messages) > left else [])
         results.append({"file": name[:80], "title": rep.summary, "messages": msgs, "bad": False})
+    if data.get("also_other") == "on":   # 3.59.0
+        text = hostsync.add_imported(request, db, user, "ruddho", had_hosts)
+        if text:
+            results.append({"file": "IlmAIS AccessHub", "title": text, "messages": [], "bad": False})
     if dry:
         db.rollback()
     else:

@@ -1,4 +1,4 @@
-"""Database models. Core (users/RBAC/settings/audit/email) + module 1 (Baak Songjom)."""
+"""Database models. Core (users/RBAC/settings/audit/email) + module 1 (IlmAIS Fortify)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -175,6 +175,17 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(Text, default="")
 
 
+class BrandAsset(Base):
+    """3.61.0: uploaded logo / favicon (branding.ASSETS key)."""
+    __tablename__ = "brand_assets"
+    key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    mime: Mapped[str] = mapped_column(String(64), default="")
+    sha: Mapped[str] = mapped_column(String(64), default="")
+    data: Mapped[bytes] = mapped_column(LongBlob, default=b"", deferred=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(String(255), default="")
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -243,7 +254,7 @@ class EmailOutbox(Base):
     sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
-# ------------------------------------------------------------- module: Baak Songjom
+# ------------------------------------------------------------- module: IlmAIS Fortify
 host_group_members = Table(
     "br_host_group_members", Base.metadata,
     Column("group_id", ForeignKey("br_host_groups.id", ondelete="CASCADE"), primary_key=True),
@@ -278,7 +289,7 @@ class PolicyGroup(Base):
 
 
 class AccessGrant(Base):
-    """Scoped Baak Songjom access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
+    """Scoped IlmAIS Fortify access: WHO (role/email/domain) may do WHAT (level) on WHICH hosts x profiles.
 
     level: view  = see the hosts/profiles in scope
            apply = view + apply / remove / enable / disable / reorder / push the profiles in scope on the hosts in scope
@@ -300,7 +311,7 @@ class AccessGrant(Base):
 
 
 class GrantRequest(Base):
-    """3.37.0: a change of a Baak Songjom access grant (add / edit / delete) waiting for approval.
+    """3.37.0: a change of a IlmAIS Fortify access grant (add / edit / delete) waiting for approval.
     values_json = the grant as requested (AccessGrant columns), before_json = the grant before (edit / delete)."""
     __tablename__ = "br_grant_requests"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -379,8 +390,9 @@ class Host(Base):
     base_established: Mapped[bool] = mapped_column(Boolean, default=True)
     base_loopback: Mapped[bool] = mapped_column(Boolean, default=True)
     base_icmp: Mapped[bool] = mapped_column(Boolean, default=False)
-    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the Baak SHOILI portal IP
+    base_portal: Mapped[bool] = mapped_column(Boolean, default=True)  # always allow the ilmGRID portal IP
     base_top: Mapped[bool] = mapped_column(Boolean, default=True)  # 3.23.1: BR_BASE_TOP_IN on / off (agent 1.18.0+)
+    fw_backend: Mapped[str] = mapped_column(String(16), default="iptables")   # 3.62.0: iptables | nftables | ufw (fwbackend.py)
     base_docker: Mapped[bool] = mapped_column(Boolean, default=False)   # 3.25.0: BR_BASE_DOCKER guard (agent 1.21.0+)
     base_docker_open: Mapped[str] = mapped_column(String(255), default="")   # "14135/tcp, 5060/udp": open to all
     # 3.23.2: order, on / off and custom rules of BR_BASE_TOP_IN / BR_BASE_END_IN (modules/ruddho/baseline.py)
@@ -432,6 +444,7 @@ class Profile(Base):
     description: Mapped[str] = mapped_column(String(255), default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # disabled = removed from every host, kept here
+    backend: Mapped[str] = mapped_column(String(16), default="iptables")   # 3.62.0: firewall type it is made for, never changes
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     updated_by: Mapped[str] = mapped_column(String(255), default="")
@@ -640,7 +653,7 @@ class ChangeRequest(Base):
         return self.status in ("draft", "pending")
 
 
-# --------------------------------------------------------------------------- module 2: Baakkalap
+# --------------------------------------------------------------------------- module 2: IlmAIS AccessHub
 sutra_group_members = Table(
     "sutra_host_group_members", Base.metadata,
     Column("group_id", ForeignKey("sutra_host_groups.id", ondelete="CASCADE"), primary_key=True),
@@ -733,7 +746,7 @@ class SutraSession(Base):
     log_bytes: Mapped[int] = mapped_column(Integer, default=0)
 
 
-# --------------------------------------------------------------------------- module 3: Baak Boraddo
+# --------------------------------------------------------------------------- module 3: IlmAIS TelcoCore
 def number_category(var: str) -> str:
     """3.41.0: "Prime" for the variable part (digits after the prefix) made of two halves that are equal (XYZXYZ) or each
     one repeated digit (XXXYYY); "Special" for repeated pairs (XXYYZZ); also Prime: XXXXYY and YYXXXX (3.41.1); otherwise "Generic". Needs an even length >= 4."""
@@ -842,7 +855,7 @@ class BoraddoRequestItem(Base):
     request = relationship("BoraddoRequest", back_populates="items")
 
 
-# --------------------------------------------------------------------------- module 4: Baak Shutro (3.23.0)
+# --------------------------------------------------------------------------- module 4: IlmAIS TeamFlow (3.23.0)
 class ShStakeholder(Base):
     """Stakeholder of tasks: typed in, imported from CSV or pulled from an API source (source = manual | csv | api:<id>)."""
     __tablename__ = "sh_stakeholders"
@@ -851,6 +864,7 @@ class ShStakeholder(Base):
     description: Mapped[str] = mapped_column(String(255), default="")
     description2: Mapped[str] = mapped_column(String(255), default="")   # 3.28.0
     description3: Mapped[str] = mapped_column(String(255), default="")   # 3.28.0
+    description4: Mapped[str] = mapped_column(String(255), default="")   # 3.58.0
     source: Mapped[str] = mapped_column(String(48), default="manual")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
@@ -937,7 +951,7 @@ class ShChange(Base):
 
 
 class ShWidget(Base):
-    """A board widget on a user's Baak Shutro dashboard: tasks in columns by priority / lead / status / stakeholder."""
+    """A board widget on a user's IlmAIS TeamFlow dashboard: tasks in columns by priority / lead / status / stakeholder."""
     __tablename__ = "sh_widgets"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)

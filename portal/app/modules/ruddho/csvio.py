@@ -4,9 +4,12 @@ hosts.csv     name, ip, description, groups, profiles, baseline_drop, accept_est
               groups   = "Softswitches;Dhaka"         (created if missing, needs ruddho.access.manage)
               profiles = "Web Servers;!Customer SIP"  (in order; "!" = applied but disabled on this host)
 groups.csv    name, description, hosts            hosts = "web-01;web-02"
-profiles.csv  profile, description, enabled, table, chain, src, sport, dst, in_iface, out_iface, protocol, dport, date, reference, raw
+profiles.csv  profile, description, enabled, table, chain, src, sport, dst, in_iface, out_iface, protocol, dport, date, reference, raw, firewall
               one row per rule; a profile without rules = one row with empty rule columns;
-              raw = a raw rule as a whole iptables command (3.48.0; it wins over the other columns)
+              raw = a raw rule as a whole iptables / nft command (3.48.0; it wins over the other columns)
+              firewall = iptables (also when empty) | nftables | ufw (3.62.0); read from the policy's first row; an existing
+              policy never changes its type
+hosts.csv also has "firewall" (3.62.0): empty = leave as it is; a switch that needs a confirmation is made on the host page only
 Lists inside a cell are separated by ";" (or "|"). Booleans: yes/no, true/false, 1/0.
 """
 from __future__ import annotations
@@ -23,15 +26,16 @@ from sqlalchemy.orm import Session
 from ...models import Host, HostGroup, HostProfile, Profile, ProfileRule, User, utcnow
 from .access import Access
 from .approvals import begin_change, drop_if_empty, record_change
+from . import fwbackend as fwb
 from .rawrule import command
 from .rules import RuleError, make_slug, profile_snapshot, validate_rule
 
 COLUMNS = {
     "hosts": ["name", "ip", "description", "groups", "profiles", "baseline_drop", "accept_established",
-              "accept_loopback", "accept_icmp"],
+              "accept_loopback", "accept_icmp", "firewall"],
     "groups": ["name", "description", "hosts"],
     "profiles": ["profile", "description", "enabled", "table", "chain", "src", "src_countries", "sport", "dst",
-                 "in_iface", "out_iface", "protocol", "dport", "action", "date", "reference", "raw"],
+                 "in_iface", "out_iface", "protocol", "dport", "action", "date", "reference", "raw", "firewall"],
     "scripts": ["name", "description", "timeout", "script"],   # 3.22.0: preset scripts (script = the whole body)
 }
 
@@ -39,7 +43,8 @@ COLUMNS = {
 # The UI calls profiles "policies" (v2.0): files use the new names, old names still import.
 HEADER_OUT = {"profile": "policy", "profiles": "policies"}
 HEADER_IN = {"policy": "profile", "policies": "profiles", "src_geo": "src_countries", "countries": "src_countries",
-             "target": "action", "jump": "action", "command": "raw", "iptables": "raw"}
+             "target": "action", "jump": "action", "command": "raw", "iptables": "raw", "backend": "firewall",
+             "firewall_type": "firewall"}
 
 
 def _yn(v: bool) -> str:
@@ -78,7 +83,8 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = [[h.name, h.ip, h.description, ";".join(g.name for g in h.groups),
                  ";".join(("" if a.enabled else "!") + a.profile.name
                           for a in sorted(h.assignments, key=lambda a: (a.position, a.id))),
-                 h.baseline_drop, _yn(h.base_established), _yn(h.base_loopback), _yn(h.base_icmp)] for h in hosts]
+                 h.baseline_drop, _yn(h.base_established), _yn(h.base_loopback), _yn(h.base_icmp),
+                 h.fw_backend or "iptables"] for h in hosts]
         return _csv(rows, COLUMNS["hosts"])
     if kind == "groups":
         visible = {h.id for h in acc.visible_hosts()}
@@ -94,11 +100,12 @@ def export_csv(kind: str, acc: Access, db: Session, ids: set[int] | None = None,
         rows = []
         for p in profiles:
             if not p.rules:
-                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 14)
+                rows.append([p.name, p.description, _yn(p.enabled)] + [""] * 14 + [fwb.of_policy(p)])
             for r in p.rules:
                 rows.append([p.name, p.description, _yn(p.enabled), r.table_name, r.chain, r.src, r.src_geo or "", r.sport, r.dst,
                              r.in_iface, r.out_iface, r.protocol, r.dport, r.target or "ACCEPT", r.rule_date.isoformat(),
-                             r.reference, command(r.table_name, r.chain, r.raw) if r.raw else ""])
+                             r.reference, command(r.table_name, r.chain, r.raw, fwb.of_policy(p)) if r.raw else "",
+                             fwb.of_policy(p)])
         return _csv(rows, COLUMNS["profiles"])
     if kind == "scripts":
         from ...models import RuddhoScript
@@ -198,6 +205,14 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
             rep.skipped += 1
             rep.msg(line, f"policy '{name}': you may not edit it")
             continue
+        try:   # 3.62.0: firewall type
+            backend = fwb.norm_backend(items[0][1].get("firewall", ""), fwb.of_policy(p) if p is not None else "iptables")
+            if p is not None and backend != fwb.of_policy(p):
+                raise RuleError(f"it is made for {fwb.of_policy(p)} and a policy never changes its firewall type; use a new policy name")
+        except RuleError as exc:
+            rep.skipped += 1
+            rep.msg(line, f"policy '{name}': {exc}")
+            continue
         rules, bad = [], False
         for i, r in items:
             if not r.get("src") and not r.get("dport") and not r.get("protocol") and not r.get("src_countries") and not r.get("raw"):
@@ -210,7 +225,7 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                                             "rule_date": r.get("date", ""), "target": r.get("action", ""), "raw": r.get("raw", ""),
                                             # a reference is required for every rule; old CSV files may have none
                                             "reference": r.get("reference", "").strip()
-                                            or f"CSV import by {user.email.split('@')[0]}"}))
+                                            or f"CSV import by {user.email.split('@')[0]}"}, backend))
             except RuleError as exc:
                 rep.msg(i, f"policy '{name}': {exc}")
                 bad = True
@@ -229,7 +244,7 @@ def _import_profiles(rows, update, acc: Access, user: User, db: Session, rep: Im
                 rep.skipped += 1
                 rep.msg(line, f"policy '{name}': chain id {slug} is used by another policy")
                 continue
-            p = Profile(name=name, slug=slug, created_by=user.email, updated_by=user.email)
+            p = Profile(name=name, slug=slug, backend=backend, created_by=user.email, updated_by=user.email)
             db.add(p)
             rep.created += 1
         else:
@@ -459,6 +474,20 @@ def _import_hosts(rows, update, acc: Access, user: User, db: Session, rep: Impor
             elif a.enabled != enabled:
                 a.enabled = enabled
                 changed = True
+        if r.get("firewall"):   # 3.62.0, after the policies: the check looks at them
+            try:
+                new = fwb.norm_backend(r["firewall"])
+                if new != (h.fw_backend or "iptables"):
+                    db.flush()
+                    stop, warn = fwb.switch_check(h, new)
+                    if h.agent_id and (stop or warn):
+                        rep.msg(i, f"host '{name}': firewall type not changed to {new}, do it on the host page: {' '.join(stop + warn)}")
+                    elif stop:
+                        rep.msg(i, f"host '{name}': firewall type not changed to {new}: {' '.join(stop)}")
+                    else:
+                        h.fw_backend, changed = new, True
+            except RuleError as exc:
+                rep.msg(i, f"host '{name}': {exc}")
         if changed:
             record_change(db, h, f"{user.email} (CSV import)", "CSV import: host settings / policies")
         else:

@@ -25,7 +25,7 @@ body { background: var(--app-bg); }
   color: var(--side-head); margin: 1rem 0 .25rem; padding: .3rem .75rem; border-radius: .4rem; }
 .sidebar-section:hover { background: var(--side-hover); }
 .sidebar-section > span { flex: 1; line-height: 1.15; }
-.sidebar-section > span > span { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.sidebar-section > span > span { font-size: .78rem; font-weight: 700; letter-spacing: .02em; }
 .sidebar-section small { font-size: .7rem; opacity: .8; }
 .sidebar-section .chev { transition: transform .2s; }
 .sidebar-section.collapsed .chev { transform: rotate(-90deg); }
@@ -78,7 +78,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .brand-sub { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; opacity: .75; margin-left: .35rem; }
 [data-theme="midnight"] .bg-baak { background: linear-gradient(90deg, #0c1330, #1a1648); border-bottom: 1px solid #1c2540; }
 
-/* ---------- Baakkalap console: session tabs, terminal, SFTP, remote desktop ---------- */
+/* ---------- IlmAIS AccessHub console: session tabs, terminal, SFTP, remote desktop ---------- */
 .sutra-console { display: flex; flex-direction: column; height: calc(100vh - 56px - 3.2rem); min-height: 460px; }
 .sutra-tabbar { display: flex; align-items: flex-end; gap: .25rem; overflow-x: auto; border-bottom: 3px solid var(--baak); padding: 0 .25rem; flex: 0 0 auto; }
 .sutra-tab { display: flex; align-items: center; gap: .4rem; padding: .4rem .55rem .4rem .7rem; cursor: pointer; white-space: nowrap; user-select: none;
@@ -179,7 +179,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 @keyframes bellring { 0%,100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
 .bell-ring .bi-bell { display: inline-block; animation: bellring .9s ease-in-out 2; }
 
-/* Baak Boraddo: import preview current -> new */
+/* IlmAIS TelcoCore: import preview current -> new */
 .bor-cmp tr.bor-new td { border-bottom: 2px solid var(--bs-border-color); }
 .bor-cmp tr.bor-cur td { border-bottom: 0; }
 .bor-cmp td.bor-changed { background: rgba(25, 135, 84, .14); }
@@ -234,7 +234,7 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .host-popup iframe { width: 100%; height: 78vh; border: 0; display: block; background: var(--bs-body-bg); }
 .col-off { display: none !important; }
 
-/* ---- Baak Shutro (3.23.0) */
+/* ---- IlmAIS TeamFlow (3.23.0) */
 .mod-shutro  { --mod: #ef6c00; --mod-soft: rgba(239,108,0,.10); }
 [data-bs-theme="dark"] .mod-shutro { --mod: #ffa726; --mod-soft: rgba(255,167,38,.14); }
 .sh-widget { resize: both; overflow: hidden; min-width: 300px; min-height: 160px; max-width: 100%; display: flex; flex-direction: column; }
@@ -378,3 +378,11 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .set-num + .set-num { margin-top: .25rem; }
 .set-keep .table-group th { background: var(--bs-tertiary-bg); color: var(--mod, inherit); }
 [id^="s-"], [id^="cat-"], #delivery, #notifyRules, #history { scroll-margin-top: 72px; }
+/* 3.61.0: uploaded menu bar logo (Settings -> Branding) */
+.nb-img { height: 100%; width: auto; max-width: 220px; object-fit: contain; display: block; }
+.brand-pic { background: #000; border: 1px solid #2b3350; border-radius: 9px; height: 96px; padding: 8px; display: flex; align-items: center; justify-content: center; }
+.brand-pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.brand-locked { cursor: pointer; }
+.brand-locked fieldset { pointer-events: none; opacity: .6; }
+.brand-preview { overflow: hidden; }
+.brand-preview iframe { width: 1200px; height: 800px; border: 0; transform-origin: 0 0; display: block; }

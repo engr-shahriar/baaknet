@@ -1,4 +1,4 @@
-/* Baakkalap console: tabbed SSH (xterm.js + SFTP) and RDP / VNC (guacamole-common-js) sessions.
+/* IlmAIS AccessHub console: tabbed SSH (xterm.js + SFTP) and RDP / VNC (guacamole-common-js) sessions.
  * Server side: app/modules/sutra/ssh_ws.py and guac_ws.py. Data from the page: #sutraData (JSON). */
 (() => {
   'use strict';
@@ -146,7 +146,7 @@
     tab.title = `${opts.host.name} (${opts.host.address}) · ${opts.protocol.toUpperCase()}`;
     tab.innerHTML = `<span class="sutra-dot connecting"></span><i class="bi bi-${PROTO_ICON[opts.protocol]}"></i>` +
       `<span class="sutra-tab-name">${esc(opts.host.name)}</span><span class="sutra-tab-proto">${opts.protocol}</span>` +
-      '<span class="sutra-tab-mem" title="Memory this session uses on the Baak SHOILI server"></span>' +
+      '<span class="sutra-tab-mem" title="Memory this session uses on the portal server"></span>' +
       `<button type="button" class="sutra-tab-x" title="Close session"><i class="bi bi-x-lg"></i></button>`;
     tabsEl.insertBefore(tab, $('#sutraNew'));
     const pane = document.createElement('div');
@@ -680,7 +680,7 @@
         const x = by.get(s.opts.sid), el = s.tab.querySelector('.sutra-tab-mem');
         if (!x || !x.mem || s.state !== 'live') { el.textContent = ''; return; }
         el.textContent = mb(x.mem);
-        const title = `Memory on the Baak SHOILI server: ${mb(x.mem)} (${x.mem_note})`;
+        const title = `Memory on the portal server: ${mb(x.mem)} (${x.mem_note})`;
         el.title = title;
         const sbm = s.pane.querySelector('.sb-mem');
         if (sbm) { sbm.innerHTML = `<i class="bi bi-memory"></i> ${mb(x.mem)}`; sbm.title = title; }
@@ -701,5 +701,5 @@
     if (j.sessions.length && current !== null) activate(current);
   }).catch(() => {});
   if (D.open_host && hostById(D.open_host)) openDialog(D.open_host, D.open_protocol || undefined);
-  else if (!D.hosts.length) emptyEl.querySelector('.small').textContent = 'No hosts you may connect to yet. Ask an administrator for Baakkalap access.';
+  else if (!D.hosts.length) emptyEl.querySelector('.small').textContent = 'No hosts you may connect to yet. Ask an administrator for remote access.';
 })();

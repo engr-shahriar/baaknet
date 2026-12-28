@@ -1,6 +1,6 @@
 """Per-user page settings (3.9.0), stored as JSON in users.prefs_json: {"<key>": <value>, ...}.
 
-Used by Baak Boraddo's Search & book page for the column order ("boraddo_cols": {"order": [...], "hidden": [...]}).
+Used by IlmAIS TelcoCore's Search & book page for the column order ("boraddo_cols": {"order": [...], "hidden": [...]}).
 """
 from __future__ import annotations
 

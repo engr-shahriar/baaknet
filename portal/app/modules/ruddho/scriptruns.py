@@ -67,8 +67,7 @@ def compare_email(run, cmds, states, summary: str, link: str) -> tuple[str, str]
     out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">",
            "<div style=\"background:#fff;border:1px solid #e3e6ea;border-radius:8px;overflow:auto\">",
            "<div style=\"padding:10px 16px;background:#070b18;color:#fff;font-weight:600\">"
-           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SHOILI &middot; "
-           f"Script run #{run.id}: comparison</div>",
+           f"{h.escape(config.app_name)} &middot; Script run #{run.id}: comparison</div>",
            "<div style=\"padding:12px 16px;white-space:pre-wrap\">" + h.escape(summary).replace(
                h.escape(link), f'<a href="{h.escape(link)}">{h.escape(link)}</a>') + "</div>",
            "<table style=\"border-collapse:collapse;margin:0 16px 16px\"><tr>"

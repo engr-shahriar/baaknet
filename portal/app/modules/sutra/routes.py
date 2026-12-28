@@ -1,4 +1,4 @@
-"""Baakkalap pages, JSON helpers and the two WebSocket endpoints (SSH, Guacamole)."""
+"""IlmAIS AccessHub pages, JSON helpers and the two WebSocket endpoints (SSH, Guacamole)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ... import hostsync
 from ...config import config
 from ...core import audit, get_bool, get_int, parse_subject, subject_matches_user
 from ...db import SessionLocal, get_db
@@ -46,7 +47,7 @@ def log_action(db: Session, request: Request, user: User, action: str, target: s
 def _acc(user: User, db: Session) -> SutraAccess:
     acc = SutraAccess(user, db)
     if not acc.can_see_module():
-        raise PermissionDenied("Missing permission: sutra.hosts.view / sutra.connect (or a Baakkalap access grant)")
+        raise PermissionDenied("Missing permission: sutra.hosts.view / sutra.connect (or a IlmAIS AccessHub access grant)")
     return acc
 
 
@@ -72,7 +73,7 @@ def hosts_page(request: Request, user: User = Depends(current_user), db: Session
         "can_add": "sutra.hosts.manage" in acc.perms,
         "groups": db.scalars(select(SutraHostGroup).order_by(SutraHostGroup.name)).all(),
         "winbox_gw": _winbox_health() if config.winbox_gateway and "sutra.hosts.manage" in acc.perms else None,
-        # "Add it to Baakkalap" on a Baak Songjom host page opens the form filled in
+        # "Add it to IlmAIS AccessHub" on a IlmAIS Fortify host page opens the form filled in
         "prefill": {"name": request.query_params.get("name", "")[:64],
                     "address": request.query_params.get("address", "")[:255]}
         if request.query_params.get("add") else None,
@@ -118,6 +119,9 @@ async def host_add(request: Request, user: User = Depends(require("sutra.hosts.m
     if db.scalar(select(SutraHost).where(func.lower(SutraHost.name) == v["name"].lower())):
         flash(request, f"A host called '{v['name']}' already exists.", "danger")
         return back("/sutra/hosts")
+    ask, plan = hostsync.on_create(request, db, user, "sutra", v["name"], v["address"], data, "/sutra/hosts")
+    if ask:
+        return ask
     h = SutraHost(created_by=user.email, **v)
     gids = data.get("groups[]", [])
     gids = [gids] if isinstance(gids, str) else gids
@@ -125,6 +129,7 @@ async def host_add(request: Request, user: User = Depends(require("sutra.hosts.m
         h.groups = [g for g in db.scalars(select(SutraHostGroup)) if str(g.id) in gids]
     db.add(h)
     log_action(db, request, user, "sutra.host.create", v["name"], f"{v['protocol']} {v['address']}")
+    hostsync.finish_create(request, db, user, "sutra", h, plan)
     db.commit()
     flash(request, f"Host '{h.name}' added.")
     return back(f"/sutra/hosts/{h.id}")
@@ -213,16 +218,25 @@ async def host_reset_key(hid: int, request: Request, user: User = Depends(curren
     return back(f"/sutra/hosts/{hid}")
 
 
+def drop_host(db: Session, h: SutraHost) -> None:
+    """Delete a host and the grants on it."""
+    for g in db.scalars(select(SutraGrant).where(SutraGrant.host_scope == "host", SutraGrant.host_ref == h.id)):
+        db.delete(g)
+    db.delete(h)
+
+
 @router.post("/hosts/{hid:int}/delete")
 async def host_delete(hid: int, request: Request, user: User = Depends(require("sutra.hosts.manage")),
                       db: Session = Depends(get_db)):
-    await form_data(request)
+    data = await form_data(request)
     h = db.get(SutraHost, hid)
     if h:
-        for g in db.scalars(select(SutraGrant).where(SutraGrant.host_scope == "host", SutraGrant.host_ref == h.id)):
-            db.delete(g)
+        ask, others = hostsync.on_delete(request, db, user, "sutra", [h], data, f"/sutra/hosts/{hid}")
+        if ask:
+            return ask
         log_action(db, request, user, "sutra.host.delete", h.name)
-        db.delete(h)
+        drop_host(db, h)
+        hostsync.finish_delete(request, db, user, "sutra", [h], others)
         db.commit()
         flash(request, "Host deleted (its session history is kept).")
     return back("/sutra/hosts")
@@ -247,11 +261,13 @@ async def hosts_bulk(request: Request, user: User = Depends(current_user), db: S
     if action in ("group_add", "group_remove") and "sutra.access.manage" not in acc.perms:
         raise PermissionDenied("Changing host groups needs the permission sutra.access.manage.")
     if action == "delete":
+        ask, others = hostsync.on_delete(request, db, user, "sutra", hosts, data, "/sutra/hosts")
+        if ask:
+            return ask
         for h in hosts:
-            for g in db.scalars(select(SutraGrant).where(SutraGrant.host_scope == "host", SutraGrant.host_ref == h.id)):
-                db.delete(g)
             log_action(db, request, user, "sutra.host.delete", h.name, "bulk")
-            db.delete(h)
+            drop_host(db, h)
+        hostsync.finish_delete(request, db, user, "sutra", hosts, others)
         db.commit()
         flash(request, f"{len(hosts)} host(s) deleted (their session history is kept): {names}.")
     elif action in ("group_add", "group_remove"):
@@ -303,7 +319,7 @@ def export(kind: str, user: User = Depends(current_user), db: Session = Depends(
         groups = [g for g in groups if any(h.id in ids for h in g.hosts)]
     body = export_csv(kind, hosts, groups)
     return Response(body, media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": f'attachment; filename="baakshoili-sutra-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
+        "Content-Disposition": f'attachment; filename="ilmgrid-sutra-{kind}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
 @router.post("/import")
@@ -319,6 +335,7 @@ async def import_route(request: Request, user: User = Depends(require("sutra.hos
     except UnicodeDecodeError:
         text = blob.decode("latin-1")
     dry = data.get("dry_run") == "on"
+    had_hosts = set(db.scalars(select(SutraHost.id)))
     try:
         rep = import_csv(text, "update" if data.get("mode") == "update" else "add", user, db,
                          "sutra.access.manage" in user_permissions(user))
@@ -326,12 +343,15 @@ async def import_route(request: Request, user: User = Depends(require("sutra.hos
         db.rollback()
         flash(request, f"Import failed: {exc}", "danger")
         return back("/sutra/hosts")
+    also = hostsync.add_imported(request, db, user, "sutra", had_hosts) if data.get("also_other") == "on" else ""   # 3.59.0
     if dry:
         db.rollback()
     else:
         log_action(db, request, user, "sutra.import", rep.kind, rep.summary())
         db.commit()
     flash(request, ("Dry run (nothing saved): " if dry else "Imported: ") + rep.summary(), "info" if dry else "success")
+    if also:
+        flash(request, ("Dry run: " if dry else "") + also, "info")
     for line in rep.lines[:30]:
         flash(request, line, "warning")
     return back("/sutra/hosts")
@@ -446,7 +466,7 @@ async def grant_delete(gid: int, request: Request, user: User = Depends(require(
 def _connect_ok(user: User, db: Session) -> SutraAccess:
     acc = _acc(user, db)
     if "sutra.connect" not in acc.perms and not any(LEVELS.get(g.level, 0) >= 2 for g in acc.grants):
-        raise PermissionDenied("Missing permission: sutra.connect (or a Baakkalap grant with connect)")
+        raise PermissionDenied("Missing permission: sutra.connect (or a IlmAIS AccessHub grant with connect)")
     return acc
 
 
@@ -820,7 +840,7 @@ async def logs_export(request: Request, user: User = Depends(current_user), db: 
     log_action(db, request, user, "sutra.logs.export", f"{n} log(s)")
     db.commit()
     return Response(buf.getvalue(), media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="baakshoili-sutra-logs-{utcnow():%Y%m%d-%H%M}.zip"'})
+        "Content-Disposition": f'attachment; filename="ilmgrid-sutra-logs-{utcnow():%Y%m%d-%H%M}.zip"'})
 
 
 @router.post("/logs/{name}/delete")

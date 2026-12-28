@@ -1,4 +1,4 @@
-"""Knowledge base: Baak Songjom (module key ruddho), the iptables whitelist manager."""
+"""Knowledge base: IlmAIS Fortify (module key ruddho), the iptables whitelist manager."""
 from .model import SOP, Shot, check, click, fill, goto, js, select, wait
 
 HOST = "#hostTable a:has-text('{}')"
@@ -10,7 +10,7 @@ SHOW = "document.getElementById('{}').classList.add('show')"
 
 SOPS = [
     SOP("ruddho", "add-host", "Add a host (a server to protect)",
-        "Register a Linux server in Baak Songjom. After this you install the agent on it (next guide).",
+        "Register a Linux server in IlmAIS Fortify. After this you install the agent on it (next guide).",
         perms=["ruddho.hosts.manage"], pages=["/ruddho/hosts"],
         need=["The server's **name** (any short name, e.g. *web-01*) and its **IP address**."],
         steps=[
@@ -19,19 +19,20 @@ SOPS = [
                                       fill("#addHost input[name=description]", "Company web server")],
                  marks={1: "nav:/ruddho/hosts", 2: "button[data-bs-target='#addHost']", 3: "#addHost input[name=name]",
                         4: "#addHost input[name=ip]", 5: "#addHost input[name=description]", 6: "#addHost button.btn-baak"},
-                 then=[click("#addHost button.btn-baak"),
+                 then=[click("#addHost button.btn-baak"), click("#hostOnlyHere"),
                        goto("/ruddho/hosts"), js("document.getElementById('addHost').classList.add('show')"),
                        fill("#addHost input[name=name]", "sip-01"), fill("#addHost input[name=ip]", "10.10.1.31"),
-                       fill("#addHost input[name=description]", "SIP softswitch"), click("#addHost button.btn-baak")]),
-            "Open **Baak Songjom → Hosts** in the left menu.",
+                       fill("#addHost input[name=description]", "SIP softswitch"), click("#addHost button.btn-baak"), click("#hostOnlyHere")]),
+            "Open **IlmAIS Fortify → Hosts** in the left menu.",
             "Click **Add host** (the box may already be open).",
             "Type a short **Name** for the server, e.g. *web-01*.",
             "Type its **IP address**, e.g. *10.10.1.21*.",
             "Optional: a **Description** that helps others recognise it.",
-            "Click **Add**.",
+            "Click **Add**. If IlmAIS AccessHub does not have this server yet, the portal asks whether to add it there too: **Yes, add to both** or **No, only IlmAIS Fortify**.",
         ],
         result="The host is in the list with the status **awaiting agent**. Now install the agent on it.",
-        tips=["Many hosts at once? Use **Import / export → Import CSV file(s)** (see *Import and export with CSV*)."],
+        tips=["Deleting a host asks the same way: the matching IlmAIS AccessHub host (same IP or name) is deleted only if you confirm it.",
+              "Many hosts at once? Use **Import / export → Import CSV file(s)** (see *Import and export with CSV*)."],
         related=["enroll-agent", "bulk-enroll", "csv"]),
 
     SOP("ruddho", "enroll-agent", "Install the agent on a host (enroll)",
@@ -39,11 +40,11 @@ SOPS = [
         "You copy one command from the portal and run it on the server.",
         perms=["ruddho.hosts.manage"], pages=["/ruddho/hosts/"],
         need=["The host is already added (previous guide).",
-              "You can log in to the server with **root** or **sudo** (e.g. with PuTTY or Baakkalap).",
+              "You can log in to the server with **root** or **sudo** (e.g. with PuTTY or IlmAIS AccessHub).",
               "The server can open the portal's web address (outgoing HTTPS)."],
         steps=[
             Shot("/ruddho/hosts", marks={1: HOST.format("web-01")}, then=[click(HOST.format("web-01"))]),
-            "Open **Baak Songjom → Hosts** and click the host's name.",
+            "Open **IlmAIS Fortify → Hosts** and click the host's name.",
             Shot(None, marks={2: "form[action$='/enroll-token'] button"},
                  then=[click("form[action$='/enroll-token'] button")]),
             "Click **Generate enrollment command**.",
@@ -72,7 +73,7 @@ SOPS = [
                  marks={1: "nav:/ruddho/profiles", 2: "button[data-bs-target='#addProfile']", 3: "#addProfile input[name=name]",
                         4: "#addProfile input[name=description]", 5: "#addProfile button.btn-baak"},
                  then=[click("#addProfile button.btn-baak")]),
-            "Open **Baak Songjom → Whitelist policies**.",
+            "Open **IlmAIS Fortify → Whitelist policies**.",
             "Click **New policy**.",
             "Type a **Policy name**, e.g. *SSH-Admins* (letters, numbers, - and _).",
             "Type a **Description** in plain words.",
@@ -116,7 +117,7 @@ SOPS = [
             Shot(None, do=[*OPEN_WEB, check("#applyList label:has-text('SSH-Admins') input")],
                  marks={1: "main h1", 2: "#applyList label:has-text('SSH-Admins')", 3: "form[action$='/apply'] button.btn-baak"},
                  then=[click("form[action$='/apply'] button.btn-baak"), ("agent_sync", "web-01")]),
-            "Open **Baak Songjom → Hosts** and click the host.",
+            "Open **IlmAIS Fortify → Hosts** and click the host.",
             "Under **Apply whitelist policies**, tick the policy (or several).",
             "Click **Apply selected policies**.",
             Shot(None, do=OPEN_WEB, marks={4: "main .card:has-text('Applied whitelist policies') table", 5: "main .card:has-text('Agent status') dd"}),
@@ -134,7 +135,7 @@ SOPS = [
         perms=["ruddho.profiles.edit", "ruddho.profiles.edit_all"], pages=["/ruddho/profiles/"],
         steps=[
             Shot(None, do=OPEN_POLICY, marks={1: "nav:/ruddho/profiles", 2: "main table a[href*='edit=']"}),
-            "Open **Baak Songjom → Whitelist policies** and click the policy.",
+            "Open **IlmAIS Fortify → Whitelist policies** and click the policy.",
             "Click the **pencil** of the rule you want to change.",
             Shot(None, do=[click("main table a[href*='edit=']"), fill(RULE + "input[name=reference]", "CR-1021 admin PC (new IP)")],
                  marks={3: RULE + "input[name=src]", 4: RULE + "button.btn-baak"},
@@ -167,7 +168,7 @@ SOPS = [
                  marks={1: "nav:/ruddho/profiles", 2: "#rawAdd", 3: "#rawForm textarea", 4: "#rawForm input[name=at]",
                         5: "#rawForm input[name=reference]", 6: "#rawForm .raw-save"},
                  then=[click("#rawForm .raw-save")]),
-            "Open **Baak Songjom → Whitelist policies** and click the policy.",
+            "Open **IlmAIS Fortify → Whitelist policies** and click the policy.",
             "Click **+ Raw command**. (The small **+** on a rule opens the same form for the place right below that rule.)",
             "Paste the command. Several commands: one per line. Only commands that add a rule (`-A` or `-I`) are accepted.",
             "**Position**: leave it empty to follow the command (`-I` = first in this policy, `-A` = last), or type a number.",
@@ -189,7 +190,7 @@ SOPS = [
         perms=["ruddho.hosts.view", "ruddho.scoped"], pages=["/ruddho/hosts"],
         steps=[
             Shot("/ruddho/hosts", marks={1: "#hostTable thead", 2: "[data-facets='#hostTable']", 3: "input[data-table-filter='#hostTable']"}),
-            "In **Baak Songjom → Hosts**, each row shows the **Agent** status (online / offline / awaiting agent), "
+            "In **IlmAIS Fortify → Hosts**, each row shows the **Agent** status (online / offline / awaiting agent), "
             "the **Rules** state (in sync / pending change) and **INPUT has DROP** (a green tick is good).",
             "Use **Filter by** to show, for example, only offline hosts.",
             "Type in the **search box** to find a host by name, IP, group or policy.",
@@ -237,7 +238,7 @@ SOPS = [
                             "#gForm input[name=dport]"],
                         5: "#gSave"},
                  then=[click("#gSave")]),
-            "Open **Baak Songjom → Global baseline** (or *Administration → Settings → Baak Songjom → Policy push & approvals*).",
+            "Open **IlmAIS Fortify → Global baseline** (or *Administration → Settings → IlmAIS Fortify → Policy push & approvals*).",
             "Click **Add a global rule**.",
             "Choose the chain: **BR_BASE_TOP_IN** for traffic coming in, **BR_BASE_TOP_OUT** for traffic going out.",
             "Fill in the rule like any firewall rule: action, protocol, source / destination IP, ports and a comment.",
@@ -279,7 +280,7 @@ SOPS = [
         result="You get a bell notification when it is approved (the host is changed) or rejected (the host stays as it was).",
         tips=["Changed your mind? **Discard** puts everything back.",
               "Your own requests: open the link in the bell notification, or go to `/ruddho/approvals` (people who are not approvers see only their own requests there).",
-              "Requests can also be submitted automatically after some quiet minutes (Settings → Baak Songjom → Policy push & approvals)."],
+              "Requests can also be submitted automatically after some quiet minutes (Settings → IlmAIS Fortify → Policy push & approvals)."],
         related=["approve"]),
 
     SOP("ruddho", "approve", "Approve or reject a firewall change",
@@ -287,7 +288,7 @@ SOPS = [
         perms=["ruddho.approvals.manage", "ruddho.approver"], pages=["/ruddho/approvals"],
         steps=[
             Shot("/ruddho/approvals", marks={1: "nav:/ruddho/approvals", 2: "main table a[href^='/ruddho/approvals/']"}),
-            "Open **Baak Songjom → Approvals** (or click the link in the email / the red bell notification).",
+            "Open **IlmAIS Fortify → Approvals** (or click the link in the email / the red bell notification).",
             "Click the request (status *submitted*).",
             Shot(None, do=[click("main table a[href^='/ruddho/approvals/']"),
                            fill("form[action$='/approve'] input[name=note]", "OK, carrier A")],
@@ -307,7 +308,7 @@ SOPS = [
         perms=["ruddho.hosts.view", "ruddho.scoped"], pages=["/ruddho/events"],
         steps=[
             Shot("/ruddho/events", marks={1: "nav:/ruddho/events", 2: "main table thead", 3: "main table a[href^='/ruddho/events/']"}),
-            "Open **Baak Songjom → Firewall events**.",
+            "Open **IlmAIS Fortify → Firewall events**.",
             "Each line shows the time, host, severity (critical / warning / info) and what happened. Search and filter at the top.",
             "Click an event to see its details, e.g. **who** changed iptables by hand and the exact rules.",
         ],
@@ -328,7 +329,7 @@ SOPS = [
                  marks={1: "#mute .card-header", 2: "#muteWho", 3: "#mute select[name=minutes]",
                         4: "#mute input[name=reason]", 5: "#mute form[action$='/mute'] button"},
                  then=[click("#mute form[action$='/mute'] button")]),
-            "Open the host (**Baak Songjom → Hosts**, click its name) and scroll to **Mute notifications**.",
+            "Open the host (**IlmAIS Fortify → Hosts**, click its name) and scroll to **Mute notifications**.",
             "Choose **who** stops getting notifications: *Me*, *Another user* (type the email) or *Everyone*.",
             "Choose **for how long**.",
             "Optional: type a **reason**, e.g. *Maintenance window tonight*.",
@@ -371,7 +372,7 @@ SOPS = [
         perms=["ruddho.scripts.manage", "ruddho.scripts.run"], pages=["/ruddho/scripts"],
         steps=[
             Shot("/ruddho/scripts", marks={1: ["nav:/ruddho/scripts", "a[href='/ruddho/scripts?new=1']"]}),
-            "Open **Baak Songjom → Preset scripts** and click **New script**.",
+            "Open **IlmAIS Fortify → Preset scripts** and click **New script**.",
             Shot("/ruddho/scripts?new=1", do=[fill("form[action='/ruddho/scripts'] input[name=name]", "Disk usage"),
                                         fill("form[action='/ruddho/scripts'] input[name=description]", "Free space on every disk"),
                                         fill("#scriptBody", "df -h\nuptime")],
@@ -404,7 +405,7 @@ SOPS = [
                         3: "form[action='/ruddho/access/groups'].border-top select[name='host_ids[]']",
                         4: "form[action='/ruddho/access/groups'].border-top button"},
                  then=[click("form[action='/ruddho/access/groups'].border-top button")]),
-            "Open **Baak Songjom → Host groups & access**.",
+            "Open **IlmAIS Fortify → Host groups & access**.",
             "Under **Host groups**, type a group name, e.g. *Web servers*.",
             "Pick its hosts: click each one to tick or untick it. In a long list, type a name or IP in the search box above it.",
             "Click **Create group**.",
@@ -441,7 +442,7 @@ SOPS = [
                  marks={1: "#policyGroups .card-header", 2: "#pgroupForm input[name=name]",
                         3: "#pgroupForm select[name='profile_ids[]']", 4: "#pgroupForm button"},
                  then=[click("#pgroupForm button")]),
-            "Open **Baak Songjom → Host groups & access** and scroll to **Policy groups**.",
+            "Open **IlmAIS Fortify → Host groups & access** and scroll to **Policy groups**.",
             "Type a name for the new policy group, e.g. *Voice*, and a description if you like.",
             "Pick its policies: click each one to tick or untick it. In a long list, type in the search box above it.",
             "Click **Create policy group**.",
@@ -478,7 +479,7 @@ SOPS = [
             Shot("/ruddho/reports", do=[js("document.querySelector('[data-cols=default]').click()"), check("#c_mem_pct"),
                                         check("#c_storage_pct"), check("#c_base_end")],
                  marks={1: "nav:/ruddho/reports", 2: "#repStatus", 3: ["#repGroups", "#repHosts"], 4: "#repCols"}),
-            "Open **Baak Songjom → Host report** (or **Host report** on the Hosts page).",
+            "Open **IlmAIS Fortify → Host report** (or **Host report** on the Hosts page).",
             "Tick the host **status** you want: *online*, *offline*, *pending* (awaiting agent), or several.",
             "Optional: pick **host groups** and / or **single hosts**. Pick nothing to report on every host you can see.",
             "Tick the **columns**: one per piece of information. *all* beside a heading ticks that whole block; "
@@ -504,7 +505,7 @@ SOPS = [
             Shot("/ruddho/hardening", do=[fill("#hardEmails", "noc@example.com")],
                  marks={1: "nav:/ruddho/hardening", 2: ["#repStatus", "#repGroups", "#repHosts"], 3: "#hardParts", 4: "#hardEmails", 5: "#hardSubmit"},
                  then=[click("#hardSubmit"), ("agent_sync", "web-01"), ("agent_sync", "sip-01"), ("reload_until", "#hardRecent a:has-text('Open')")]),
-            "Open **Baak Songjom → Hardening report** (or **Hardening report** on the Hosts page).",
+            "Open **IlmAIS Fortify → Hardening report** (or **Hardening report** on the Hosts page).",
             "Choose the hosts: by **status**, **host groups** and / or **single hosts**. Pick nothing to check every host you can see.",
             "Tick what you want: **Hardening checks**, **User accounts**, **Last logins**. Tick *leave out what passed* to get only the problems.",
             "Type the **email address(es)**. The report names accounts and weak points, so send it only to people who need it.",
@@ -544,15 +545,18 @@ SOPS = [
         tips=["Open **Columns** in the import window to see every column and its meaning."]),
 
     SOP("ruddho", "bulk-enroll", "Install the agent on many hosts at once",
-        "Download one-time enrollment tokens for many hosts and let the Windows bulk installer put the agent on all of them over SSH.",
+        "Download a ready-to-run kit (bulk installer + one-time tokens) and put the agent on many hosts over SSH from your Windows PC.",
         perms=["ruddho.hosts.manage"], pages=["/ruddho/bulk-enroll"], level="advanced",
         steps=[
-            Shot("/ruddho/bulk-enroll", marks={1: "button[data-pick=awaiting]", 2: "#bulkTable", 3: "#bulkForm button.btn-baak", 4: "main ol"}),
+            Shot("/ruddho/bulk-enroll", marks={1: "button[data-pick=awaiting]", 2: "#bulkTable", 3: "#fbAdd", 4: "#bulkForm button.btn-baak", 5: "main ol"}),
             "Open **Hosts → Bulk enrollment** and click **Awaiting agent** (or tick hosts yourself).",
             "Check the ticked hosts.",
-            "Click **Download enrollment CSV**. Keep this file secret and delete it after use.",
-            "Follow the steps on the page to run `tools/ruddho-bulk-agent` on your Windows PC with the CSV.",
+            "Optional: **Attach a script** that runs on a host only when its normal enrollment fails, and tick when and on which systems.",
+            "Click **Download ready-to-run kit**. Keep this .zip secret and delete it after use.",
+            "On your Windows PC extract the .zip and double-click `run-windows.bat` (Python 3 is needed once).",
         ],
+        tips=["CentOS 7 / Issabel 4 / Elastix 4 hosts: a script that gets the packages from the CentOS archive is already in the kit.",
+              "**Download bulk installer** gives the tool alone, without tokens."],
         related=["enroll-agent"]),
 
     SOP("ruddho", "geoip", "Allow or block whole countries (GeoIP)",
@@ -560,7 +564,7 @@ SOPS = [
         perms=["ruddho.geoip.manage", "ruddho.profiles.view"], pages=["/ruddho/geoip"], level="advanced",
         steps=[
             Shot("/ruddho/geoip", marks={1: "nav:/ruddho/geoip", 2: "main .card"}),
-            "Open **Baak Songjom → GeoIP countries**.",
+            "Open **IlmAIS Fortify → GeoIP countries**.",
             "See which countries are loaded and when. With *GeoIP manage* you can **Update now** or upload a list.",
             Shot(None, do=OPEN_POLICY + [fill(RULE + "input[name=src_geo]", "BD")], marks={3: RULE + "input[name=src_geo]"}),
             "In a policy rule, type the country codes in **Source countries**, e.g. `BD` or `BD,SG`, and save the rule.",

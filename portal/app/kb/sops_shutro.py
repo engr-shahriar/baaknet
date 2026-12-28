@@ -1,4 +1,4 @@
-"""Knowledge base: Baak Shutro (module key shutro), tasks, tickets and workflow."""
+"""Knowledge base: IlmAIS TeamFlow (module key shutro), tasks, tickets and workflow."""
 from .model import SOP, Shot, check, click, fill, goto, js, select, wait  # noqa: F401
 
 DEMO_PW = "DemoPass12345"
@@ -27,18 +27,18 @@ SOPS = [
                                              fill(ST + "input[name=description]", "KAM: Rafiq, +880 1711 000000"),
                                              fill(ST + "input[name=description2]", "Rate 0.40 BDT/min")],
                  marks={1: ["nav:/shutro/stakeholders", "button[data-bs-target='#stModal']"], 2: ST + "input[name=name]",
-                        3: [ST + "input[name=description]", ST + "input[name=description2]", ST + "input[name=description3]"],
+                        3: [ST + "input[name=description]", ST + "input[name=description2]", ST + "input[name=description3]", ST + "input[name=description4]"],
                         4: ST + ".modal-footer .btn-baak"},
                  then=[click(ST + ".modal-footer .btn-baak"),
                        goto("/shutro/stakeholders"), click("button[data-bs-target='#stModal']"), wait(400),
                        fill(ST + "input[name=name]", "Bengal Bank PLC"), fill(ST + "input[name=description]", "Contact: IT desk"),
                        click(ST + ".modal-footer .btn-baak")]),
-            "Open **Baak Shutro → Stakeholders** and click **Add stakeholder**.",
+            "Open **IlmAIS TeamFlow → Stakeholders** and click **Add stakeholder**.",
             "Type the stakeholder's **Name**.",
-            "Optional: up to three **Descriptions** (contact, rate, address …). They are copied into *Additional Information* of a new task.",
+            "Optional: up to four **Descriptions** (contact, rate, address …). They are copied into *Additional Information* of a new task.",
             "Click **Save**.",
             Shot("/shutro/stakeholders", marks={5: "button[data-bs-target='#stImport']", 6: "#srcForm"}),
-            "Many at once: click **Import CSV** and choose a file with the columns `name, description, description2, description3`.",
+            "Many at once: click **Import CSV** and choose a file with the columns `name, description, description2, description3, description4`.",
             "From another system: fill in **Add an API / curl source** below (paste a curl command or the URL), click **Test**, then **Save source**.",
         ],
         related=["add-task"]),
@@ -51,17 +51,17 @@ SOPS = [
                  do=[select(TF + "select[name=stakeholder]", "Acme Telecom Ltd"), fill(TF + "input[name=agenda]", "Activate 50 SIP channels for call centre"),
                      select(TF + "select[name=matrix]", "1"), select(TF + "select[name=weight]", "4"), js(PICK_LEAD.replace("{}", "Ripa")),
                      js("(() => { const s = document.querySelector(\"#taskForm select[name='colead_ids[]']\"); "
-                        "[...s.options].forEach(o => o.selected = /Kamal/.test(o.text)); })()"),
+                        "[...s.options].forEach(o => o.selected = /Kamal/.test(o.text)); s.dispatchEvent(new Event('change', {bubbles: true})); })()"),
                      fill(TF + "input[name=reference]", "TT-55120"),
                      fill(TF + "textarea[name=details]", "Customer wants the trunk live before Sunday. Check IP whitelist and number allotment.")],
                  marks={1: "nav:/shutro/tasks/new", 2: TF + "select[name=stakeholder]", 3: TF + "input[name=agenda]",
                         4: [TF + "select[name=status]", TF + "select[name=matrix]", TF + "select[name=weight]"], 5: [TF + "select[name=lead_id]", TF + "select[name='colead_ids[]']"],
                         6: [TF + "input[name=start_at] + input", TF + "input[name=deadline] + input", TF + "input[name=reminder_at] + input"]}),
-            "Open **Baak Shutro → New task**.",
+            "Open **IlmAIS TeamFlow → New task**.",
             "Pick the **Stakeholder** (or *Else Other* and type a new one).",
             "Type the **Agenda**: what the task is about, in one line.",
             "Choose the **Status** (new tasks are *Pending*), the **Priority matrix** square (urgent / important) and the **Weight** 1–5.",
-            "Pick the **Lead**: the person responsible. Optional: one or more **Co-Leads** (hold **Ctrl** or **Shift** to pick several, or type in the filter box under the list). Lead and Co-Leads get the emails.",
+            "Pick the **Lead**: the person responsible. Optional: one or more **Co-Leads** (type a name in the search box above the list; click a person to pick, click again to remove). Lead and Co-Leads get the emails.",
             "Pick the **Start time**, **Deadline** and **Reminder** from the calendars. The reminder is set to **9 AM on the deadline** and moves with it when you change the deadline; set another time afterwards if you like.",
             Shot(None, login=RIPA, marks={7: [TF + "input[name=reference]", TF + "textarea[name=details]"], 8: "#shAddInfo", 9: "#shLeadOnly", 10: TF + ".card-footer button"},
                  then=[click(TF + ".card-footer button"),
@@ -115,7 +115,7 @@ SOPS = [
         perms=SH_ALL, pages=["/shutro"],
         steps=[
             Shot("/shutro", login=RIPA, marks={1: "nav:/shutro", 2: "#shCounters .sh-counter", 3: "#boards button[data-bs-target='#widgetModal']"}),
-            "Open **Baak Shutro → My dashboard**.",
+            "Open **IlmAIS TeamFlow → My dashboard**.",
             "The **counters** on top show how many tasks are open, overdue and so on. Click one to show only those tasks in the task list (click again for all).",
             "The **widgets** (boards) come first, the task list under them. Click **Add widget**.",
             Shot("/shutro", login=RIPA, do=[click("#boards button[data-bs-target='#widgetModal']"), wait(400),
@@ -149,7 +149,7 @@ SOPS = [
         perms=SH_ALL, pages=["/shutro/matrix"],
         steps=[
             Shot("/shutro/matrix", login=RIPA, marks={1: "nav:/shutro/matrix", 2: "main .btn-group", 3: ".sh-matrix"}),
-            "Open **Baak Shutro → Eisenhower matrix**.",
+            "Open **IlmAIS TeamFlow → Eisenhower matrix**.",
             "Choose **All tasks** or **My tasks**, and whether to show completed ones.",
             "Do the top-left square first. **Drag** a card to another square to change its priority.",
         ]),
@@ -162,10 +162,10 @@ SOPS = [
                  marks={1: ".modal.show .modal-body", 2: ".modal.show [data-act=complete]", 3: ".modal.show .input-group"}),
             "The **Reminder** box shows the Taskid, agenda, stakeholder, start and deadline. Click the Taskid to open the task.",
             "Click **Complete** if the task is done: its status becomes *Completed* and the email goes out.",
-            "Or pick a time (15 min is preselected) and click **Postpone**: the box comes back then.",
+            "Or pick a time, from 5 minutes to 14 days (15 min is preselected), and click **Postpone**: the box comes back then.",
         ],
         tips=["Closing the box with ✕ asks again in 5 minutes.",
-              "On the phone the reminder comes as a notification of the Baak SHOILI app."]),
+              "On the phone the reminder comes as a notification of the ilmGRID app."]),
 
     SOP("shutro", "email-settings", "Choose who gets task emails, and scheduled task lists",
         "Switch each email (new task, update, change, completed, reminder) on or off, add Cc / Bcc, edit subjects and intros, "
@@ -174,7 +174,7 @@ SOPS = [
         steps=[
             Shot("/shutro/settings", marks={1: "nav:/shutro/settings", 2: "input[name=mail_from]", 3: "main table tbody tr:first-child",
                                             4: "main form .card-footer .btn-baak"}),
-            "Open **Baak Shutro → Emails & schedules**.",
+            "Open **IlmAIS TeamFlow → Emails & schedules**.",
             "Optional: a separate **From** address and subject prefix for task emails.",
             "For each event: tick **on**, add **Cc / Bcc**, change the **subject** (placeholders like `{taskid}`, `{lead}`) and the intro text, "
             "and choose who also gets a bell / phone notification.",

@@ -5,7 +5,7 @@ DEMO_PW = "DemoPass12345"   # password of the demo users the capture tool create
 
 SOPS = [
     SOP("start", "sign-in", "Sign in to the portal",
-        "Open Baak SHOILI in your browser and sign in with your company Google account or with a user name and password.",
+        "Open ilmGRID in your browser and sign in with your company Google account or with a user name and password.",
         perms=[], pages=["/login"],
         need=["The portal address, e.g. `https://voicecloud.bol-online.com:14135` (ask your administrator).",
               "Your company Google account, or a user name and password that an administrator made for you."],
@@ -76,7 +76,7 @@ SOPS = [
             "Click **Mark all read** to clear the red number.",
             "Click **All notifications** to see older ones and filter them by colour.",
         ],
-        tips=["The Baak SHOILI phone app shows the same notifications on your phone."]),
+        tips=["The ilmGRID phone app shows the same notifications on your phone."]),
 
     SOP("start", "dashboard-widgets", "Add widgets to your own dashboard",
         "Choose what your Dashboard shows: summary counters, hosts, host groups, firewall events or policies. "
@@ -180,7 +180,7 @@ SOPS = [
                        fill("input[name=name]", "Junior Operator"), fill("#addUser input[name=password]", DEMO_PW),
                        select("#addUser select[name='role_ids[]']", ["Junior Operator"]),
                        click("form[action='/admin/users/new'] button")]),
-            "Optional (Baak Songjom): under **Approval of firewall changes**, add who must approve this role's firewall "
+            "Optional (IlmAIS Fortify): under **Approval of firewall changes**, add who must approve this role's firewall "
             "changes, e.g. `role:Admin`. Leave it empty if the role may change hosts directly.",
             "Click **Save role**.",
         ],
@@ -216,7 +216,7 @@ SOPS = [
         need=["Your mail server name and port, and (if it needs one) its user name and password. Ask your mail administrator."],
         steps=[
             Shot("/admin/settings/email", do=[fill("input[name=smtp_host]", "mx.example.com"), fill("input[name=smtp_port]", "25"),
-                                        fill("input[name=smtp_from]", "Baak SHOILI <shoili@example.com>")],
+                                        fill("input[name=smtp_from]", "ilmGRID <ilmgrid@example.com>")],
                  marks={1: "nav:/admin/settings", 2: "input[name=smtp_host]", 3: "input[name=smtp_port]", 4: "select[name=smtp_tls]",
                         5: ["input[name=smtp_user]", "input[name=smtp_password]"], 6: "input[name=smtp_from]"}),
             "Open **Administration → Settings** and click **Email (SMTP)** in the list.",
@@ -224,7 +224,7 @@ SOPS = [
             "Type the **SMTP port**: usually 25, 587 (STARTTLS) or 465 (SSL/TLS).",
             "Pick the **Connection security** your mail server uses.",
             "If the server needs a login, type its **username** and **password**. Leave both empty if it does not.",
-            "Type the **From** address people will see, e.g. `Baak SHOILI <shoili@company.com>`.",
+            "Type the **From** address people will see, e.g. `ilmGRID <ilmgrid@company.com>`.",
             Shot(None, marks={7: "#settingsForm button.btn-baak", 8: "form[action='/admin/settings/test-email'] button"},
                  do=[js("document.querySelector('form[action=\"/admin/settings/test-email\"]').scrollIntoView({block:'center'})")]),
             "Click **Save settings**.",
@@ -232,7 +232,7 @@ SOPS = [
         ],
         result="The test email arrives, and the **Email delivery** table shows it as *sent*.",
         tips=["*Relay access denied*: your mail server does not accept mail from the portal's IP address. Ask the mail administrator to allow it, or use a user name and password.",
-              "Each module can have its own From address and subject prefix on its own settings page, e.g. **Settings → Baak Songjom → Alerts & emails**. The table **Sender per module** shows them all."]),
+              "Each module can have its own From address and subject prefix on its own settings page, e.g. **Settings → IlmAIS Fortify → Alerts & emails**. The table **Sender per module** shows them all."]),
 
     SOP("admin", "twofa", "Turn on two-step verification at login",
         "Force every password / Google sign-in to confirm a one-time code emailed to the user. It is on by "
@@ -276,8 +276,32 @@ SOPS = [
         ],
         result="Everyone you picked sees it in their bell (and email). It is written in the audit log."),
 
+    SOP("admin", "branding", "Use your own name and logo (branding)",
+        "Change the product, module and agent names, the login page texts and links, the logos and the tab icon. Branding is "
+        "locked until you enter a code from the product owner.",
+        perms=["settings.manage"], pages=["/admin/settings/branding"], level="advanced",
+        need=["You are a superadmin.", "Email (SMTP) is set up, because the unlock request is sent by email."],
+        steps=[
+            Shot("/admin/settings/branding", marks={1: "nav:/admin/settings", 2: "#askBtn"}),
+            "Open **Administration → Settings** and click **Branding**.",
+            "Click **Unlock…** (or any of the grey options).",
+            Shot(None, do=[click("#askBtn"), ("waitfor", "#askModal.show"), fill("#askName", "Ripa"), fill("#askEmail", "ripa@example.com")],
+                 marks={3: ["#askName", "#askEmail"], 4: "#askMsg", 5: "#askModal button.btn-baak"}),
+            "Type your **name** and the **email** address where you want the answer.",
+            "Change the **message** if you like.",
+            "Click **Send request**. The product owner answers to your address and gives you a 6-digit code.",
+            "Back on this page, type the code and click **Unlock**. This server then stays unlocked for good.",
+            "Choose pictures, type names and texts, and click **Save branding**. The preview at the bottom shows the login page.",
+        ],
+        result="Everyone sees the new names and logos at once: pages, guides, notifications and emails.",
+        tips=["The recommended size is written under each logo. SVG and animated GIF / WebP / PNG files work too.",
+              "Empty a field to get its built-in text back. Type a single `-` to leave a login page text out.",
+              "Only displayed names change. Links, permissions and the agent service on the hosts stay the same.",
+              "The code works for 14 days. After 10 wrong tries, send a new request."],
+        related=["admin/email-settings"]),
+
     SOP("admin", "modules", "Switch a module on or off",
-        "Turn a whole module (Baak Songjom, Baakkalap, Baak Boraddo, Baak Shutro) on or off without reinstalling.",
+        "Turn a whole module (IlmAIS Fortify, IlmAIS AccessHub, IlmAIS TelcoCore, IlmAIS TeamFlow) on or off without reinstalling.",
         perms=["settings.manage"], pages=["/admin/settings/modules"], level="advanced",
         steps=[
             Shot("/admin/settings/modules",
@@ -286,7 +310,7 @@ SOPS = [
             "Click **Save modules**.",
         ],
         result="The module's menu appears or disappears for everyone. Its data is kept while it is off.",
-        tips=["Baak Songjom agents keep their rules and keep reporting even while the module is off."]),
+        tips=["IlmAIS Fortify agents keep their rules and keep reporting even while the module is off."]),
 
     SOP("admin", "storage", "Set how long data is kept and free storage",
         "Logs, emails, events, backups and history are cleaned up every night. See what takes space, choose how long each "
@@ -309,7 +333,7 @@ SOPS = [
         result="**Last clean-ups** lists what was removed, when and by whom. The audit log has it too.",
         tips=["The database files do not shrink when rows are deleted; the space is used again for new data. **Compact database now** gives it back to the disk.",
               "Emails still waiting to be sent, open requests, open tasks and running session logs are never deleted.",
-              "How many files a task update may carry is set in **Baak Shutro → Emails & schedules**."],
+              "How many files a task update may carry is set in **IlmAIS TeamFlow → Emails & schedules**."],
         related=["admin/backup", "admin/audit"]),
 
     SOP("admin", "backup", "Make a backup and restore it",

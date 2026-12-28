@@ -24,10 +24,10 @@ Approvers: {% for a in r.approvers %}<code>{{ a.kind }}:{{ a.value }}</code> {% 
 {% elif r.status == 'pending' %}<div class="small text-secondary align-self-center">Waiting for an approver.{% if r.requested_by == user.email %} You cannot approve your own request.{% endif %}</div>{% endif %}
 {% if can_discard and not can_approve %}<form method="post" action="/ruddho/approvals/{{ r.id }}/discard" onsubmit="return confirm('Discard these changes and put the host back as it was?')">{{ csrf_field() }}<button class="btn btn-outline-secondary"><i class="bi bi-trash"></i> Discard changes</button></form>{% endif %}
 </div>
-<div class="card mb-3"><div class="card-header">Difference in iptables <span class="small text-secondary">(- now on the host, + after approval)</span></div>
+<div class="card mb-3"><div class="card-header">Difference in the firewall rules <span class="small text-secondary">(- now on the host, + after approval)</span></div>
 <pre class="m-0 p-3 small bg-body-tertiary" style="max-height:420px;overflow:auto">{% for line in diff.splitlines() %}<span class="{{ 'text-success' if line.startswith('+') and not line.startswith('+++') else ('text-danger' if line.startswith('-') and not line.startswith('---') else '') }}">{{ line }}</span>
 {% endfor %}</pre></div>
-<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#exp" role="button"><i class="bi bi-file-earmark-code"></i> Complete iptables-save after approval (expected)</div>
+<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#exp" role="button"><i class="bi bi-file-earmark-code"></i> {{ "Complete iptables-save" if not expected.startswith("# backend: ") else "Rules of this portal" }} after approval (expected)</div>
 <div class="collapse show" id="exp"><pre class="m-0 p-3 small bg-body-tertiary" style="max-height:600px;overflow:auto">{{ expected }}</pre></div></div>
 {% endif %}
 {% endblock %}

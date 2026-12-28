@@ -1,4 +1,4 @@
-"""Baak Shutro: constants, time helpers, permissions, task values and the change log."""
+"""IlmAIS TeamFlow: constants, time helpers, permissions, task values and the change log."""
 from __future__ import annotations
 
 import datetime as dt
@@ -18,7 +18,16 @@ MATRIX = {1: "Urgent & Important", 2: "Urgent & Less Important", 3: "Important &
 MATRIX_SHORT = {1: "Do now", 2: "Delegate", 3: "Schedule", 4: "Eliminate"}
 MATRIX_BADGES = {1: "danger", 2: "warning", 3: "primary", 4: "secondary"}
 WEIGHTS = (1, 2, 3, 4, 5)
-SNOOZE_MINUTES = (5, 10, 15, 30, 60, 180)
+SNOOZE_MINUTES = (5, 10, 15, 30, 60, 180, 1440, 2880, 4320, 7200, 10080, 20160)   # 3.58.0: also 1, 2, 3, 5, 7, 14 days
+
+
+def snooze_label(mins: int) -> str:
+    """15 -> "15 min", 180 -> "3 hr", 1440 -> "1 day"."""
+    if mins >= 1440:
+        return f"{mins // 1440} day{'s' if mins >= 2880 else ''}"
+    return f"{mins // 60} hr" if mins >= 60 else f"{mins} min"
+
+
 FIELD_LABELS = {"taskid": "Taskid", "stakeholder": "Stakeholder", "agenda": "Agenda", "status": "Status",
                 "matrix": "Priority Matrix", "weight": "Priority Weight", "lead": "Lead", "colead": "Co-Lead", "details": "Details",
                 "additional_info": "Additional Information",

@@ -1,7 +1,7 @@
 {% from "_subject_picker.html" import subject_picker %}
 {% set sev_cls = {'critical': 'danger', 'warning': 'warning', 'approval': 'primary', 'info': 'info', 'success': 'success'} %}
 <div class="card mb-3" id="notifyRules"><div class="card-header"><i class="bi bi-bell"></i> Notification rules <span class="small text-secondary">who gets which host notifications, by severity and host / host group</span></div>
-<div class="card-body small text-secondary pb-0">Each rule adds people to Baak Songjom host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
+<div class="card-body small text-secondary pb-0">Each rule adds people to IlmAIS Fortify host notifications (agent alerts, firewall changes, approvals) of the ticked severities, for all hosts, some host groups or some hosts, as a bell notification, an email or both.
   They come on top of <i>Extra notification emails</i> and the <code>alerts.receive</code> switches above (turn those off to rely on the rules only). A person matched by several rules gets one notification.</div>
 <div class="table-responsive"><table data-columns="admin-notify-rules" data-sortable class="table table-sm mb-0 align-middle mt-2">
 <thead><tr><th>Who</th><th>Severities</th><th>Hosts</th><th>Channel</th><th></th></tr></thead><tbody>

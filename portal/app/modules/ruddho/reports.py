@@ -34,6 +34,7 @@ from . import baseline as bl
 from . import hardening as hd
 from .access import Access
 from .agent_api import agent_supports_security
+from .fwbackend import effective as fw_effective
 from .routes import back, log
 
 router = APIRouter(prefix="/ruddho")
@@ -139,6 +140,7 @@ COLUMNS: list[tuple[str, str, str, object]] = [
     ("agent_update", "Newer agent", "Agent", lambda h, c: c["agent_new"]),
     ("rules_state", "Rules state", "Agent", lambda h, c: _sync(h)),
     ("held", "Held for approval", "Agent", lambda h, c: _yes(h.held_desired_json)),
+    ("fw_type", "Firewall type", "Firewall", lambda h, c: fw_effective(h)),   # 3.62.0
     ("input_policy", "INPUT policy", "Firewall", lambda h, c: c["status"].get("input_policy", "")),
     ("input_drop", "INPUT has DROP", "Firewall", lambda h, c: _drop(c)),
     ("managed_ok", "Managed chains", "Firewall",

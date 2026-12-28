@@ -1,1 +1,1 @@
-"""Module 2: Baakkalap - remote access (SSH / RDP / VNC) from the browser."""
+"""Module 2: IlmAIS AccessHub - remote access (SSH / RDP / VNC) from the browser."""

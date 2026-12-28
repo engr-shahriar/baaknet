@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block content %}
+{% block content %}{% set native = (text or "").startswith("# backend: ") %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
   <div><a href="/ruddho/hosts/{{ host.id }}" class="small frame-hide">&larr; {{ host.name }}</a>
-  <h1 class="h4 mb-0"><i class="bi bi-table"></i> iptables -nvL <span class="text-secondary h6">{{ host.name }} ({{ host.ip }})</span></h1>
+  <h1 class="h4 mb-0"><i class="bi bi-table"></i> {{ "Rules with counters" if native else "iptables -nvL" }} <span class="text-secondary h6">{{ host.name }} ({{ host.ip }})</span></h1>
   <div class="small text-secondary">
     {% if live %}{% if host.listing_at %}Taken on the host at {{ host.listing_at|ts }}.{% endif %}
       {% if waiting %}<span id="lwait"><span class="spinner-border spinner-border-sm"></span> Asking the agent for a fresh copy (arrives with its next sync, up to {{ poll }} s)…</span>{% endif %}
@@ -11,7 +11,7 @@
   <div class="d-flex gap-2">
     <input id="lfilter" class="form-control form-control-sm" style="width:16em" placeholder="Highlight text (IP, port, chain)">
     <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/listing"><i class="bi bi-arrow-clockwise"></i> Refresh</a>
-    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> iptables-save</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts/{{ host.id }}/ruleset" target="_blank"><i class="bi bi-file-earmark-code"></i> {{ "Ruleset" if native else "iptables-save" }}</a>
   </div>
 </div>
 <div class="small text-secondary mb-2">How to read it: each <b>Chain</b> is checked top to bottom; the first rule that matches decides (<b>target</b> ACCEPT / DROP / REJECT, or a jump into another chain such as <code>BR_…</code>). If nothing matches, the chain's <b>policy</b> applies. <b>pkts / bytes</b> = traffic that matched the rule since it was created or counters were reset. <code>0.0.0.0/0</code> = any address, <code>*</code> = any interface.</div>

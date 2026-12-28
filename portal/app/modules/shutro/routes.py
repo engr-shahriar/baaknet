@@ -1,4 +1,4 @@
-"""Baak Shutro pages (3.23.0): dashboard with boards, tasks, updates, Eisenhower matrix, reminders."""
+"""IlmAIS TeamFlow pages (3.23.0): dashboard with boards, tasks, updates, Eisenhower matrix, reminders."""
 from __future__ import annotations
 
 import datetime as dt
@@ -15,7 +15,7 @@ from ...db import get_db
 from ...models import ShAttachment, ShChange, ShStakeholder, ShTask, ShUpdate, ShWidget, User, utcnow
 from ...web import PermissionDenied, client_ip, current_user, flash, form_data, form_with_files, render
 from . import attach, mail
-from .common import (EDIT_FIELDS, FIELD_LABELS, GROUPS, MATRIX, MATRIX_BADGES, MATRIX_SHORT, SNOOZE_MINUTES, SORTS,
+from .common import (EDIT_FIELDS, FIELD_LABELS, GROUPS, MATRIX, MATRIX_BADGES, MATRIX_SHORT, SNOOZE_MINUTES, SORTS, snooze_label,
                      STATUS_BADGES, STATUSES, WEIGHTS, can_delete, can_edit, can_see, can_update, auto_reminder, default_start, fmt_d, leads_task,
                      fmt_dt, iso_local, log_change, parse_local, perms_of, short_user, snapshot, sort_key, user_label,
                      users, visible_query)
@@ -35,7 +35,7 @@ def log(db, request, user, action, target, details=""):
 
 def _any(user: User = Depends(current_user)) -> User:
     if not perms_of(user):
-        raise PermissionDenied("Missing permission: shutro.view (Baak Shutro)")
+        raise PermissionDenied("Missing permission: shutro.view (IlmAIS TeamFlow)")
     return user
 
 
@@ -66,8 +66,8 @@ def stakeholder_names(db: Session, keep: str = "") -> list[str]:
 
 
 def stakeholder_info(db: Session) -> dict[str, str]:
-    """Stakeholder name -> its descriptions 1-3 joined by line breaks (fills "Additional Information", 3.28.0)."""
-    return {s.name: "\n".join(x.strip() for x in (s.description, s.description2, s.description3) if (x or "").strip())
+    """Stakeholder name -> its descriptions 1-4 joined by line breaks (fills "Additional Information", 3.28.0)."""
+    return {s.name: "\n".join(x.strip() for x in (s.description, s.description2, s.description3, s.description4) if (x or "").strip())
             for s in db.scalars(select(ShStakeholder))}
 
 
@@ -604,7 +604,7 @@ async def reminder_act(tid: int, request: Request, user: User = Depends(_any), d
             mins = 15
         mins = mins if mins in SNOOZE_MINUTES else 15
         t.reminder_at, t.reminder_state = utcnow() + dt.timedelta(minutes=mins), ""
-        log_change(db, t, user.email, "field", "reminder_at", "", f"postponed {mins} min to {fmt_dt(t.reminder_at)}")
+        log_change(db, t, user.email, "field", "reminder_at", "", f"postponed {snooze_label(mins)} to {fmt_dt(t.reminder_at)}")
     else:
         t.reminder_state = "done"
     db.commit()

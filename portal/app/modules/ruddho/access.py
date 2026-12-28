@@ -1,4 +1,4 @@
-"""Scoped access for Baak Songjom.
+"""Scoped access for IlmAIS Fortify.
 
 Global role permissions (rbac.PERMISSIONS) still work exactly as before and cover ALL hosts / profiles:
   ruddho.hosts.view, ruddho.hosts.manage, ruddho.profiles.view, ruddho.apply, ruddho.profiles.edit(_all).

@@ -337,7 +337,7 @@ document.querySelectorAll('[data-table-filter]').forEach(inp => {
   load(); setInterval(load, 30000);
 })();
 
-// ---- Baak SHOILI apps. The Android app (3.4.0) and the Windows app (3.46.0, APP.desktop) show this portal in a
+// ---- ilmGRID apps. The Android app (3.4.0) and the Windows app (3.46.0, APP.desktop) show this portal in a
 // WebView and add window.BaakSALApp. Both register for push notifications and get the app menu button below.
 // Android only: a WebView cannot save files made in the page or answers to POST forms, so those (export / download
 // forms, SFTP files) are fetched here and handed to the app in pieces; the app saves them in the phone's Downloads
@@ -523,7 +523,7 @@ document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('
   }));
 })();
 
-// 3.37.0: edit an access grant in its add form (Baak Songjom access page and the "Who can access" cards).
+// 3.37.0: edit an access grant in its add form (IlmAIS Fortify access page and the "Who can access" cards).
 // <button data-grant-edit="#formId" data-grant='{"id","subject","kind","value","host","policy","level","mh"}'>
 (function () {
   const setSel = (sel, v) => { if (sel && [...sel.options].some(o => o.value === v)) { sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; } return false; };
@@ -556,17 +556,6 @@ document.querySelectorAll('[data-filter]').forEach(inp => inp.addEventListener('
     f.classList.remove('bg-warning-subtle');
   }));
 })();
-
-// 3.38.0: <input data-filter-select> right after a <select multiple>: typing hides the options that do not match
-// (selected options always stay visible).
-document.querySelectorAll('[data-filter-select]').forEach(inp => {
-  const sel = inp.previousElementSibling;
-  if (!sel || sel.tagName !== 'SELECT') return;
-  inp.addEventListener('input', () => {
-    const q = inp.value.toLowerCase().trim();
-    [...sel.options].forEach(o => { o.hidden = !!q && !o.selected && !o.textContent.toLowerCase().includes(q); });
-  });
-});
 
 // 3.39.0: search box for multi-select lists (<select multiple data-pick-filter>), e.g. the hosts of a host group or
 // the policies of a policy group. Typing hides the options that do not match (hidden ones stay selected and are
@@ -614,8 +603,9 @@ document.querySelectorAll('select[multiple][data-pick-filter]').forEach(sel => {
   const form = document.getElementById('rawForm'), box = document.getElementById('rawBox');
   if (!form || !box) return;
   const E = form.elements, id = form.querySelector('.raw-id');
+  const title = form.querySelector('.raw-title').textContent;
   const mode = editing => {
-    form.querySelector('.raw-title').textContent = editing ? 'Edit raw iptables rule' : 'Add raw iptables rule(s)';
+    form.querySelector('.raw-title').textContent = editing ? title.replace('Add', 'Edit').replace('(s)', '') : title;
     form.querySelector('.raw-save').textContent = editing ? 'Save raw rule' : 'Add raw rule';
     form.querySelector('.raw-at-box').classList.toggle('d-none', editing);
   };

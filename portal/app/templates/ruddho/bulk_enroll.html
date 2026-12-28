@@ -3,17 +3,19 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-2">
   <h1 class="h4 mb-0"><i class="bi bi-cloud-download"></i> Bulk enrollment</h1>
-  <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-arrow-left"></i> Target hosts</a>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-primary btn-sm" id="toolDownload" href="/ruddho/bulk-enroll/tool"><i class="bi bi-file-earmark-zip"></i> Download bulk installer</a>
+    <a class="btn btn-outline-secondary btn-sm" href="/ruddho/hosts"><i class="bi bi-arrow-left"></i> Target hosts</a>
+  </div>
 </div>
-<p class="text-secondary small mb-3">Install the agent on many hosts at once from your own workstation: tick the hosts, download the
-enrollment CSV (one new token per host, valid {{ ttl }} h, usable once) and run the <b>bulk agent installer</b>
-(<code>tools/ruddho-bulk-agent</code> in the repository) with it. The installer logs in to each host over SSH with your sudo account,
+<p class="text-secondary small mb-3">Install the agent on many hosts at once from your own workstation: tick the hosts and download the
+<b>ready-to-run kit</b>: the bulk installer together with one new enrollment token per host (valid {{ ttl }} h, usable once). The installer logs in to each host over SSH with your sudo account,
 installs the agent and enrolls it. The hosts do not need to reach the portal during the install; the running agent does
 (README §8.5).</p>
 
 <div class="row g-3">
 <div class="col-xl-8">
-<form method="post" action="/ruddho/bulk-enroll" id="bulkForm">{{ csrf_field() }}
+<form method="post" action="/ruddho/bulk-enroll" id="bulkForm" enctype="multipart/form-data">{{ csrf_field() }}
 <div class="card">
   <div class="card-header d-flex flex-wrap gap-2 align-items-center">
     <span class="me-auto"><b id="pickCount">0</b> of {{ hosts|length }} ticked · {{ awaiting }} awaiting agent</span>
@@ -36,11 +38,30 @@ installs the agent and enrolls it. The hosts do not need to reach the portal dur
   </tr>
   {% else %}<tr><td colspan="6" class="text-center text-secondary py-4">No hosts you may manage.</td></tr>{% endfor %}
   </tbody></table></div>
+  <div class="card-body border-top" id="fallbackBox">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <b class="me-auto"><i class="bi bi-life-preserver"></i> Fallback scripts <span class="fw-normal text-secondary small">(optional, only in the kit)</span></b>
+      <button type="button" class="btn btn-outline-primary btn-sm" id="fbAdd"><i class="bi bi-paperclip"></i> Attach a script</button>
+    </div>
+    <div class="small text-secondary">Run on a host, as root, only when its normal enrollment fails; after a script ends well the enrollment is tried
+      again. It gets the portal address and the host's token at run time as <code>$BAAK_PORTAL_URL</code> and <code>$BAAK_TOKEN</code>
+      (README §8.6). A script for <b>CentOS 7</b>, whose package mirrors are gone, is always in the installer.</div>
+    <div id="fbRows"></div>
+    <template id="fbRow"><div class="border rounded p-2 mt-2 fb-row"><div class="row g-2">
+      <div class="col-md-6"><label class="form-label small mb-1">Script</label><input class="form-control form-control-sm" type="file" data-n="fb_file__" required></div>
+      <div class="col-md-6"><label class="form-label small mb-1">Only on these systems</label><input class="form-control form-control-sm" data-n="fb_os__" maxlength="500" placeholder="every system, or e.g. centos 7, ubuntu 16.04"></div>
+      <div class="col-12 small"><span class="me-2">Run when:</span>
+        {% for key, text in fail_on.items() %}<label class="me-3 text-nowrap"><input class="form-check-input" type="checkbox" data-n="fb_on__" value="{{ key }}" {% if key == 'any' %}checked{% endif %}> {{ text }}</label> {% endfor %}</div>
+      <div class="col-md-9"><input class="form-control form-control-sm" data-n="fb_hosts__" maxlength="500" placeholder="every ticked host, or names / IPs, e.g. pbx-*, 10.0.5.*" aria-label="Only on these hosts"></div>
+      <div class="col-md-3 text-end"><button type="button" class="btn btn-outline-danger btn-sm fb-del"><i class="bi bi-x-lg"></i> Remove</button></div>
+    </div></div></template>
+  </div>
   <div class="card-footer">
     <div class="small text-warning-emphasis mb-2" id="enrolledWarn" hidden><i class="bi bi-exclamation-triangle"></i>
       Some ticked hosts already have an agent. They keep it until the installer enrolls a new one, which replaces its key.</div>
-    <button class="btn btn-baak"><i class="bi bi-download"></i> Download enrollment CSV</button>
-    <span class="small text-secondary ms-2">Generates new tokens: an older command or CSV for these hosts stops working.</span>
+    <button class="btn btn-baak" name="what" value="kit"><i class="bi bi-file-earmark-zip"></i> Download ready-to-run kit</button>
+    <button class="btn btn-outline-primary" name="what" value="csv" formnovalidate><i class="bi bi-download"></i> Enrollment CSV only</button>
+    <span class="small text-secondary ms-2">Generates new tokens: an older command, CSV or kit for these hosts stops working.</span>
   </div>
 </div>
 </form>
@@ -48,12 +69,13 @@ installs the agent and enrolls it. The hosts do not need to reach the portal dur
 <div class="col-xl-4">
 <div class="card"><div class="card-header"><i class="bi bi-windows"></i> Then on your workstation</div><div class="card-body small">
 <ol class="ps-3 mb-2">
-  <li>Once: install Python 3 and run <code>run-windows.bat</code> (or <code>py -m pip install -r requirements.txt</code>) in <code>tools\ruddho-bulk-agent</code>.</li>
-  <li>Test first (installs nothing, uses no token):
+  <li>Once: install Python 3 from python.org (tick <i>Add python.exe to PATH</i>).</li>
+  <li><b>Extract</b> the whole kit (.zip) to a folder, then double-click <code>run-windows.bat</code>. It installs what it needs and asks for the SSH user, ports and password.</li>
+  <li>Or in a command window. Test first (installs nothing, uses no token):
 <pre class="mb-1 bg-body-tertiary p-2 rounded small" style="white-space:pre-wrap">py baak-bulk-agent.py --portal {{ public_url }} --tokens nirbaak-enrollment-….csv --user YOURUSER --ports 78,22 --check</pre></li>
   <li>Install: the same command without <code>--check</code>.</li>
 </ol>
-<p class="mb-1">The CSV is a secret: anyone holding it can enroll a machine as one of these hosts for {{ ttl }} h. Delete it after the run.</p>
+<p class="mb-1">The CSV, also inside the kit, is a secret: anyone holding it can enroll a machine as one of these hosts for {{ ttl }} h. Delete it after the run.</p>
 <p class="mb-0">Optional columns <code>ssh_port</code> and <code>ssh_user</code> in the CSV override <code>--ports</code> / <code>--user</code> per host.</p>
 </div></div>
 </div>
@@ -83,6 +105,23 @@ installs the agent and enrolls it. The hosts do not need to reach the portal dur
       refresh();
       ev.target.value = '';
     });
+  });
+  // fallback scripts: every row gets its own number, so its file and conditions stay together
+  let fbNext = 1;
+  const rows = document.getElementById('fbRows');
+  document.getElementById('fbAdd').addEventListener('click', () => {
+    const row = document.getElementById('fbRow').content.cloneNode(true).firstElementChild, n = fbNext++;
+    row.querySelectorAll('[data-n]').forEach(e => { e.name = e.dataset.n + n + (e.type === 'checkbox' ? '[]' : ''); });
+    row.querySelector('.fb-del').addEventListener('click', () => row.remove());
+    const on = Array.from(row.querySelectorAll('input[type=checkbox]')), any = on.find(c => c.value === 'any');
+    // "any failure" covers the single ones, except "cannot reach the portal"
+    on.forEach(c => c.addEventListener('change', () => {
+      if (c === any && any.checked) on.forEach(o => { if (o !== any && o.value !== 'unreachable') o.checked = false; });
+      else if (c.checked && c.value !== 'unreachable') any.checked = false;
+      if (!on.some(o => o.checked)) any.checked = true;
+    }));
+    rows.appendChild(row);
+    row.querySelector('input[type=file]').click();
   });
   refresh();
 })();

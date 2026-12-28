@@ -1,4 +1,4 @@
-"""Global baseline rules (3.30.0): Baak Songjom -> Global baseline (/ruddho/baseline).
+"""Global baseline rules (3.30.0): IlmAIS Fortify -> Global baseline (/ruddho/baseline).
 
 Rules added here go into BR_BASE_TOP_IN (filter / INPUT) or BR_BASE_TOP_OUT (filter / OUTPUT) of EVERY host:
 the hosts there now, and every host added later (baseline.load merges them in). An edit reaches every host at
@@ -81,7 +81,7 @@ def _patch_held(host: Host, req, glob: dict) -> None:
                                 base_loopback=before.get("base_loopback", host.base_loopback),
                                 base_established=before.get("base_established", host.base_established),
                                 base_icmp=before.get("base_icmp", host.base_icmp))
-    desired["baseline"].update(_base_rules(host, bl.load(old, glob)))
+    desired["baseline"].update(_base_rules(host, bl.load(old, glob), desired.get("backend") or "iptables"))
     host.held_desired_json = json.dumps(desired)
 
 
@@ -102,7 +102,7 @@ def push_all(db: Session, user: User, text: str, request: Request | None = None)
           ip=client_ip(request) if request is not None else "")
     if get_bool(db, "notify_portal_changes"):
         queue_email(db, f"CHANGE: global baseline {text}",
-                    f"Change made in the portal (Baak Songjom -> Global baseline):\n  {text}\n  by {user.email}\n\n"
+                    f"Change made in the portal (IlmAIS Fortify -> Global baseline):\n  {text}\n  by {user.email}\n\n"
                     f"It goes to every host ({len(hosts)}); each agent applies it on its next poll (about 15 s).",
                     module="ruddho")
     return len(hosts)
@@ -115,7 +115,7 @@ def global_page(request: Request, user: User = Depends(current_user), db: Sessio
     glob = bl.load_global(db)
     hosts = db.scalars(select(Host).order_by(Host.name)).all()
     return render(request, "ruddho/baseline_global.html", {
-        "glob": glob, "chains": bl.CHAINS, "base_text": bl.text, "ov": overrides(db, glob),
+        "glob": glob, "chains": bl.CHAINS, "base_text": bl.text, "raw_command": bl.raw_command, "ov": overrides(db, glob),
         "can_manage": "ruddho.baseline.global" in user_permissions(user),
         "raw_draft": request.session.pop("raw_draft_g", None),   # 3.48.0
         "raw_old": [h for h in hosts if not agent_supports_raw(h)] if any(r.get("raw") for c in glob.values() for r in c) else [],

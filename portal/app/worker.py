@@ -89,11 +89,11 @@ def auto_backup(db) -> None:
 
 
 def generate_pools(db) -> None:
-    """Baak Boraddo: create every number of the allowed prefixes as a Free row (200,000 per cycle)."""
+    """IlmAIS TelcoCore: create every number of the allowed prefixes as a Free row (200,000 per cycle)."""
     from .modules.boraddo.pool import generate_all
     n = generate_all(db, max_batches=10)
     if n:
-        log.info("Baak Boraddo: generated %d number(s) as Free", n)
+        log.info("IlmAIS TelcoCore: generated %d number(s) as Free", n)
 
 
 SYS_LABELS = {"cpu": "CPU (1-minute average)", "mem": "Memory", "disk": "Storage (root /)"}

@@ -1,4 +1,4 @@
-"""CSV import / export of Baakkalap hosts and host groups (same rules as Baak Songjom's CSV)."""
+"""CSV import / export of IlmAIS AccessHub hosts and host groups (same rules as IlmAIS Fortify's CSV)."""
 from __future__ import annotations
 
 import csv

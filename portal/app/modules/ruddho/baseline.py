@@ -12,7 +12,7 @@ The portal rule is always first in BR_BASE_TOP_IN and the default DROP is always
 so the agent can never lock itself out and nothing placed after the DROP would be dead.
 The old flags (base_established / base_loopback / base_icmp) are kept in step for agents before 1.19.0.
 
-3.30.0: global baseline rules (Baak Songjom -> Global baseline, setting `ruddho_global_base`)
+3.30.0: global baseline rules (IlmAIS Fortify -> Global baseline, setting `ruddho_global_base`)
     {"top": [{"id", "on", <custom rule fields>}, ...], "out": [...]}
 are merged into every host's BR_BASE_TOP_IN / BR_BASE_TOP_OUT when the host is loaded, so a new host has them
 from the start and an edit reaches every host. On a host a global rule is a row of kind "global"; the host keeps
@@ -27,6 +27,7 @@ only {"id": "g<gid>", "kind": "global", "gid", "on", "pinned"} of it:
 from __future__ import annotations
 
 import json
+import re
 import secrets
 
 from sqlalchemy.orm import object_session
@@ -36,7 +37,7 @@ from .rules import REF_BAD, RuleError, norm_iface, norm_ip, norm_ports
 BUILTIN_TOP = ("portal", "loopback", "established", "icmp")
 TARGETS = ("ACCEPT", "DROP", "REJECT", "RETURN")
 CHAINS = {"top": "BR_BASE_TOP_IN", "end": "BR_BASE_END_IN", "out": "BR_BASE_TOP_OUT"}
-LABELS = {"portal": "Baak SHOILI portal (always on, always first)", "loopback": "Loopback (-i lo)",
+LABELS = {"portal": "ilmGRID portal (always on, always first)", "loopback": "Loopback (-i lo)",
           "established": "RELATED,ESTABLISHED", "icmp": "ICMP (ping) from anywhere"}
 BASE_RULES_AGENT_MIN = (1, 20, 0)   # order 1.19.0; RETURN and BR_BASE_TOP_OUT rules 1.20.0
 DOCKER_AGENT_MIN = (1, 21, 0)       # 3.25.0: BR_BASE_DOCKER in DOCKER-USER
@@ -71,7 +72,7 @@ def _new_id() -> str:
 
 GLOBAL_KEY = "ruddho_global_base"
 GLOBAL_CHAINS = ("top", "out")
-RULE_KEYS = ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment", "raw")
+RULE_KEYS = ("protocol", "src", "dst", "in_iface", "out_iface", "sport", "dport", "target", "comment", "raw", "raw_fw")   # raw_fw 3.62.0: "nftables" = an nft rule
 
 
 def load_global(db) -> dict:
@@ -210,7 +211,7 @@ def raw_rule(parsed: dict, comment: str = "") -> dict:
     """3.48.0: a parsed raw command (rawrule.parse) as a baseline rule."""
     comment = " ".join(REF_BAD.sub(" ", str(comment or "")).split())[:120]
     return {"kind": "custom", "protocol": "all", "src": "", "dst": "", "sport": "", "dport": "", "in_iface": "",
-            "out_iface": "", "target": "RAW", "comment": comment, "raw": parsed["raw"]}
+            "out_iface": "", "target": "RAW", "comment": comment, "raw": parsed["raw"], "raw_fw": parsed.get("fw", "")}
 
 
 def raw_chain(parsed: list[dict], chosen: str, strict: bool) -> str:
@@ -235,7 +236,12 @@ def parse_raw(text_in: str, chosen, strict: bool, at=None) -> tuple[str, list[di
     """The commands of the raw form -> (chain, parsed commands). Raises RuleError."""
     from .rawrule import parse_many
     chosen = chosen if chosen in CHAINS else "top"
-    parsed = parse_many(text_in, "filter", "OUTPUT" if chosen == "out" else "INPUT")
+    # 3.62.0: "nft ..." lines are nftables rules; hosts on iptables leave them out, and the other way round
+    nft = re.match(r"^\s*(sudo\s+)?(\S*/)?nft\s", "\n".join(x for x in str(text_in or "").splitlines() if x.strip()
+                                                             and not x.strip().startswith("#"))) is not None
+    parsed = parse_many(text_in, "filter", "OUTPUT" if chosen == "out" else "INPUT", "nftables" if nft else "iptables")
+    for p in parsed:
+        p["fw"] = "nftables" if nft else ""
     chain = raw_chain(parsed, chosen, strict or at is not None)
     if strict and len(parsed) != 1:
         raise RuleError("One command only when editing a rule.")
@@ -260,6 +266,9 @@ def insert_raw(lst: list, rules: list[dict], parsed: list[dict], first: int, at=
     return where + 1
 
 def is_catch_all(r: dict) -> bool:
+    if r.get("raw") and r.get("raw_fw") == "nftables":
+        from .fwbackend import nft_catch_all
+        return nft_catch_all(r["raw"])
     if r.get("raw"):
         from .rawrule import matches_some, split
         args = split(r["raw"])
@@ -275,6 +284,8 @@ def text(r: dict) -> str:
         return {"portal": "-s <portal IP> -j ACCEPT", "loopback": "-i lo -j ACCEPT",
                 "established": "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
                 "icmp": "-p icmp -j ACCEPT"}[r["kind"]]
+    if r.get("raw") and r.get("raw_fw") == "nftables":
+        return "nft: " + r["raw"] + (f' comment "{r["comment"]}"' if r.get("comment") and "comment " not in r["raw"] else "")
     if r.get("raw"):
         from .rawrule import with_comment
         return with_comment(r["raw"], r.get("comment") or "")
@@ -298,12 +309,18 @@ def text(r: dict) -> str:
     return " ".join(a)
 
 
+def raw_command(r: dict, chain: str) -> str:
+    """3.62.0: a raw baseline rule as the command to edit (iptables or nft)."""
+    from .rawrule import command
+    return command("filter", "OUTPUT" if chain == "out" else "INPUT", r["raw"], r.get("raw_fw") or "iptables")
+
+
 def for_agent(data: dict) -> dict:
     """What the agent (1.19.0+) gets: the switched-on rules in order (portal first / DROP last are added by it)."""
     keys = ("kind",) + RULE_KEYS
 
     def one(r):   # a global rule is an ordinary own rule for the agent (no agent change)
-        d = {k: r[k] for k in keys if k in r and (k != "raw" or r[k])}
+        d = {k: r[k] for k in keys if k in r and (k not in ("raw", "raw_fw") or r[k])}
         if d["kind"] == "global":
             d["kind"] = "custom"
         return d

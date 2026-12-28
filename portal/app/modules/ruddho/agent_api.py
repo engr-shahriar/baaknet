@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...config import config
-from ...core import get_bool, get_int, get_setting, queue_alert, queue_email
+from ...core import get_bool, get_int, get_setting, new_names, queue_alert, queue_email
 from ...db import get_db
 import datetime as dt
 
@@ -71,10 +71,11 @@ def _ca_pem() -> str:
 def install_script(token: str = "", db: Session = Depends(get_db)):
     host = db.scalar(select(Host).where(Host.enroll_token_hash == sha(token))) if token else None
     if host is None or host.enroll_expires is None or host.enroll_expires < utcnow():
-        return PlainTextResponse("echo 'Baak Songjom: invalid or expired enrollment token' >&2; exit 1\n", 403)
+        return PlainTextResponse("echo 'IlmAIS Fortify: invalid or expired enrollment token' >&2; exit 1\n", 403)
     with open(os.path.join(config.agent_dir, "install-agent.sh"), encoding="utf-8") as fh:
         script = fh.read()
-    return (script.replace("__PORTAL_URL__", config.public_url)
+    from ...branding import text as names
+    return (names(script).replace("__PORTAL_URL__", config.public_url)   # 3.61.0: customized names in its messages
             .replace("__TOKEN__", token)
             .replace("__CA_PEM__", _ca_pem()))
 
@@ -91,7 +92,7 @@ def portal_cert():
     """The portal's own certificate, so admins can trust the self-signed one in their browser (README §6.1)."""
     if not os.path.isfile(config.agent_ca_file):
         raise HTTPException(404)
-    return FileResponse(config.agent_ca_file, media_type="application/x-x509-ca-cert", filename="baak-shoili-portal.crt")
+    return FileResponse(config.agent_ca_file, media_type="application/x-x509-ca-cert", filename="ilmgrid-portal.crt")
 
 
 @router.post("/api/agent/enroll")
@@ -341,7 +342,7 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         sev = raw.get("severity", "info")
         ev = HostEvent(host=host, type=str(raw.get("type", "event"))[:48],
                        severity=sev if sev in SEVERITIES else "info",
-                       message=str(raw.get("message", ""))[:512], details=str(raw.get("details", ""))[:200_000],
+                       message=new_names(str(raw.get("message", "")))[:512], details=str(raw.get("details", ""))[:200_000],
                        actor=str(raw.get("actor", "") or "")[:255])
         db.add(ev)
         new.append(ev)

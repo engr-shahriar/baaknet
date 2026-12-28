@@ -31,6 +31,7 @@
         <option value="update">Add new and update existing (policies: rules are replaced by the file)</option></select></div>
     </div>
     <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="dry_run" id="csvDry" checked><label class="form-check-label small" for="csvDry">Dry run: check the files and show what would happen, save nothing</label></div>
+    {% if kind == 'hosts' and 'sutra' in config.modules and 'sutra.hosts.manage' in perms %}<div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="also_other" id="csvOther"><label class="form-check-label small" for="csvOther">Also add the new hosts to IlmAIS AccessHub (SSH, port 22), unless it has the same IP or name</label></div>{% endif %}
     <details class="small mt-3"><summary>Columns</summary>
       {% for k, cols in columns.items() %}<div><b>{{ {'profiles': 'policies'}.get(k, k) }}.csv</b>: <code>{{ cols|join(',')|replace('profile,', 'policy,')|replace(',profiles,', ',policies,') }}</code></div>{% endfor %}
       <ul class="mt-2 mb-0">

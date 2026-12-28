@@ -97,7 +97,7 @@ def many_sessions_alert(user_email: str) -> None:
                      if "@" in u.email and not u.email.endswith("@local") and "sutra.sessions.manage" in user_permissions(u)})
         lines = "\n".join(f"  {fmt_ts(x.started, True)}  {x.protocol.upper():4} {x.host_name}  as {x.login or '-'}"
                           f"  from {x.client_ip or '-'}" for x in mine)
-        title = f"{user_email} has {len(mine)} Baakkalap sessions open at once"
+        title = f"{user_email} has {len(mine)} IlmAIS AccessHub sessions open at once"
         body = (f"EVENT: {title} (alert limit {limit})\nWHO: {user_email}\n"
                 f"ACTION: Check the sessions; terminate them on the Sessions page if they are not expected.\n"
                 f"LINK: {config.public_url}/sutra/sessions\n\nTime: {local_time(db)}\n\nOpen sessions (start, protocol, host, login, from):\n{lines}\n")

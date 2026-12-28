@@ -12,10 +12,14 @@
 {% if 'ruddho.profiles.create' in perms %}
 <div class="collapse {% if not profiles %}show{% endif %} mb-3" id="addProfile"><div class="card card-body">
 <form method="post" action="/ruddho/profiles" class="row g-2 align-items-end">{{ csrf_field() }}
-  <div class="col-md-4"><label class="form-label small">Policy name</label><input name="name" class="form-control" placeholder="Web Servers" required maxlength="64">
-    <div class="form-text">Becomes the iptables sub-chain, e.g. <code>BR_WEB_SERVERS_IN</code>.</div></div>
-  <div class="col-md-6"><label class="form-label small">Description</label><input name="description" class="form-control" maxlength="255"></div>
+  <div class="col-md-3"><label class="form-label small">Policy name</label><input name="name" class="form-control" placeholder="Web Servers" required maxlength="64">
+    <div class="form-text">Becomes the sub-chain, e.g. <code>BR_WEB_SERVERS_IN</code>.</div></div>
+  <div class="col-md-3"><label class="form-label small">Firewall type</label><select name="backend" class="form-select" id="newBackend">
+    <option value="iptables">iptables</option><option value="nftables">nftables</option><option value="ufw">ufw</option></select>
+    <div class="form-text">The type of the hosts it is for; it cannot be changed later.</div></div>
+  <div class="col-md-4"><label class="form-label small">Description</label><input name="description" class="form-control" maxlength="255"></div>
   <div class="col-md-2"><button class="btn btn-baak w-100">Create</button></div>
+  {% include "ruddho/_backend_help.html" %}
 </form></div></div>
 {% endif %}
 {% set bulk_ok = 'ruddho.profiles.delete' in perms and profiles %}
@@ -23,6 +27,7 @@
   <input class="form-control" data-unit="policy(ies)" data-table-filter="#profTable" placeholder="Search any text: policy name, description, chain, host, source IP, port, reference…" autofocus>
   {% if pgroups %}<select class="form-select" style="max-width:14em" id="pgFilter" aria-label="Policy group" title="Show only the policies of one policy group"><option value="">All policy groups</option>{% for g in pgroups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>{% endif %}
   <span class="input-group-text small text-secondary" data-filter-count="#profTable"></span></div>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" data-facets="#profTable"><span class="text-secondary"><i class="bi bi-funnel"></i> Filter by</span></div>
 {% if profiles %}
 <form method="post" action="/ruddho/profiles/bulk" id="profBulk" class="d-flex flex-wrap align-items-center gap-2 mb-2 small">{{ csrf_field() }}
   <span class="text-secondary" data-bulk-count></span>
@@ -30,13 +35,13 @@
   <button class="btn btn-sm btn-outline-danger">Apply to selected</button>{% endif %}
 </form>{% endif %}
 <div class="card"><table data-columns="ruddho-policies" class="table mb-0 align-middle" id="profTable" data-sortable data-bulk="#profBulk">
-<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Policy</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
+<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Policy</th><th data-facet>Firewall</th><th>Chain id</th><th>Rules</th><th>Applied on</th><th>Version</th><th>Updated</th></tr></thead><tbody>
 {% for p in profiles %}
 <tr data-id="{{ p.id }}" class="{{ '' if p.enabled else 'opacity-50' }}" data-search="{% for r in p.rules %}{{ r.raw }} {{ r.src }} {{ r.src_geo }} {{ r.dst }} {{ r.dport }} {{ r.sport }} {{ r.protocol }} {{ r.chain }} {{ r.reference }} {% endfor %}{{ p.created_by }}{% for g in p.groups %} {{ g.name }}{% endfor %}"><td><input class="form-check-input bulk-sel" type="checkbox" value="{{ p.id }}" aria-label="Select {{ p.name }}"></td><td data-sort="{{ p.name }}"><a class="fw-semibold" href="/ruddho/profiles/{{ p.id }}">{{ p.name }}</a>{% if not p.enabled %} <span class="badge text-bg-secondary">disabled</span>{% endif %}{% for g in p.groups %} <span class="badge text-bg-info" title="Policy group">{{ g.name }}</span>{% endfor %}<div class="small text-secondary">{{ p.description }}</div></td>
-<td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
+<td><span class="badge text-bg-{{ {"nftables": "primary", "ufw": "success"}.get(p.backend or "iptables", "secondary") }}" title="Firewall type">{{ p.backend or "iptables" }}</span></td><td><code>BR_{{ p.slug }}_*</code></td><td>{{ p.rules|length }}</td>
 <td data-sort="{{ '%05d' % p.assignments|length }}">{% for a in p.assignments %}<a href="/ruddho/hosts/{{ a.host_id }}" class="badge {% if a.out_of_date %}text-bg-warning{% else %}bg-body-secondary text-body border{% endif %} text-decoration-none">{{ a.host.name }}</a> {% endfor %}</td>
 <td data-sort="{{ '%06d' % p.version }}">v{{ p.version }}</td><td class="small" data-sort="{{ p.updated_at.isoformat() if p.updated_at else '' }}">{{ p.updated_by }}<br>{{ p.updated_at|ts }}</td></tr>
-{% else %}<tr><td colspan="8" class="text-center text-secondary py-4">No policies yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="9" class="text-center text-secondary py-4">No policies yet.</td></tr>{% endfor %}
 </tbody></table></div>
 {{ csv_import_modal('profiles', '/ruddho/profiles', csv_columns) }}
 {% if pgroups %}<script>(function(){const f=document.getElementById('pgFilter');if(!f)return;

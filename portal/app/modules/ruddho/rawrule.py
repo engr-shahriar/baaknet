@@ -248,23 +248,30 @@ def parse(line: str, table: str = "", chain: str = "") -> dict:
     return {"table": t, "chain": c, "br": br, "insert": insert, "pos": pos, "raw": join(out), "info": info}
 
 
-def command(table: str, chain: str, raw: str) -> str:
+def command(table: str, chain: str, raw: str, backend: str = "iptables") -> str:
     """The stored rule as a whole command (edit form, CSV: a cell starting with "-" would be a formula in Excel)."""
+    if backend == "nftables":   # 3.62.0
+        from .fwbackend import nft_command
+        return nft_command(table, chain, raw)
     return "iptables " + (f"-t {table} " if table != "filter" else "") + f"-A {chain} {raw}"
 
 
-def parse_many(text: str, table: str = "", chain: str = "") -> list[dict]:
+def parse_many(text: str, table: str = "", chain: str = "", backend: str = "iptables") -> list[dict]:
     """Several commands, one per line (empty lines and # comments are skipped, a \\ at the end joins lines)."""
+    from .fwbackend import NFT_EXAMPLE, parse_nft, unsupported
+    if backend == "ufw":
+        raise RuleError(unsupported("ufw", "filter", "", {"raw": "x"}))
     lines = [x.strip() for x in re.sub(r"\\\r?\n", " ", text or "").splitlines()]
     lines = [x for x in lines if x and not x.startswith("#")]
     if not lines:
-        raise RuleError("Type an iptables command, e.g. iptables -A OUTPUT -p tcp --dport 25 -j DROP")
+        raise RuleError("Type a command, e.g. " + (NFT_EXAMPLE if backend == "nftables" else
+                                                   "iptables -A OUTPUT -p tcp --dport 25 -j DROP"))
     if len(lines) > MAX_LINES:
         raise RuleError(f"At most {MAX_LINES} commands at once.")
     out = []
     for n, x in enumerate(lines, 1):
         try:
-            out.append(parse(x, table, chain))
+            out.append(parse_nft(x, table, chain) if backend == "nftables" else parse(x, table, chain))
         except RuleError as exc:
             raise RuleError((f"Line {n}: " if len(lines) > 1 else "") + str(exc)
                             + (" Nothing was saved." if len(lines) > 1 else "")) from exc
@@ -280,8 +287,11 @@ def with_comment(raw: str, comment: str) -> str:
     return " ".join(x for x in (join(args[:i]), f'-m comment --comment "{comment}"', join(args[i:])) if x)
 
 
-def view(raw: str) -> dict:
+def view(raw: str, backend: str = "iptables") -> dict:
     """Source, destination, ports ... of a stored raw rule, for the table on the policy page."""
+    if backend == "nftables":
+        from .fwbackend import nft_view
+        return nft_view(raw)
     args, out, neg = split(raw), {"src": "", "dst": "", "in": "", "out": "", "proto": "all", "sport": "", "dport": "", "target": ""}, ""
     keys = {"-s": "src", "-d": "dst", "-i": "in", "-o": "out", "-p": "proto", "--sport": "sport", "--sports": "sport",
             "--source-port": "sport", "--dport": "dport", "--dports": "dport", "--destination-port": "dport",

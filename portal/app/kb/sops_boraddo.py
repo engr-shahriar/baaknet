@@ -1,4 +1,4 @@
-"""Knowledge base: Baak Boraddo (module key boraddo), number pool search, booking and approval."""
+"""Knowledge base: IlmAIS TelcoCore (module key boraddo), number pool search, booking and approval."""
 from .model import SOP, Shot, check, click, fill, goto, js, select, wait  # noqa: F401
 
 DEMO_PW = "DemoPass12345"
@@ -20,7 +20,7 @@ SOPS = [
             Shot("/boraddo", login=RIPA, do=SEARCH[1:],
                  marks={1: "nav:/boraddo", 2: "#sform select[name=p]", 3: "#sform input[name=f1]", 4: "#sform input[name=f2]",
                         5: "#sform button.btn-baak"}),
-            "Open **Baak Boraddo → Search & book**.",
+            "Open **IlmAIS TelcoCore → Search & book**.",
             "Pick the **Prefix** (number pool).",
             "In **Field 1**, type the first number (or only the digits after the prefix, e.g. `0100`).",
             "In **Field 2**, type the last number of the range, e.g. `0108`. Leave it empty to find every number that "
@@ -105,7 +105,7 @@ SOPS = [
         perms=["boraddo.approve", "boraddo.approver"], pages=["/boraddo/requests"],
         steps=[
             Shot("/boraddo/requests", login=APPROVER, marks={1: "nav:/boraddo/requests", 2: "main .nav", 3: "main table a.btn-danger"}),
-            "Open **Baak Boraddo → Change requests** (or click the link in the email / the red bell).",
+            "Open **IlmAIS TelcoCore → Change requests** (or click the link in the email / the red bell).",
             "The **Pending** tab lists requests waiting for a decision.",
             "Click **Review**.",
             Shot(None, login=APPROVER, do=[goto("/boraddo/requests"), click("main table a.btn-danger"),
@@ -143,7 +143,7 @@ SOPS = [
                  marks={1: "nav:/boraddo/transfer", 2: "a[href='/boraddo/template.csv']", 3: "form[action='/boraddo/import'] input[type=file]",
                         4: "form[action='/boraddo/import'] input[name=note]", 5: "form[action='/boraddo/import'] button.btn-baak"},
                  then=[click("form[action='/boraddo/import'] button.btn-baak")]),
-            "Open **Baak Boraddo → Import / export CSV**.",
+            "Open **IlmAIS TelcoCore → Import / export CSV**.",
             "First time: click **Download a template** and fill it in Excel. Save it as **CSV**. "
             "Only the columns you include are changed; `-` in a cell clears that field.",
             "Choose your CSV file.",
@@ -177,7 +177,7 @@ SOPS = [
                  marks={1: "nav:/boraddo/settings", 2: "input[name=prefix]", 3: "input[name=length]",
                         4: "form[action='/boraddo/settings/prefix'] input[name=name]", 5: "form[action='/boraddo/settings/prefix'] button.btn-baak"},
                  then=[click("form[action='/boraddo/settings/prefix'] button.btn-baak"), wait(4000)]),
-            "Open **Baak Boraddo → Prefixes & approvers**.",
+            "Open **IlmAIS TelcoCore → Prefixes & approvers**.",
             "Type the **Prefix**, e.g. `09609`.",
             "Type the full **Number length**, e.g. `11` (09609 + 6 digits).",
             "Give it a **Name** if you like.",
@@ -197,7 +197,7 @@ SOPS = [
         perms=["boraddo.settings"], pages=["/boraddo/api"], level="advanced",
         steps=[
             Shot("/boraddo/api", marks={1: "nav:/boraddo/api", 2: ["main a:has-text('Add API source'), main button:has-text('Add API source')", "main a:has-text('IPTSP'), main button:has-text('IPTSP')"]}),
-            "Open **Baak Boraddo → API sources**.",
+            "Open **IlmAIS TelcoCore → API sources**.",
             "Fill in the connection (URL, user / key, or paste a curl command; **IPTSP preset** fills the known API), "
             "map the fields, choose the schedule (*every X days at HH:MM*) and whether changes go **directly** or **for approval**. "
             "Click **Test** first, then **Save**. **Run now** starts a pull; it can be stopped and continued.",

@@ -1,10 +1,12 @@
-/* Baak Shutro (3.23.0): reminder box on every page (also inside the phone app) for the tasks you lead. */
+/* IlmAIS TeamFlow (3.23.0): reminder box on every page (also inside the phone app) for the tasks you lead. */
 (function () {
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   if (window.self !== window.top) return;    // not inside the host popup frame
   const later = {};                            // closed without a choice: ask again after 5 min
   let box = null, busy = false;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const label = m => m < 60 ? m + ' min' : m < 1440 ? m / 60 + ' hr' : m / 1440 + (m < 2880 ? ' day' : ' days');   // 3.58.0: days
 
   function act(id, data) {
     const fd = new FormData(); fd.append('csrf_token', csrf);
@@ -30,7 +32,7 @@
       <div class="modal-footer d-flex flex-wrap gap-2">
         <button class="btn btn-success" data-act="complete"><i class="bi bi-check2-circle"></i> Complete</button>
         <div class="input-group w-auto ms-auto"><select class="form-select" data-min>${snooze.map(m =>
-          `<option value="${m}" ${m === 15 ? 'selected' : ''}>${m < 60 ? m + ' min' : (m / 60) + ' hr'}</option>`).join('')}</select>
+          `<option value="${m}" ${m === 15 ? 'selected' : ''}>${label(m)}</option>`).join('')}</select>
           <button class="btn btn-outline-primary" data-act="snooze"><i class="bi bi-alarm"></i> Postpone</button></div>
       </div></div></div>`;
     const modal = bootstrap.Modal.getOrCreateInstance(box);
@@ -50,7 +52,7 @@
     fetch('/shutro/api/reminders', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(d => {
       if (!d || busy) return;
       const r = (d.items || []).find(x => !later[x.id] || Date.now() - later[x.id] > 5 * 60000);
-      if (r) show(r, d.snooze || [5, 10, 15, 30, 60, 180]);
+      if (r) show(r, d.snooze || [5, 10, 15, 30, 60, 180, 1440, 2880, 4320, 7200, 10080, 20160]);
     }).catch(() => {});
   }
   setTimeout(poll, 1500);

@@ -26,5 +26,5 @@
   {% endif %}
   <div class="col-md-4 d-flex align-items-center">{% if gc.pick == 'profile' %}<div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh{{ gc.return_to|replace('/','') }}"><label class="form-check-label small" for="mh{{ gc.return_to|replace('/','') }}">also manage host</label></div>{% endif %}</div>
   <div class="col-md-2"><button class="btn btn-baak btn-sm w-100" data-grant-submit>Add</button></div>
-  <div class="col-12 form-text"><b>-</b> means none, <b>All</b> means all. Adding, changing or removing a grant waits for approval (Baak Songjom &rarr; Approvals) unless you are a superadmin. Example: role <i>NOC</i> <b>view only</b> on all policies, plus <b>edit</b> on only policy <i>Customer SIP</i>: the NOC sees the host and every policy on it but changes only <i>Customer SIP</i>.</div>
+  <div class="col-12 form-text"><b>-</b> means none, <b>All</b> means all. Adding, changing or removing a grant waits for approval (IlmAIS Fortify &rarr; Approvals) unless you are a superadmin. Example: role <i>NOC</i> <b>view only</b> on all policies, plus <b>edit</b> on only policy <i>Customer SIP</i>: the NOC sees the host and every policy on it but changes only <i>Customer SIP</i>.</div>
 </form></div>

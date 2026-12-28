@@ -102,7 +102,7 @@ A <b>policy group</b> collects policies so one grant covers all of them, for exa
     <select name="level" class="form-select"><option value="view">View</option><option value="apply" selected>Apply (apply / remove / enable / disable / push)</option><option value="edit">Edit rules + apply</option></select></div>
   <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="manage_host" id="mh"><label class="form-check-label small" for="mh">Also manage these hosts (name/IP, baseline, re-enroll). Adding and deleting hosts still needs the role permission <code>ruddho.hosts.manage</code>.</label></div></div>
   <div class="col-12"><button class="btn btn-baak" data-grant-submit>Add grant</button>
-    <span class="small text-secondary ms-2">Blank (<b>-</b>) means none, not all: pick <b>All hosts</b> / <b>All policies</b> for everything. Adding, changing or removing a grant waits for approval (Baak Songjom &rarr; Approvals) unless you are a superadmin.</span></div>
+    <span class="small text-secondary ms-2">Blank (<b>-</b>) means none, not all: pick <b>All hosts</b> / <b>All policies</b> for everything. Adding, changing or removing a grant waits for approval (IlmAIS Fortify &rarr; Approvals) unless you are a superadmin.</span></div>
 </form></div>
 <div class="small text-secondary">A grant on a policy group covers the policies in the group at the time of each check: add a policy to the group and the people in the grant get it at once; take it out and they lose it.
 A user gets the union of their role and every grant that matches their email, their email domain, their role or their user groups (and the roles those groups carry).

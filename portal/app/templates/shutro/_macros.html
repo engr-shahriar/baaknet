@@ -1,4 +1,4 @@
-{# Baak Shutro: shared bits #}
+{# IlmAIS TeamFlow: shared bits #}
 {% macro status_badge(t, statuses, status_badges) %}<span class="badge text-bg-{{ status_badges.get(t.status, 'secondary') }}">{{ statuses.get(t.status, t.status) }}</span>{% endmacro %}
 {% macro matrix_badge(t, matrix, matrix_badges) %}<span class="badge text-bg-{{ matrix_badges.get(t.matrix, 'secondary') }}" title="{{ matrix.get(t.matrix) }}">{{ matrix.get(t.matrix) }}</span>{% endmacro %}
 {% macro card(t, now, fmt_d, short_user, matrix_badges, statuses, status_badges, movable) %}

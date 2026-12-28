@@ -231,7 +231,7 @@ CATEGORIES: list[Cat] = [
             [Field("keep_restore_backups", "files")], _backup_dir, "baaksal-pre-restore" + BK),
     FileCat("backup_manual", "Backups saved by hand", "backups/baaksal-manual-*", [Field("keep_manual_backups", "files")],
             _backup_dir, "baaksal-manual" + BK, note="Kept until you delete them, unless you set a number."),
-    # --- Baak Songjom
+    # --- IlmAIS Fortify
     RowCat("events_info", "Host events: information", "agent started, policy applied, ...", Field("keep_events_info_days", "days", 7),
            HostEvent, HostEvent.ts, lambda db: [HostEvent.severity == "info"], module="ruddho"),
     RowCat("events_alert", "Host events: warnings and critical", "changes outside the portal, agent offline, ...",
@@ -250,7 +250,7 @@ CATEGORIES: list[Cat] = [
     RowCat("grant_requests", "Decided access grant requests", "same age as change requests", Field("keep_change_requests_days", "days"),
            GrantRequest, func.coalesce(GrantRequest.decided_at, GrantRequest.created_at),
            lambda db: [GrantRequest.status.in_(DECIDED)], module="ruddho"),
-    # --- Baakkalap
+    # --- IlmAIS AccessHub
     FileCat("session_logs", "Session logs (SSH / Telnet)", "sutra-logs/*.log",
             [Field("sutra_log_keep_days", "days"), Field("sutra_log_keep_count", "files", maximum=10 ** 7),
              Field("sutra_log_keep_mb", "MB", maximum=10 ** 8)],
@@ -258,17 +258,17 @@ CATEGORIES: list[Cat] = [
             note="Whichever limit is reached first; the oldest go first. Logs of open sessions are never deleted."),
     RowCat("sessions", "Session history", "who connected where and when", Field("keep_sutra_sessions_days", "days"),
            SutraSession, SutraSession.started_at, lambda db: [SutraSession.status != "active"], guard=_with_log, module="sutra", note="A session stays as long as its log file exists."),
-    # --- Baak Boraddo
+    # --- IlmAIS TelcoCore
     RowCat("number_requests", "Decided number requests", "also the history shown on each number's page",
            Field("keep_boraddo_requests_days", "days", 30), BoraddoRequest, func.coalesce(BoraddoRequest.decided_at, BoraddoRequest.created_at),
            lambda db: [BoraddoRequest.status.in_(DECIDED)], batch=20, module="boraddo",
            children=((BoraddoRequestItem, BoraddoRequestItem.request_id), (BoraddoRequestMessage, BoraddoRequestMessage.request_id)),
            note="Kept forever by default: it is the booking record of every number."),
-    # --- Baak Shutro
+    # --- IlmAIS TeamFlow
     RowCat("task_files", "Files on finished tasks", "documents, images, screenshots attached to updates; days count from the task's completion",
            Field("keep_shutro_files_days", "days", 30), ShAttachment, ShAttachment.created_at, module="shutro", batch=20,
            size=ShAttachment.size, old=lambda cutoff: ShAttachment.task_id.in_(select(ShTask.id).where(ShTask.completed_at < cutoff)),
-           note="Files of open tasks are never deleted. Kept forever by default; the largest file is set under Baak Shutro → Emails & schedules."),
+           note="Files of open tasks are never deleted. Kept forever by default; the largest file is set under IlmAIS TeamFlow → Emails & schedules."),
     RowCat("task_history", "History of finished tasks", "field changes (old → new), counted from the change",
            Field("keep_shutro_history_days", "days", 30), ShChange, ShChange.at,
            lambda db: [ShChange.task_id.in_(select(ShTask.id).where(ShTask.completed_at.is_not(None)))], module="shutro",

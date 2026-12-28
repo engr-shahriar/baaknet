@@ -23,6 +23,9 @@ templates.env.globals["config"] = config
 from .apiclient import sched_label as _sched_label  # noqa: E402
 templates.env.globals["sched_label"] = _sched_label
 
+from .branding import install as _brand_install  # noqa: E402
+_brand_install(templates.env)   # 3.61.0: customized product / module / agent names in every page
+
 # Navigation registry: modules append {"section", "label", "url", "perm" | "perm_any": [...], "icon"}
 NAV: list[dict] = []
 # Modules can add pseudo-permissions for menus (e.g. "ruddho.scoped" when a user has scoped grants)

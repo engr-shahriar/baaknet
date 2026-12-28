@@ -7,3 +7,4 @@ baak-bulk-agent-state.json
 known_hosts.baak
 portal-ca.crt
 __pycache__/
+kit.json

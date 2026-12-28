@@ -1,4 +1,4 @@
-"""Baak Boraddo API sources: pull number data from another system on a schedule and update the numbers (3.7.0).
+"""IlmAIS TelcoCore API sources: pull number data from another system on a schedule and update the numbers (3.7.0).
 
 A source (setting `boraddo_api_sources`, JSON list) says where to fetch, how often, where the records are in the
 answer and which source field fills which number field:

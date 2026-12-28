@@ -63,7 +63,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "twofa_remember_days": "30",         # "Remember this device" skips the code for this long (0 = never offer)
     # 3.24.3: per module From address (empty = SMTP From) and subject prefix (empty = none), see MAIL_MODULES
     **{f"mail_from_{m}": "" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
-    **{f"mail_prefix_{m}": f"[{config.app_name}]" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
+    **{f"mail_prefix_{m}": "[{app}]" for m in ("core", "ruddho", "sutra", "boraddo", "shutro")},
     "auto_push_minutes": "5",
     "ruddho_global_base": "{}",          # 3.30.0: global baseline rules (modules/ruddho/baseline.py)
     "auto_push_now": "true",   # 3.24.2: push policy edits to their hosts on save
@@ -73,7 +73,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "auto_backup_hours": "24",           # automatic server-side backup every N hours (0 = off)
     "auto_backup_keep": "14",            # how many automatic backups to keep
     "auto_backup_last": "",
-    # Baakkalap (remote access)
+    # IlmAIS AccessHub (remote access)
     "sutra_idle_minutes": "15",          # close SSH / RDP / VNC sessions after N minutes without input (0 = never)
     "sutra_log_default": "true",         # "keep a session log" ticked by default for new SSH sessions
     "sutra_log_force": "false",          # always log SSH sessions (users cannot untick)
@@ -109,9 +109,10 @@ SETTING_DEFAULTS: dict[str, str] = {
     "docker_log_files": "5",
     "retention_request": "", "retention_running": "", "retention_history": "[]",   # internal
     "retention_last_slot": "", "retention_last_compact": "",                       # internal
-    # Hosts shared by Baak Songjom and Baakkalap (hostsync.py)
+    # Hosts shared by IlmAIS Fortify and IlmAIS AccessHub (hostsync.py)
     "host_sync": "names",                # off | names (same IP = same name) | full (names + add missing hosts both ways)
     "host_sync_names": "{}",             # internal: last synced name per IP
+    "host_sync_except": "[]",            # internal: IPs a user wants in one module only (3.59.0)
     "host_sync_skipped": "[]",           # internal: hosts the last sync could not match / add (shown in Settings)
     # Server monitor (container sysmon)
     "sys_alert_cpu": "80",               # alert when CPU (1-minute average) reaches this % (0 = off)
@@ -119,7 +120,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "sys_alert_disk": "80",              # alert when the root file system reaches this % (0 = off)
     "sys_alert_repeat_minutes": "60",    # repeat the alert while it lasts every N minutes (0 = only once)
     "sys_alert_state": "{}",             # internal: which alerts are active
-    # Baak Boraddo (number pool)
+    # IlmAIS TelcoCore (number pool)
     "boraddo_prefixes": "[]",           # JSON [{"prefix": "09609", "length": 11, "name": ""}]
     "boraddo_approvers": "role:Number Approver",  # who approves number changes (role:/group:/email:/domain: lines)
     "boraddo_self_approve": "false",     # may an approver approve their own request
@@ -250,6 +251,8 @@ def notify(db: Session, emails, severity: str, title: str, body: str = "", link:
     if not want:
         return 0
     sev = severity.lower() if severity.lower() in SEVERITIES else "info"
+    from .branding import text as _names
+    title, body = _names(title), _names(body)   # 3.61.0: customized names (the phone and PC apps show this text as it is)
     if link.startswith(config.public_url):
         link = link[len(config.public_url):] or "/"
     n = 0
@@ -301,20 +304,25 @@ def notify_perm(db: Session, perm: str, severity: str, title: str, body: str = "
 
 
 # 3.24.3: every email belongs to a module, which has its own From address and subject prefix (Settings)
-MAIL_MODULES = {"core": "Administration (messages, server alerts, test email)", "ruddho": "Baak Songjom",
-                "sutra": "Baakkalap", "boraddo": "Baak Boraddo", "shutro": "Baak Shutro"}
+MAIL_MODULES = {"core": "Administration (messages, server alerts, test email)", "ruddho": "IlmAIS Fortify",
+                "sutra": "IlmAIS AccessHub", "boraddo": "IlmAIS TelcoCore", "shutro": "IlmAIS TeamFlow"}
 
 
 def mail_prefix(db: Session, module: str = "core") -> str:
-    """Subject prefix of a module's emails, e.g. "[Baak SHOILI]" (empty = no prefix)."""
+    """Subject prefix of a module's emails, e.g. "[ilmGRID]" (empty = no prefix)."""
     key = f"mail_prefix_{module if module in MAIL_MODULES else 'core'}"
     return " ".join(get_setting(db, key).replace("{app}", config.app_name).split())
 
 
 def mail_from(db: Session, module: str = "core") -> str:
-    """From address of a module's emails; empty setting = the SMTP From."""
+    """From of a module's emails; empty setting = the SMTP From. 3.61.0: an address without a sender name gets the
+    module's name (the product name for administration emails)."""
+    from . import branding
     own = get_setting(db, f"mail_from_{module}").strip() if module in MAIL_MODULES else ""
-    return own or get_setting(db, "smtp_from").strip() or "baaknet@localhost"
+    addr = own or get_setting(db, "smtp_from").strip() or "baaknet@localhost"
+    if "<" in addr or "@" not in addr:
+        return addr
+    return f"{branding.name(module if module in branding.NAMES else 'app')} <{addr}>"
 
 
 def queue_email(db: Session, subject: str, body: str, to: list[str] | None = None, prefix: bool = True,
@@ -377,8 +385,7 @@ def html_body(subject: str, body: str) -> str:
     out = ["<!doctype html><html><body style=\"margin:0;padding:16px;background:#f4f6f8;font:14px Arial,sans-serif\">"
            "<div style=\"max-width:900px;margin:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px\">"
            "<div style=\"padding:10px 16px;background:#070b18;border-radius:8px 8px 0 0;color:#fff;font-weight:600\">"
-           "<span style=\"color:#e5262f;font-weight:800\">&#2476;&#2494;&#2453;</span> SHOILI &middot; "
-           f"{_h.escape(subject)}</div>"]
+           f"{_h.escape(config.app_name)} &middot; {_h.escape(subject)}</div>"]
     if "EVENT" in top:
         out.append(f"<div style=\"padding:14px 16px;background:{color};color:#fff\">"
                    f"<div style=\"font-size:12px;opacity:.85\">{label}</div>"
@@ -393,7 +400,7 @@ def html_body(subject: str, body: str) -> str:
         url = _h.escape(top["LINK"])
         out.append(f"<div style=\"margin:12px 16px 0\"><a href=\"{url}\" style=\"display:inline-block;padding:9px 16px;"
                    f"background:#0f3d4c;color:#fff;border-radius:6px;text-decoration:none;font-weight:600\">"
-                   f"Open in Baak SHOILI</a> <span style=\"font-size:12px;color:#555\">{url}</span></div>")
+                   f"Open in {_h.escape(config.app_name)}</a> <span style=\"font-size:12px;color:#555\">{url}</span></div>")
     pre, section = [], ""
     for line in rest:
         if line.startswith(SECTION_HEADS):
@@ -421,7 +428,9 @@ def _link(escaped: str) -> str:
 
 def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | None = None,
               cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None,
-              attach: tuple[str, str] | None = None, files: list[dict] | None = None) -> None:
+              attach: tuple[str, str] | None = None, files: list[dict] | None = None, reply_to: str = "") -> None:
+    from .branding import text as _names
+    subject, body, html = _names(subject), _names(body), _names(html)   # 3.61.0: customized names
     host = get_setting(db, "smtp_host").strip()
     if not host:
         raise RuntimeError("SMTP is not configured (Settings -> SMTP host)")
@@ -430,7 +439,9 @@ def smtp_send(db: Session, to: list[str], subject: str, body: str, html: str | N
     user, pwd = get_setting(db, "smtp_user").strip(), get_setting(db, "smtp_password")
     helo = get_setting(db, "smtp_helo").strip() or None
     msg = EmailMessage()
-    msg["From"] = sender or get_setting(db, "smtp_from") or "baaknet@localhost"
+    msg["From"] = sender or mail_from(db, "core")
+    if reply_to:
+        msg["Reply-To"] = reply_to
     to = [a for a in to if a]
     cc, bcc = [a for a in (cc or []) if a], [a for a in (bcc or []) if a]
     if to:
@@ -559,8 +570,42 @@ OLD_BODY_DEFAULTS = {(
         "-- \n{app} - System Hardening, Orchestration, Inventory & Lifecycle Integration. This is an automatic message.\n")}
 
 
+# written in two parts so that a search-and-replace of the old names cannot destroy this table
+OLD_NAMES = {**{"Baak " + old: new for old, new in (
+    ("Songjom", "IlmAIS Fortify"), ("Ruddho", "IlmAIS Fortify"), ("Sutra", "IlmAIS AccessHub"), ("Boraddo", "IlmAIS TelcoCore"),
+    ("Shutro", "IlmAIS TeamFlow"), ("SHOILI", "ilmGRID"), ("SAL", "ilmGRID"))},
+    "BAAK " + "SONGJOM": "IlmAIS Fortify", "Baak" + "kalap": "IlmAIS AccessHub", "NirBAAK" + " agent": "IlmAgent"}
+
+
+def new_names(value: str) -> str:
+    """3.61.0: names from before the change to ilmGRID -> the names of today."""
+    for old, new in OLD_NAMES.items():
+        value = value.replace(old, new)
+    return value
+
+
+def new_setting_names(key: str, value: str) -> str:
+    """new_names() for the settings that hold text for people (also used when an older backup is restored)."""
+    if key in ("smtp_from", "email_subject_template", "email_body_template", "shutro_mail") or key.startswith(("mail_prefix_", "mail_from_")):
+        return new_names(value)
+    return value
+
+
+def _rename_saved(db: Session) -> None:
+    """Once: old names in saved subject prefixes, sender names, email texts and built-in role descriptions."""
+    from .models import Role
+    if get_setting(db, "names_upgraded_v360") == "true":
+        return
+    for row in db.scalars(select(Setting)):
+        row.value = new_setting_names(row.key, row.value or "")
+    for role in db.scalars(select(Role).where(Role.is_system.is_(True))):
+        role.description = new_names(role.description or "")
+    set_setting(db, "names_upgraded_v360", "true")
+
+
 def upgrade_settings(db: Session) -> None:
     """Saved email templates that still equal an old default follow the new default."""
+    _rename_saved(db)
     for key, olds in (("email_subject_template", OLD_SUBJECT_DEFAULTS), ("email_body_template", OLD_BODY_DEFAULTS)):
         row = db.get(Setting, key)
         if row is not None and (row.value or "").replace("\r\n", "\n").strip() in {o.strip() for o in olds}:
@@ -569,15 +614,16 @@ def upgrade_settings(db: Session) -> None:
 
 
 ACTION_HINTS = {
-    "flushed": "Find out who flushed iptables (WHO). Use 'Re-apply all' on the host page to restore the rules.",
-    "managed_tampered": "Someone changed Baak Songjom chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
+    "flushed": "Find out who flushed the firewall rules (WHO). Use 'Re-apply all' on the host page to restore the rules.",
+    "managed_tampered": "Someone changed IlmAIS Fortify chains outside the portal. Check WHO; use 'Re-apply all' to restore.",
     "ruleset_changed": "Check that the change (WHO) was intended.",
     "no_drop": "INPUT has no DROP: the host is open. Check WHO and the baseline on the host page.",
     "agent_stopped": "Start the agent: systemctl start NirBAAK-agent",
     "agent_disabled": "Enable the agent: systemctl enable --now NirBAAK-agent",
     "offline": "Check the host and the agent: systemctl status NirBAAK-agent",
     "apply_failed": "Open the host's events for the error; fix the policy and push again.",
-    "raw_rule_refused": "The host's iptables does not accept this raw rule (see the error); all other rules are in place. Edit or delete the rule, or fix the host (e.g. a missing user or kernel module) and press 'Re-apply all' on the host page.",
+    "fw_conflict": "Another firewall on this host drops traffic that the policies accept. See 'Firewall type' on the host page: switch the other firewall off (e.g. systemctl disable --now firewalld), or allow the traffic there too.",
+    "raw_rule_refused": "The host's firewall does not accept this raw rule (see the error); all other rules are in place. Edit or delete the rule, or fix the host (e.g. a missing user or kernel module) and press 'Re-apply all' on the host page.",
     "agent_upgrade_failed": "The agent keeps running its current version. Check the details; upgrade by hand if needed (README section 9).",
 }
 

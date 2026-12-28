@@ -1,0 +1,8 @@
+{# 3.62.0: what the chosen firewall type means; shown below a select[name=backend] of the same form #}
+<div class="col-12 small text-secondary backend-help">
+  <div data-backend="iptables"><b>iptables</b>: chains <code>BR_&lt;NAME&gt;_IN</code> … between <code>BR_BASE_TOP_IN</code> and <code>BR_BASE_END_IN</code>, each rule with its comment. All rule options.</div>
+  <div data-backend="nftables" class="d-none"><b>nftables</b>: the same chain names in the nft tables <code>BR_FILTER</code>, <code>BR_NAT</code>, <code>BR_MANGLE</code>, <code>BR_RAW</code>, with the comment on each rule (<code>comment "On 2026.12.28, by …"</code>). All rule options; raw rules are typed as <code>nft</code> commands.</div>
+  <div data-backend="ufw" class="d-none"><b>ufw</b>: ordinary ufw rules in the same order. ufw has no chains, so the chain name starts each rule's comment (<code>BR_&lt;NAME&gt;_IN: On 2026.12.28, by …</code>). Not in ufw: NAT and other tables, GeoIP countries, ICMP, <code>RETURN</code>, raw commands, the Docker guard.</div>
+</div>
+<script>(function(){const h=document.currentScript.previousElementSibling,s=h.closest('form').querySelector('select[name=backend]');if(!s)return;
+const f=()=>h.querySelectorAll('[data-backend]').forEach(d=>d.classList.toggle('d-none',d.dataset.backend!==s.value));s.addEventListener('change',f);f();})();</script>

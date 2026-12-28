@@ -1,10 +1,10 @@
-"""3.37.0: approval of Baak Songjom access grant changes (add / edit / delete).
+"""3.37.0: approval of IlmAIS Fortify access grant changes (add / edit / delete).
 
 Every change of an access grant (Host groups & access page, the "Who can access" cards on host, host group,
 policy and policy group pages) waits for approval, except when a superadmin makes it (superadmins are never
 held, like firewall changes). Approvers: the approvers named on the requester's role(s) (Roles page), plus
 everyone with ruddho.approvals.manage; superadmins when nobody else resolves. Nobody approves their own change.
-Pending requests are listed on Baak Songjom -> Approvals ("Access grant changes") with Approve / Reject.
+Pending requests are listed on IlmAIS Fortify -> Approvals ("Access grant changes") with Approve / Reject.
 Emails (and bell) say clearly who requested and who approved / rejected.
 """
 from __future__ import annotations
@@ -107,7 +107,7 @@ def request_change(db: Session, user: User, action: str, g: AccessGrant | None, 
         if req.grant_id else None
     if open_same is not None:
         return (f"Grant change #{open_same.id} on this grant is already waiting for approval; decide or cancel it "
-                "first (Baak Songjom -> Approvals)."), "warning"
+                "first (IlmAIS Fortify -> Approvals)."), "warning"
     db.add(req)
     db.flush()
     to = approver_emails(db, req)
@@ -116,7 +116,7 @@ def request_change(db: Session, user: User, action: str, g: AccessGrant | None, 
             f"Requested by : {user.email}\nRequested at : {local_time(db)}\nChange       : {req.what}\n"
             + (f"Before       : {text(db, req.before)}\n" if req.action != "add" else "")
             + (f"After        : {text(db, req.values)}\n" if req.action != "delete" else "")
-            + f"\nApprove or reject it on Baak Songjom -> Approvals (Access grant changes):\n{link}\n"
+            + f"\nApprove or reject it on IlmAIS Fortify -> Approvals (Access grant changes):\n{link}\n"
             "Until then nothing changes.")
     queue_email(db, f"APPROVAL NEEDED: access grant change #{req.id} by {user.email}", body, to=to, module="ruddho")
     notify(db, to, "approval", f"Access grant change #{req.id} by {user.email} needs approval", req.what,

@@ -38,6 +38,7 @@ ADDED_COLUMNS = {
         "prefs_json": "TEXT NULL",
     },
     "br_profiles": {
+        "backend": "VARCHAR(16) NOT NULL DEFAULT 'iptables'",   # 3.62.0
         "enabled": "BOOLEAN NOT NULL DEFAULT 1",
     },
     "br_host_profiles": {
@@ -73,6 +74,7 @@ ADDED_COLUMNS = {
         "base_icmp": "BOOLEAN NOT NULL DEFAULT 0",
         "base_portal": "BOOLEAN NOT NULL DEFAULT 1",
         "base_top": "BOOLEAN NOT NULL DEFAULT 1",
+        "fw_backend": "VARCHAR(16) NOT NULL DEFAULT 'iptables'",  # 3.62.0
         "base_docker": "BOOLEAN NOT NULL DEFAULT 0",          # 3.25.0
         "base_docker_open": "VARCHAR(255) NOT NULL DEFAULT ''",  # 3.25.0
         "base_rules_json": "TEXT NULL",
@@ -98,6 +100,7 @@ ADDED_COLUMNS = {
     "sh_stakeholders": {
         "description2": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
         "description3": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.28.0
+        "description4": "VARCHAR(255) NOT NULL DEFAULT ''",   # 3.58.0
     },
     "sh_tasks": {
         "additional_info": "TEXT NULL",                      # 3.28.0

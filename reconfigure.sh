@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SHOILI - change the public address of an installed portal
+#  ilmGRID - change the public address of an installed portal
 #
 #  Use it when the portal is reached through a domain / NAT / port-forward, e.g.
 #    LAN 10.1.1.138:14135  <-- DNAT --  voicecloud.bol-online.com:14135
@@ -110,7 +110,7 @@ if [ "$PREPARE" = 1 ]; then
     SAN="$(make_san)"
     openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
       -keyout "$INSTALL_DIR/certs/portal-next.key" -out "$INSTALL_DIR/certs/portal-next.crt" \
-      -subj "/CN=$DOMAIN/O=Baak SHOILI" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+      -subj "/CN=$DOMAIN/O=ilmGRID" -addext "subjectAltName=$SAN" >/dev/null 2>&1
     chmod 644 "$INSTALL_DIR/certs/portal-next.crt"; chmod 600 "$INSTALL_DIR/certs/portal-next.key"
     echo "Coming self-signed certificate (not in use yet) for: $SAN"
   elif [ -n "$CERT_FILE" ]; then
@@ -123,7 +123,7 @@ if [ "$PREPARE" = 1 ]; then
 Prepared (nothing changed for users yet).
   Agents 1.16.0+ now learn the coming address $URL
   and the coming certificate at their next sync (about a minute).
-  Check: Baak Songjom -> Firewall events, type "portal_trust_updated" on each host,
+  Check: IlmAIS Fortify -> Firewall events, type "portal_trust_updated" on each host,
   or on a host: grep -c BEGIN /etc/nirbaak/portal-ca.crt   (2 = ready)
   Agents older than 1.16.0 cannot follow: let them upgrade first (Hosts page shows the version).
 
@@ -154,7 +154,7 @@ if [ "$SCHEME" = https ] && [ "$KEEP_CERT" = 0 ]; then
     SAN="$(make_san)"
     openssl req -x509 -nodes -newkey rsa:3072 -sha256 -days 825 \
       -keyout "$INSTALL_DIR/certs/portal.key" -out "$INSTALL_DIR/certs/portal.crt" \
-      -subj "/CN=$DOMAIN/O=Baak SHOILI" -addext "subjectAltName=$SAN" >/dev/null 2>&1
+      -subj "/CN=$DOMAIN/O=ilmGRID" -addext "subjectAltName=$SAN" >/dev/null 2>&1
     chmod 644 "$INSTALL_DIR/certs/portal.crt"; chmod 600 "$INSTALL_DIR/certs/portal.key"
     echo "New self-signed certificate for: $SAN"
   fi

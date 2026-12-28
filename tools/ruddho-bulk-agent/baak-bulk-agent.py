@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Baak Songjom bulk agent installer - run on a Windows (or Linux/macOS) workstation.
+"""IlmAIS Fortify bulk agent installer - run on a Windows (or Linux/macOS) workstation.
 
-Installs and enrolls the Baak Songjom agent on many hosts at once over SSH, using the hosts' own sudo login.
+Installs and enrolls the IlmAIS Fortify agent on many hosts at once over SSH, using the hosts' own sudo login.
 The workstation is the only machine that needs to reach both the hosts (SSH) and the portal (HTTPS).
 
-  1. Portal: Baak Songjom > Target hosts > Bulk enrollment > tick the hosts (default: all awaiting agent)
+  1. Portal: IlmAIS Fortify > Target hosts > Bulk enrollment > tick the hosts (default: all awaiting agent)
      > Download enrollment CSV  (name, ip, token, expires_utc; tokens valid 24 h, one per host)
   2. Workstation:  python baak-bulk-agent.py --portal https://portal:14135 --tokens enrollment.csv
                    --user myuser --ports 78,22
@@ -22,14 +22,21 @@ Enrollment ("--enroll"):
 A host that cannot reach the portal is still installed, but shows "offline" until its route to the portal is
 open; "--open-route" adds a temporary iptables ACCEPT for the portal on such hosts (see README).
 
+Fallback scripts (1.1.0): scripts that run on a host, as root, only when its normal enrollment fails. Attach them in
+fallback/fallback.ini (or --fallback "my.sh;on=packages;os=centos 7"), each with its conditions. The script gets
+the portal address and the host's token at run time (BAAK_PORTAL_URL, BAAK_TOKEN, ...). When it ends with exit
+code 0 the normal enrollment is tried again, unless the script enrolled the host itself.
+
 Requires Python 3.8+ and paramiko (pip install -r requirements.txt). See README section 8.5.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import configparser
 import csv
 import datetime as dt
+import fnmatch
 import getpass
 import hashlib
 import json
@@ -51,17 +58,25 @@ try:
 except ImportError:  # pragma: no cover - message for the operator
     sys.exit("paramiko is missing. Install it with:  py -m pip install -r requirements.txt")
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_FILES = ("nirbaak-agent.py", "NirBAAK-agent.service", "uninstall.sh")
 REMOTE_SCRIPT = os.path.join(HERE, "remote-setup.sh")
 KNOWN_HOSTS = os.path.join(HERE, "known_hosts.baak")
+FALLBACK_INI = os.path.join(HERE, "fallback", "fallback.ini")
+KIT_FILE = os.path.join(HERE, "kit.json")   # written by the portal into a ready-to-run kit: portal address, CSV name
+FALLBACK_TIMEOUT = 900
 log = logging.getLogger("baak-bulk")
 
 
 # ------------------------------------------------------------------ helpers
 class Fail(Exception):
-    """A host step failed; the message goes to the results CSV."""
+    """A host step failed; the message goes to the results CSV. stage = which step, for the fallback scripts
+    ("" = SSH / sudo / the tool itself: nothing can be run on the host, so no fallback)."""
+
+    def __init__(self, message: str, stage: str = ""):
+        super().__init__(message)
+        self.stage = stage
 
 
 def utcnow() -> dt.datetime:
@@ -77,6 +92,90 @@ def read_csv(path: str) -> list[dict]:
 def ask(prompt: str, default: str = "") -> str:
     val = input(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
     return val or default
+
+
+# ------------------------------------------------------------------ fallback scripts
+# what "on" may name -> when it is true
+FAIL_STAGES = {
+    "packages": "python3 / iptables could not be installed (dead package repositories of an old OS)",
+    "systemd": "the host has no systemd (e.g. CentOS 6)",
+    "prepare": "another error while preparing the host",
+    "enroll": "enrolling with the portal failed",
+    "service": "enrolled, but the agent service does not run",
+}
+ALL_STAGES = {**FAIL_STAGES, "unreachable": "the host cannot open the portal (route, firewall, outdated CA certificates)"}
+
+
+def os_words(text: str) -> set[str]:
+    """'CentOS Linux 7 (Core)' -> {centos, linux, 7, core}; '18.04' also gives '18'."""
+    words = set(re.findall(r"[a-z]+|\d+(?:\.\d+)*", text.lower()))
+    return words | {w.split(".")[0] for w in words}
+
+
+class Fallback:
+    """One attached script and its conditions. Every condition given must be true."""
+
+    def __init__(self, script: str, on: str = "", os_: str = "", hosts: str = "", timeout: str = "", name: str = ""):
+        self.path = script
+        self.name = name or os.path.basename(script)
+        self.on = {x.strip().lower() for x in on.split(",") if x.strip()} or {"any"}
+        self.os = [x.strip() for x in os_.split(",") if x.strip()]
+        self.hosts = [x.strip() for x in hosts.split(",") if x.strip()]
+        bad = self.on - set(ALL_STAGES) - {"any"}
+        if bad:
+            sys.exit(f"fallback '{self.name}': unknown condition on={', '.join(sorted(bad))} "
+                     f"(use any, {', '.join(ALL_STAGES)})")
+        if timeout and not (timeout.isdigit() and int(timeout) > 0):
+            sys.exit(f"fallback '{self.name}': timeout must be a number of seconds")
+        self.timeout = int(timeout or FALLBACK_TIMEOUT)
+        try:
+            with open(script, "rb") as fh:
+                self.body = fh.read().replace(b"\r\n", b"\n")
+        except OSError as exc:
+            sys.exit(f"fallback '{self.name}': cannot read {script}: {exc.strerror}")
+        if not self.body.strip():
+            sys.exit(f"fallback '{self.name}': {script} is empty")
+
+    def matches(self, stage: str, os_name: str, host: str, ip: str) -> bool:
+        if stage not in self.on and not ("any" in self.on and stage in FAIL_STAGES):
+            return False
+        if self.os and not any(os_words(want) <= os_words(os_name) for want in self.os):
+            return False
+        return not self.hosts or any(fnmatch.fnmatch(v.lower(), pat.lower()) for pat in self.hosts for v in (host, ip))
+
+    def __str__(self):
+        return (f"{self.name}: on {', '.join(sorted(self.on))}" + (f"; OS {' / '.join(self.os)}" if self.os else "")
+                + (f"; hosts {', '.join(self.hosts)}" if self.hosts else ""))
+
+
+def load_fallbacks(specs: list[str], ini: str) -> list[Fallback]:
+    """--fallback options first (in their order), then the sections of fallback.ini."""
+    out = []
+    for spec in specs:
+        path, *conds = [x.strip() for x in spec.split(";")]
+        kw = {}
+        for c in filter(None, conds):
+            key, eq, val = c.partition("=")
+            key = key.strip().lower()
+            if not eq or key not in ("on", "os", "hosts", "timeout"):
+                sys.exit(f'--fallback "{spec}": conditions are on=, os=, hosts=, timeout=  separated by ;')
+            kw["os_" if key == "os" else key] = val.strip()
+        out.append(Fallback(path, **kw))
+    if os.path.isfile(ini):
+        cp = configparser.ConfigParser(interpolation=None)
+        try:
+            cp.read(ini, encoding="utf-8-sig")
+            for sec in cp.sections():
+                s = cp[sec]
+                if not s.getboolean("enabled", True):
+                    continue
+                if not s.get("script"):
+                    sys.exit(f"{ini}: [{sec}] has no script =")
+                out.append(Fallback(os.path.join(os.path.dirname(ini), s["script"]), s.get("on", ""), s.get("os", ""),
+                                    s.get("hosts", ""), s.get("timeout", ""), sec))
+        except (configparser.Error, ValueError) as exc:
+            sys.exit(f"{ini}: {exc}")
+    return out
 
 
 # ------------------------------------------------------------------ portal (HTTPS from this workstation)
@@ -190,7 +289,10 @@ class Job:
         self.user = row.get("ssh_user") or opts.user
         self.facts: dict = {}
         self.result = {"name": self.name, "ip": self.ip, "ssh_port": "", "status": "", "enrolled_by": "",
-                       "portal_reachable": "", "agent_service": "", "hostname": "", "os": "", "detail": ""}
+                       "portal_reachable": "", "agent_service": "", "hostname": "", "os": "", "fallback": "",
+                       "detail": ""}
+        self.enrolled = False           # this run enrolled the host: a repeat must not use the token again
+        self.tried: list[Fallback] = []  # fallback scripts already run here (each runs once per host)
         self.out: list[str] = []
 
     def info(self, msg: str):
@@ -262,6 +364,8 @@ class Job:
                     or "not allowed to execute" in low:
                 raise Fail("sudo refused: " + next((ln for ln in out.splitlines() if "sudo" in ln.lower()
                                                      or "sorry" in ln.lower()), out.strip()[:200]).strip())
+        if self.token:
+            out = out.replace(self.token, "<token>")   # a script may print it; keep it out of the log
         marks: dict = {}
         for line in out.splitlines():
             line = line.rstrip("\r")
@@ -271,11 +375,15 @@ class Job:
             elif line.strip():
                 self.out.append(line)
                 log.debug("%-20s | %s", self.name, line)
+        for key, field in (("HOSTNAME", "hostname"), ("OS", "os")):
+            if marks.get(key):
+                self.result[field] = marks[key]
+        default = {"prepare": "prepare", "enroll": "enroll", "conf": "enroll", "start": "service"}.get(args[0], "")
         if "ERROR" in marks:
-            raise Fail(marks["ERROR"])
+            raise Fail(marks["ERROR"], marks.get("STAGE") or default)
         if code != 0 or "OK" not in marks:
             tail = " / ".join(x for x in out.strip().splitlines()[-3:])
-            raise Fail(f"'{args[0]}' step failed (exit {code}): {tail[:300]}")
+            raise Fail(f"'{args[0]}' step failed (exit {code}): {tail[:300]}", default)
         return marks
 
     # ---- the steps
@@ -287,7 +395,7 @@ class Job:
             if code != 0 or not self.dir.startswith("/tmp/baak-bulk."):
                 raise Fail(f"could not create a temp folder: {out.strip()[:200]}")
             try:
-                self.steps()
+                self.install()
             finally:
                 try:
                     self.sudo("cleanup", self.dir, timeout=60)
@@ -306,6 +414,67 @@ class Job:
                 self.client.close()
         return self.result
 
+    def install(self):
+        """The normal steps; when one fails, the fallback scripts whose conditions fit, then the steps again."""
+        while True:
+            try:
+                self.steps()
+                return
+            except Fail as exc:
+                if self.o.check or not self.fallback(exc.stage, str(exc)):
+                    raise
+                if self.result["status"]:   # the script enrolled the host itself
+                    return
+                self.info("trying the normal enrollment again")
+
+    def pending(self, stage: str) -> list[Fallback]:
+        r = self.result
+        return [f for f in self.s["fallbacks"] if f not in self.tried and f.matches(stage, r["os"], self.name, self.ip)]
+
+    def fallback(self, stage: str, reason: str) -> bool:
+        """Run the scripts attached for this problem, one after the other, until one ends with exit code 0.
+        True = one did (result["status"] is set when it also enrolled the host)."""
+        r = self.result
+        for f in self.pending(stage):
+            self.tried.append(f)
+            self.info(f"{stage}: {reason[:200]}  ->  running fallback script '{f.name}'")
+            url = self.s["agent_url"]
+            env = {"BAAK_PORTAL_URL": url, "BAAK_TOKEN": "" if self.enrolled else self.token,
+                   "BAAK_INSTALL_URL": "" if self.enrolled or not self.token else
+                   f"{url}/agent/install.sh?token={urllib.parse.quote(self.token)}",
+                   "BAAK_CA_FILE": self.dir + "/portal-ca.crt" if self.s["ca_pem"] else "",
+                   "BAAK_FILES": self.dir, "BAAK_HOST_NAME": self.name, "BAAK_HOST_IP": self.ip,
+                   "BAAK_OS": r["os"], "BAAK_FAILED": stage, "BAAK_ERROR": reason}
+            text = f.body
+            for mark, key in ((b"__PORTAL_URL__", "BAAK_PORTAL_URL"), (b"__TOKEN__", "BAAK_TOKEN")):
+                text = text.replace(mark, env[key].encode())
+            self.put(self.dir + "/fallback.env",
+                     "".join(f"{k}={shlex.quote(v)}\n" for k, v in env.items()).encode())
+            self.put(self.dir + "/fallback.sh", text, "700")
+            try:
+                m = self.sudo("fallback", self.dir, str(f.timeout), timeout=f.timeout + 60)
+            except Fail as exc:
+                m = {"EXIT": f"? ({exc})"}
+            except socket.timeout:
+                m = {"EXIT": "? (no output any more)"}
+            ok = m.get("EXIT") == "0"
+            r["fallback"] = "; ".join(x for x in (r["fallback"], f"{f.name}: " + ("ok" if ok else f"exit {m.get('EXIT')}"))
+                                      if x)
+            if m.get("ENROLLED"):
+                self.s["save_state"](self.name, None)
+                self.enrolled = True
+                r["enrolled_by"], r["agent_service"] = "fallback", m.get("SERVICE", "")
+                r["status"] = "installed" if r["agent_service"] == "active" else "installed, service not running"
+                r["detail"] = f"enrolled by the fallback script '{f.name}' after: {reason}"[:300]
+                self.info(f"the fallback script enrolled the host  ->  {r['status']}")
+                return True
+            if ok:
+                self.info(f"fallback script '{f.name}' finished")
+                return True
+            log.warning("%-20s fallback script '%s' failed (exit %s): %s", self.name, f.name, m.get("EXIT"),
+                        " / ".join(self.out[-3:])[:300])
+        return False
+
     def steps(self):
         o, s, r = self.o, self.s, self.result
         self.put(self.dir + "/remote-setup.sh", s["remote_script"], "700")
@@ -319,8 +488,12 @@ class Job:
             m = self.sudo_check()
         else:
             m = self.sudo("prepare", self.dir, s["agent_url"], "1" if o.open_route else "0")
-        r["hostname"], r["os"] = m.get("HOSTNAME", ""), m.get("OS", "")
         reach = m.get("REACH", "")
+        if not o.check and reach != "ok" and self.fallback("unreachable", reach[5:]):
+            if r["status"]:
+                return
+            m = self.sudo("prepare", self.dir, s["agent_url"], "1" if o.open_route else "0")
+            reach = m.get("REACH", "")
         reachable = reach == "ok"
         r["portal_reachable"] = "yes" if reachable else "no"
         if m.get("ROUTE_OPENED"):
@@ -328,6 +501,8 @@ class Job:
         self.info("host can reach the portal" if reachable else f"host CANNOT reach the portal: {reach[5:]}")
         if o.check:
             r["status"] = "checked"
+            names = [f.name for f in s["fallbacks"] if any(f.matches(st, r["os"], self.name, self.ip) for st in ALL_STAGES)]
+            r["fallback"] = "would run if needed: " + ", ".join(names) if names else ""
             r["detail"] = "; ".join(x for x in (self.row.get("skip", ""), "" if reachable else reach[5:]) if x)
             return
 
@@ -335,7 +510,9 @@ class Job:
         saved = s["state"].get(self.name)
         if saved and saved.get("ip") == self.ip:
             mode = "workstation"  # finished an earlier, interrupted run: reuse the key already issued
-        if mode == "host":
+        if self.enrolled:
+            mode = r["enrolled_by"]     # repeat after a fallback script: only the service was missing
+        elif mode == "host":
             if not self.token:
                 raise Fail("no enrollment token for this host (download a fresh enrollment CSV)")
             self.put(self.dir + "/token", self.token.encode())
@@ -357,11 +534,15 @@ class Job:
                     "insecure": False, "agent_id": agent_id, "agent_key": agent_key}
             self.put(self.dir + "/agent.conf", json.dumps(conf, indent=1).encode())
             self.sudo("conf", self.dir, timeout=60)
-        r["enrolled_by"] = mode
+        r["enrolled_by"], self.enrolled = mode, True
         self.info(f"enrolled (by the {mode})")
         m = self.sudo("start", self.dir, timeout=120)
         r["agent_service"] = m.get("SERVICE", "")
         s["save_state"](self.name, None)
+        if r["agent_service"] != "active" and self.pending("service") and self.fallback("service",
+                                                                                         " / ".join(self.out[-3:])):
+            m = self.sudo("start", self.dir, timeout=120)
+            r["agent_service"] = m.get("SERVICE", "")
         if r["agent_service"] != "active":
             r["status"] = "installed, service not running"
             r["detail"] = " / ".join(self.out[-3:])[:300]
@@ -376,7 +557,7 @@ class Job:
     def sudo_check(self) -> dict:
         """--check: run only the read-only part (facts + reachability)."""
         probe = r"""
-. /etc/os-release 2>/dev/null || true
+. /etc/os-release 2>/dev/null || PRETTY_NAME=$(head -1 /etc/redhat-release 2>/dev/null)
 echo "@@HOSTNAME $(hostname -f 2>/dev/null || hostname)"
 echo "@@OS ${PRETTY_NAME:-$(uname -sr)}"
 command -v systemctl >/dev/null || echo "@@ERROR systemd is required"
@@ -410,6 +591,7 @@ echo "@@OK check"
             if line.startswith("@@"):
                 k, _, v = line[2:].partition(" ")
                 marks[k] = v.strip()
+        self.result["hostname"], self.result["os"] = marks.get("HOSTNAME", ""), marks.get("OS", "")
         if "ERROR" in marks:
             raise Fail(marks["ERROR"])
         return marks
@@ -419,7 +601,7 @@ echo "@@OK check"
 def load_hosts(o) -> list[dict]:
     tokens = read_csv(o.tokens)
     if not tokens or "token" not in tokens[0] or "ip" not in tokens[0]:
-        sys.exit(f"{o.tokens}: not a Baak Songjom enrollment CSV (needs columns name, ip, token). Download it from "
+        sys.exit(f"{o.tokens}: not a IlmAIS Fortify enrollment CSV (needs columns name, ip, token). Download it from "
                  "Target hosts > Bulk enrollment on the portal.")
     rows = {t["name"]: t for t in tokens if t.get("name")}
     if o.hosts:
@@ -457,13 +639,13 @@ def load_hosts(o) -> list[dict]:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Install the Baak Songjom agent on many hosts over SSH.",
+    ap = argparse.ArgumentParser(description="Install the IlmAIS Fortify agent on many hosts over SSH.",
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
     ap.add_argument("--portal", help="portal address as THIS computer reaches it, e.g. https://voicecloud.bol-online.com:14135")
     ap.add_argument("--agent-url", default="", help="portal address the HOSTS' agents use (default: the portal's "
                     "public address, as in its one-line enrollment command)")
     ap.add_argument("--tokens", help="enrollment CSV downloaded from Target hosts > Bulk enrollment")
-    ap.add_argument("--hosts", default="", help="optional: your host CSV (the one imported into Baak Songjom) to "
+    ap.add_argument("--hosts", default="", help="optional: your host CSV (the one imported into IlmAIS Fortify) to "
                     "limit the run to its hosts; may carry ssh_port / ssh_user columns")
     ap.add_argument("--only", default="", help="optional: comma-separated host names or IPs")
     ap.add_argument("--user", help="SSH user on the hosts (a sudoer)")
@@ -473,6 +655,11 @@ def main():
     ap.add_argument("--enroll", choices=("auto", "host", "workstation"), default="auto")
     ap.add_argument("--open-route", action="store_true", help="when a host cannot reach the portal, insert a "
                     "temporary iptables ACCEPT for the portal address on it")
+    ap.add_argument("--fallback", action="append", default=[], metavar="FILE[;on=..][;os=..][;hosts=..][;timeout=..]",
+                    help="script to run on a host, as root, when its normal enrollment fails (repeat for more). "
+                    "on = any (default), " + ", ".join(ALL_STAGES) + "; os = e.g. centos 7; hosts = names or IPs, * allowed")
+    ap.add_argument("--fallback-file", default=FALLBACK_INI, help="list of fallback scripts (default fallback/fallback.ini)")
+    ap.add_argument("--no-fallback", action="store_true", help="run no fallback script")
     ap.add_argument("--check", action="store_true", help="only test SSH, sudo and host->portal reachability; "
                     "installs nothing and uses no token")
     ap.add_argument("--workers", type=int, default=8, help="hosts in parallel (default 8)")
@@ -485,9 +672,17 @@ def main():
     ap.add_argument("--version", action="version", version=TOOL_VERSION)
     o = ap.parse_args()
 
-    print(f"Baak Songjom bulk agent installer {TOOL_VERSION}\n")
-    o.portal = (o.portal or ask("Portal address (as this computer reaches it)", "https://")).rstrip("/")
-    o.tokens = o.tokens or ask("Enrollment CSV from the portal")
+    print(f"IlmAIS Fortify bulk agent installer {TOOL_VERSION}\n")
+    kit = {}
+    if os.path.isfile(KIT_FILE):   # downloaded as a ready-to-run kit: Enter accepts the portal and the CSV in it
+        try:
+            with open(KIT_FILE, encoding="utf-8") as f:
+                kit = json.load(f)
+        except (OSError, ValueError):
+            print(f"{KIT_FILE} is not readable, ignored")
+    kit_csv = os.path.join(HERE, os.path.basename(kit.get("tokens") or "")) if kit.get("tokens") else ""
+    o.portal = (o.portal or ask("Portal address (as this computer reaches it)", kit.get("portal") or "https://")).rstrip("/")
+    o.tokens = o.tokens or ask("Enrollment CSV from the portal", kit_csv if os.path.isfile(kit_csv) else "")
     o.user = o.user or ask("SSH user on the hosts", getpass.getuser())
     o.ports = [p.strip() for p in (o.ports or ask("SSH ports to try, in order", "22")).split(",") if p.strip()]
     if not all(p.isdigit() and 0 < int(p) < 65536 for p in o.ports):
@@ -495,6 +690,10 @@ def main():
     for f in (o.tokens, o.hosts):
         if f and not os.path.isfile(f):
             sys.exit(f"file not found: {f}")
+
+    if o.fallback_file != FALLBACK_INI and not os.path.isfile(o.fallback_file):
+        sys.exit(f"file not found: {o.fallback_file}")
+    fallbacks = [] if o.no_fallback else load_fallbacks(o.fallback, o.fallback_file)
 
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = os.path.dirname(os.path.abspath(o.tokens))
@@ -589,6 +788,8 @@ def main():
     print(f"SSH                    : user {o.user}, ports {', '.join(o.ports)}, {o.workers} in parallel")
     print(f"Mode                   : {'CHECK ONLY (nothing installed)' if o.check else 'install + enroll (' + o.enroll + ')'}"
           + (", open route if needed" if o.open_route else ""))
+    for i, f in enumerate(fallbacks):
+        print(f"{'If it fails, run' if not i else '':<23}: {f}")
     print(f"Log                    : {log_file}\n")
 
     password, sudo_password = "", ""
@@ -606,7 +807,8 @@ def main():
 
     shared = {"portal": portal, "files": files, "ca_pem": ca_pem, "agent_url": agent_url, "agent_version": agent_version,
               "remote_script": remote_script, "password": password,
-              "sudo_password": sudo_password, "hostkeys": HostKeyBook(), "state": state, "save_state": save_state}
+              "sudo_password": sudo_password, "hostkeys": HostKeyBook(), "state": state, "save_state": save_state,
+              "fallbacks": fallbacks}
     log.info("start: %d host(s), portal %s, agent url %s, tool %s", len(hosts), o.portal, agent_url, TOOL_VERSION)
     t0 = time.time()
     results = []
@@ -617,7 +819,7 @@ def main():
 
     if not o.check:
         results += [{"name": h["name"], "ip": h["ip"], "status": "skipped", "detail": h["skip"]} for h in skipped]
-    fields = ["name", "ip", "ssh_port", "status", "enrolled_by", "portal_reachable", "agent_service", "hostname", "os", "detail"]
+    fields = ["name", "ip", "ssh_port", "status", "enrolled_by", "portal_reachable", "agent_service", "hostname", "os", "fallback", "detail"]
     with open(res_file, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields, restval="")
         w.writeheader()

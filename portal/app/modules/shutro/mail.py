@@ -1,4 +1,4 @@
-"""Baak Shutro emails (3.23.0): per event on / off, cc, bcc and subject in Settings (setting shutro_mail, JSON).
+"""IlmAIS TeamFlow emails (3.23.0): per event on / off, cc, bcc and subject in Settings (setting shutro_mail, JSON).
 Every email has a text part and a clean HTML table.
 3.24.4: every event also rings the bell (and so the phone app) of the event's people ("push") and of the roles /
 user groups / users chosen per event ("push_to", e.g. ["role:Task Manager"]); whoever made the change is skipped."""
@@ -121,7 +121,7 @@ def html_page(title: str, intro: str, tables: list[tuple[tuple[str, str], list[t
         parts.append("</table>")
     parts.append(f'<p><a href="{_h.escape(url)}" style="background:#4f46e5;color:#fff;padding:8px 14px;border-radius:6px;'
                  f'text-decoration:none">Open the task</a></p>'
-                 f'<p style="color:#8c959f;font-size:12px">{_h.escape(config.app_name)} · Baak Shutro · automatic message</p></div>')
+                 f'<p style="color:#8c959f;font-size:12px">{_h.escape(config.app_name)} · IlmAIS TeamFlow · automatic message</p></div>')
     return "".join(parts)
 
 
@@ -305,7 +305,7 @@ def digest_html(title: str, tasks: list[ShTask], url: str) -> tuple[str, str]:
         rows_t.append(" | ".join(vals))
     body_h = (f'<div style="font:14px Arial,Helvetica,sans-serif"><h2 style="font-size:18px">{_h.escape(title)}</h2>'
               f'<p style="color:#57606a">{len(tasks)} task(s)</p><table style="{CSS_TABLE};max-width:1200px">'
-              f'<tr>{th}</tr>{"".join(rows_h)}</table><p><a href="{_h.escape(url)}">Open Baak Shutro</a></p></div>')
+              f'<tr>{th}</tr>{"".join(rows_h)}</table><p><a href="{_h.escape(url)}">Open IlmAIS TeamFlow</a></p></div>')
     body_t = f"{title}\n{len(tasks)} task(s)\n\n" + " | ".join(cols) + "\n" + "\n".join(rows_t) + f"\n\n{url}"
     return body_t, body_h
 

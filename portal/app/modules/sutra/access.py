@@ -1,4 +1,4 @@
-"""Who may see / connect to / manage which Baakkalap hosts.
+"""Who may see / connect to / manage which IlmAIS AccessHub hosts.
 
 Role permissions cover ALL hosts: sutra.hosts.view, sutra.connect, sutra.hosts.manage.
 SutraGrant rows add rights on a subset: who (role / user group / email / domain) -> hosts (all, a group, one
@@ -89,7 +89,7 @@ class SutraAccess:
 
 
 def dashboard_summary(user: User, db: Session) -> dict | None:
-    """Baakkalap card on the dashboard: counters the user may see (None = no access to the module)."""
+    """IlmAIS AccessHub card on the dashboard: counters the user may see (None = no access to the module)."""
     import datetime as dt
 
     from sqlalchemy import func

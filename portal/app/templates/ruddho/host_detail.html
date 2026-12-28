@@ -10,24 +10,24 @@
     <button class="btn btn-sm btn-baak"><i class="bi bi-copy"></i> Create copy</button>
     <span class="small text-secondary">copies description, host groups, baseline and the {{ host.assignments|length }} policy(ies) in the same order; the new host gets its own agent</span></form></div>{% endif %}</div>
   <div class="d-flex flex-wrap gap-2 justify-content-end">{# 3.13.0: each tool opens in the popup below (Ctrl / middle click: new tab) #}
-    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/ruleset"><i class="bi bi-file-earmark-code"></i> Live iptables-save</a>
-    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/listing" title="iptables -nvL --line-numbers: chains, policies, packet / byte counters"><i class="bi bi-table"></i> iptables -nvL</a>
+    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/ruleset"><i class="bi bi-file-earmark-code"></i> {{ "Live iptables-save" if fw.now == "iptables" else "Live " ~ fw.now ~ " rules" }}</a>
+    <a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/listing" title="{{ 'iptables -nvL --line-numbers: chains, policies, packet / byte counters' if fw.now == 'iptables' else 'Rules with packet / byte counters' }}"><i class="bi bi-table"></i> {{ 'iptables -nvL' if fw.now == 'iptables' else 'Rules with counters' }}</a>
     {% for k, v in net_views.items() %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/net/{{ k }}" title="{{ v[2] }}"><i class="bi bi-{{ v[1] }}"></i> {{ v[0] }}</a>{% endfor %}
-    {% if can_script %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/script" title="Run one of the preset scripts (Baak Songjom → Preset scripts) on this host"><i class="bi bi-file-earmark-play"></i> Run preset script</a>{% endif %}
+    {% if can_script %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/script" title="Run one of the preset scripts (IlmAIS Fortify → Preset scripts) on this host"><i class="bi bi-file-earmark-play"></i> Run preset script</a>{% endif %}
     {% if can_command %}<a class="btn btn-outline-secondary btn-sm" data-popup href="/ruddho/hosts/{{ host.id }}/command" title="Run a shell command on the host as root and see its output"><i class="bi bi-terminal"></i> Run command</a>{% endif %}
-    {% if can_apply_any and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all Baak Songjom chains on this host?', 'arrow-repeat') }}{% endif %}
+    {% if can_apply_any and host.agent_id %}{{ post_button('/ruddho/hosts/%d/resync' % host.id, 'Re-apply all', 'btn-outline-primary btn-sm', 'Rebuild all IlmAIS Fortify chains on this host?', 'arrow-repeat') }}{% endif %}
   </div>
 </div>
 
 {% if remote %}
 <div class="d-flex flex-wrap align-items-center gap-2 mb-3 small mod-strip mod-sutra">
-  <span class="fw-semibold" style="color:var(--mod)"><i class="bi bi-terminal"></i> Baakkalap:</span>
+  <span class="fw-semibold" style="color:var(--mod)"><i class="bi bi-terminal"></i> IlmAIS AccessHub:</span>
   {% if remote.host and remote.protocols %}
     {% set icons = {'ssh': 'terminal', 'telnet': 'terminal-dash', 'rdp': 'windows', 'vnc': 'display', 'winbox': 'router'} %}
     {% for p in remote.protocols %}<a class="btn btn-sm {{ 'btn-baak' if p == remote.host.protocol else 'btn-outline-secondary' }}" href="/sutra/console?host={{ remote.host.id }}&protocol={{ p }}" target="_blank"><i class="bi bi-{{ icons.get(p, 'plug') }}"></i> {{ 'WinBox' if p == 'winbox' else p|upper }}</a>{% endfor %}
     <span class="text-secondary">opens the console with {{ remote.host.name }} ({{ remote.host.address }})</span>
-  {% elif remote.host %}<span class="text-secondary">{{ remote.host.name }} is in Baakkalap, but you may not open sessions to it.</span>
-  {% else %}<span class="text-secondary">This IP is not a Baakkalap host yet.</span>{% if remote.can_add %} <a href="/sutra/hosts?add=1&name={{ host.name|urlencode }}&address={{ host.ip|urlencode }}">Add it to Baakkalap</a>{% endif %}
+  {% elif remote.host %}<span class="text-secondary">{{ remote.host.name }} is in IlmAIS AccessHub, but you may not open sessions to it.</span>
+  {% else %}<span class="text-secondary">This IP is not a IlmAIS AccessHub host yet.</span>{% if remote.can_add %} <a href="/sutra/hosts?add=1&name={{ host.name|urlencode }}&address={{ host.ip|urlencode }}">Add it to IlmAIS AccessHub</a>{% endif %}
     <span class="text-secondary">(or set <a href="/admin/settings/hosts">Settings → Shared host list</a> to <i>full</i> to add every host automatically)</span>{% endif %}
 </div>
 {% endif %}
@@ -48,6 +48,10 @@
 The agent keeps the last approved rules until it is approved. The policy list below already shows the requested state.</div>
 <a class="btn btn-sm btn-dark" href="/ruddho/approvals/{{ change_req.id }}">{{ 'Review / submit' if change_req.status == 'draft' else 'Open request' }}</a></div>
 {% endif %}
+{% if fw.waiting %}
+<div class="alert alert-warning small" id="fwWaiting"><i class="bi bi-hourglass-split"></i> <b>Without effect on this host:</b> {% for a in host.assignments if a.id in fw.waiting %}<b>{{ a.profile.name }}</b> ({{ a.profile.backend or 'iptables' }}){{ ', ' if not loop.last }}{% endfor %}. This host uses {{ fw.now }}; {{ 'it starts' if fw.waiting|length == 1 else 'they start' }} working when the host's <a href="#firewallType">firewall type</a> is changed.</div>
+{% endif %}
+{% for c in (status.conflicts if status and status.conflicts is defined else []) or [] %}<div class="alert alert-danger small"><i class="bi bi-exclamation-octagon"></i> Another firewall on this host also drops incoming traffic: <code>{{ c }}</code>. What the policies accept must be accepted there too, or switch that firewall off (e.g. <code>systemctl disable --now firewalld</code>, <code>ufw disable</code>).</div>{% endfor %}
 {% if target_held %}
 <div class="alert alert-warning small"><i class="bi bi-exclamation-triangle"></i> Not applied on this host yet: <b>{{ target_held|join(', ') }}</b>. These policies have DROP / REJECT / RETURN rules, which need agent 1.20.0 (this host has {{ host.agent_version }}; agents upgrade themselves). An older agent would treat them as ACCEPT, so the portal holds those policies back until then.</div>
 {% endif %}
@@ -62,6 +66,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
       <dt class="col-5">Last seen</dt><dd class="col-7">{{ host.last_seen|ts }}</dd>
       <dt class="col-5">Hostname / OS</dt><dd class="col-7">{{ host.hostname or '-' }}<br>{{ host.os_info or '' }}</dd>
       <dt class="col-5">Agent</dt><dd class="col-7">{{ host.agent_version or '-' }}{% if agent_new %} <span class="badge text-bg-warning" title="Agents 1.9.0+ upgrade themselves within a poll interval when auto-upgrade is on (Settings). Older agents need one manual upgrade (README §9).">{{ agent_new }} available</span>{% endif %} {% if status.backend %}· iptables {{ status.iptables_version }} ({{ status.backend }}){% endif %}</dd>
+      <dt class="col-5">Firewall type</dt><dd class="col-7"><a href="#firewallType" class="badge text-bg-{{ fw.badge[fw.set] }} text-decoration-none">{{ fw.set }}</a>{% if fw.now != fw.set %} <span class="text-warning-emphasis">waits for agent 1.24.0</span>{% endif %}</dd>
       {% if status %}
       <dt class="col-5">INPUT policy</dt><dd class="col-7"><code>{{ status.input_policy }}</code></dd>
       <dt class="col-5">INPUT has DROP</dt><dd class="col-7">{% if status.has_input_drop %}<span class="text-success">yes</span>{% if status.drop_chain %} <span class="text-secondary">(in <code>{{ status.drop_chain }}</code>)</span>{% endif %}{% else %}<span class="text-danger fw-semibold">NO{% if status.no_drop_since %} since {{ status.no_drop_since }}{% endif %}</span>{% endif %}</dd>
@@ -94,8 +99,9 @@ The agent keeps the last approved rules until it is approved. The policy list be
     {% if 'ruddho.profiles.create' in perms and can_apply_any %}<button class="btn btn-sm btn-outline-primary frame-hide" type="button" data-bs-toggle="collapse" data-bs-target="#newPolicyBox" title="Create a new whitelist policy, add its rules, and apply it on this host"><i class="bi bi-plus-lg"></i> Add new policy</button>{% endif %}</span></div>
   {% if 'ruddho.profiles.create' in perms and can_apply_any %}<div class="collapse" id="newPolicyBox"><form method="post" action="/ruddho/profiles" class="p-3 border-bottom row g-2 align-items-end">{{ csrf_field() }}
     <input type="hidden" name="for_host" value="{{ host.id }}">
-    <div class="col-md-5"><label class="form-label small mb-1">New policy name</label><input name="name" class="form-control form-control-sm" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" placeholder="e.g. {{ host.name }}-SSH"></div>
-    <div class="col-md-5"><label class="form-label small mb-1">Description</label><input name="description" class="form-control form-control-sm" maxlength="255" placeholder="optional"></div>
+    <div class="col-md-4"><label class="form-label small mb-1">New policy name</label><input name="name" class="form-control form-control-sm" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,63}" placeholder="e.g. {{ host.name }}-SSH"></div>
+    <div class="col-md-3"><label class="form-label small mb-1">Firewall type</label><select name="backend" class="form-select form-select-sm">{% for b in fw.types %}<option value="{{ b }}"{{ ' selected' if b == fw.now }}>{{ b }}{{ ' (this host)' if b == fw.now }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><label class="form-label small mb-1">Description</label><input name="description" class="form-control form-control-sm" maxlength="255" placeholder="optional"></div>
     <div class="col-md-2"><button class="btn btn-baak btn-sm w-100"><i class="bi bi-plus-lg"></i> Create</button></div>
     <div class="col-12 form-text">Next you add its rules on the policy page, then one click applies it on {{ host.name }} (added at the end of this list).</div>
   </form></div>{% endif %}
@@ -103,6 +109,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
     <table class="table table-sm mb-0 align-middle"><tbody>
     {% for a in host.assignments %}
       <tr class="{{ '' if a.active else 'opacity-50' }}"><td class="text-nowrap" style="width:1%">{% if can_apply[a.id] and host.assignments|length > 1 %}{{ position_box('/ruddho/hosts/%d/assignments/%d/move' % (host.id, a.id), loop.index, host.assignments|length) }}{% else %}<span class="badge text-bg-light border" title="Position in the host's INPUT order">#{{ loop.index }}</span>{% endif %}</td><td>{% if acc.can_view_profile(a.profile) %}<a href="/ruddho/profiles/{{ a.profile_id }}" class="fw-semibold" title="Open the policy">{{ a.profile.name }}</a>{% else %}<span class="fw-semibold" title="Your role may not open this policy">{{ a.profile.name }}</span>{% endif %}
+        <span class="badge text-bg-{{ {"nftables": "primary", "ufw": "success"}.get(a.profile.backend or "iptables", "secondary") }}" title="Firewall type">{{ a.profile.backend or "iptables" }}</span>{% if a.id in fw.waiting %} <span class="badge text-bg-warning" title="Made for another firewall type than this host uses">waits</span>{% endif %}
         {% if not a.profile.enabled %}<span class="badge text-bg-secondary">disabled everywhere</span>{% elif not a.enabled %}<span class="badge text-bg-secondary">disabled on this host</span>{% endif %}
         <div class="small text-secondary">v{{ a.applied_version }} by {{ a.applied_by }} · {{ a.applied_at|ts }}</div>
         {% if a.out_of_date %}<span class="badge text-bg-warning">policy changed: v{{ a.profile.version }} available</span>{% endif %}</td>
@@ -125,7 +132,7 @@ The agent keeps the last approved rules until it is approved. The policy list be
         {% for p in available %}
         <label class="apply-item d-flex gap-2 align-items-start px-2 py-1 border-bottom" data-name="{{ p.name|lower }}">
           <input type="checkbox" class="form-check-input mt-1" name="profile_ids[]" value="{{ p.id }}" {% if not p.rules %}disabled{% endif %}>
-          <span><b>{{ p.name }}</b>{% if acc.can_view_profile(p) %} <a href="/ruddho/profiles/{{ p.id }}" class="small" title="Open the policy" onclick="event.stopPropagation()"><i class="bi bi-box-arrow-up-right"></i></a>{% endif %} <span class="badge bg-body-secondary text-body border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span>
+          <span><b>{{ p.name }}</b>{% if acc.can_view_profile(p) %} <a href="/ruddho/profiles/{{ p.id }}" class="small" title="Open the policy" onclick="event.stopPropagation()"><i class="bi bi-box-arrow-up-right"></i></a>{% endif %} <span class="badge bg-body-secondary text-body border">{{ p.rules|length }} rule{{ '' if p.rules|length == 1 else 's' }}</span> <span class="badge text-bg-{{ fw.badge[p.backend or 'iptables'] }}">{{ p.backend or 'iptables' }}</span>{% if (p.backend or 'iptables') != fw.now %} <span class="small text-warning-emphasis">waits until this host uses {{ p.backend or 'iptables' }}</span>{% endif %}
           <span class="small text-secondary">{% for c in p.rules|map(attribute='chain')|unique %}{{ c }} {% endfor %}{% if p.description %}· {{ p.description }}{% endif %}{% if not p.rules %} (empty, add rules first){% endif %}</span></span>
         </label>
         {% endfor %}
@@ -135,9 +142,33 @@ The agent keeps the last approved rules until it is approved. The policy list be
   </div></div></div>
 </div>
 
+{# 3.62.0: firewall type of the host #}
+<div class="card mb-3" id="firewallType"><div class="card-header d-flex flex-wrap justify-content-between gap-2"><span><i class="bi bi-shield-lock"></i> Firewall type <span class="badge text-bg-{{ fw.badge[fw.set] }}">{{ fw.set }}</span></span>
+  {% if fw.seen %}<span class="small text-secondary">on this host: iptables {{ 'yes' if fw.seen.iptables else 'no' }} · nftables {{ fw.seen.nftables or 'not installed' }} · ufw {{ fw.seen.ufw or 'not installed' }}{{ ' · firewalld running' if fw.seen.firewalld }}</span>{% endif %}</div>
+<div class="card-body small">
+  {% if fw.now != fw.set %}<div class="alert alert-warning py-2">This host's agent ({{ host.agent_version }}) knows iptables only; {{ fw.set }} starts when it has upgraded itself to 1.24.0.</div>{% endif %}
+  {% if fw.seen.suggest and fw.seen.suggest != fw.set %}<div class="alert alert-info py-2 mb-2" id="fwSuggest"><i class="bi bi-lightbulb"></i> The agent suggests <b>{{ fw.seen.suggest }}</b>: {{ fw.seen.why }}. Nothing changes until you switch it here.</div>{% elif not fw.seen %}<div class="text-secondary mb-2">What the host has installed is shown from agent 1.24.0 (agents upgrade themselves).</div>{% endif %}
+  <div>All policies and the baseline of this host are put in place with <b>{{ fw.set }}</b>. Policies made for another type can be applied but wait until the host is switched. Switching back works the same way.</div>
+  {% if can_manage %}<form method="post" action="/ruddho/hosts/{{ host.id }}/backend" class="mt-2" id="fwForm">{{ csrf_field() }}
+    <div class="d-flex flex-wrap align-items-center gap-2"><label for="fwNew">Change to</label>
+      <select name="backend" id="fwNew" class="form-select form-select-sm w-auto"><option value="{{ fw.set }}">choose…</option>{% for b in fw.switch %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+    {% for b, s in fw.switch.items() %}<div class="fw-new d-none mt-2" data-type="{{ b }}">
+      {% for x in s.stop %}<div class="text-danger"><i class="bi bi-x-octagon"></i> {{ x }}</div>{% endfor %}
+      {% for x in s.warn %}<div class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> {{ x }}</div>{% endfor %}
+      {% if not s.stop %}{% if s.warn %}<div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="confirm" value="1" id="fwOk{{ b }}"><label class="form-check-label" for="fwOk{{ b }}">I have read this; switch {{ host.name }} to {{ b }}</label></div>{% endif %}
+      <button class="btn btn-sm btn-baak mt-2">Switch to {{ b }}</button>{% endif %}</div>{% endfor %}
+  </form>
+  <script>(function(){const f=document.getElementById('fwForm'),s=f.elements.backend;
+  const upd=()=>f.querySelectorAll('.fw-new').forEach(d=>{const on=d.dataset.type===s.value;d.classList.toggle('d-none',!on);d.querySelectorAll('input').forEach(i=>{i.disabled=!on;i.required=on;});});
+  s.addEventListener('change',upd);upd();})();</script>{% endif %}
+</div></div>
+
 <div class="card mb-3"><div class="card-header d-flex justify-content-between"><span><i class="bi bi-bricks"></i> Baseline for filter / INPUT</span>
   {% if host.baseline_drop != 'off' %}{% if ssh_ok %}<span class="small text-success"><i class="bi bi-check-circle"></i> SSH (tcp/22) is whitelisted</span>{% else %}<span class="small text-danger fw-semibold"><i class="bi bi-exclamation-triangle"></i> No policy allows tcp/22: new SSH sessions will be dropped (ignore if SSH runs on a whitelisted custom port)</span>{% endif %}{% endif %}</div>
 <div class="card-body">
+{% if fw.now == 'ufw' %}<div class="alert alert-info small py-2" id="ufwBase"><b>ufw:</b> it has no chains, so the rules below become ufw rules in the same order, each comment starting with its chain name (<code>BR_BASE_TOP_IN: …</code>). The default DROP is ufw's own <code>default deny incoming</code>. ufw always accepts loopback, RELATED,ESTABLISHED and ping by itself, whatever is set here. No Docker guard.</div>
+{% elif fw.now == 'nftables' %}<div class="alert alert-info small py-2"><b>nftables:</b> the chains below are in the nft table <code>ip BR_FILTER</code> (<code>nft list table ip BR_FILTER</code>).</div>{% endif %}
+{% if fw.base_left %}<div class="alert alert-warning small py-2" id="baseLeft">{{ fw.base_left }} switched-on baseline rule(s) cannot be used with {{ fw.now }} and are left out on this host; they are marked below.</div>{% endif %}
 <form method="post" action="/ruddho/hosts/{{ host.id }}/baseline" class="row g-3" id="baseForm">{{ csrf_field() }}
   <input type="hidden" name="base_top_switch" value="1"><input type="hidden" name="base_end_switch" value="1">
   <div class="col-md-6"><div class="border rounded p-2 h-100">
@@ -153,12 +184,12 @@ The agent keeps the last approved rules until it is approved. The policy list be
       <option value="auto" {% if host.baseline_drop in ('auto', 'off') %}selected{% endif %}>Auto: append unless INPUT itself already drops (recommended)</option>
       <option value="always" {% if host.baseline_drop == 'always' %}selected{% endif %}>Always: keep a DROP as the last INPUT rule</option>
     </select></div>
-    <div class="small text-secondary mt-1" id="bEndOff" {% if host.baseline_drop != 'off' %}hidden{% endif %}>Off: no default DROP from Baak Songjom; leave the INPUT policy / DROP to another firewall.</div>
+    <div class="small text-secondary mt-1" id="bEndOff" {% if host.baseline_drop != 'off' %}hidden{% endif %}>Off: no default DROP from IlmAIS Fortify; leave the INPUT policy / DROP to another firewall.</div>
   </div></div>
   <div class="col-12"><div class="border rounded p-2">
     <input type="hidden" name="base_docker_switch" value="1">
-    <div class="form-check form-switch mb-1"><input class="form-check-input" type="checkbox" role="switch" name="base_docker" id="bDocker" {% if host.base_docker %}checked{% endif %} {% if not can_manage %}disabled{% endif %}>
-      <label class="form-check-label fw-semibold" for="bDocker"><code>BR_BASE_DOCKER</code>: Docker guard (first in <code>DOCKER-USER</code>)</label></div>
+    <div class="form-check form-switch mb-1"><input class="form-check-input" type="checkbox" role="switch" name="base_docker" id="bDocker" {% if host.base_docker %}checked{% endif %} {% if not can_manage or (fw.now == 'ufw' and not host.base_docker) %}disabled{% endif %}>
+      <label class="form-check-label fw-semibold" for="bDocker"><code>BR_BASE_DOCKER</code>: Docker guard (first in <code>{{ 'FORWARD' if fw.now == 'nftables' else 'DOCKER-USER' }}</code>){{ ' - not possible with ufw' if fw.now == 'ufw' }}</label></div>
     <div class="small text-secondary ms-4">Ports published by Docker containers bypass INPUT, so without this every published port is open to the whole internet.
       When on, a published port is reached only by the portal, the sources your <code>BR_BASE_TOP_IN</code> own rules and INPUT policies accept, and the ports below.
       Note: a policy rule with a destination port matches the <i>container</i> port (e.g. 8080 for <code>14135:8080</code>); source-only rules work as usual.
@@ -175,26 +206,26 @@ function upd(){const t=f.querySelector('#bTop').checked,e=f.querySelector('#bEnd
 f.addEventListener('change',upd);upd();
 f.addEventListener('submit',()=>{f.querySelectorAll('#bTopOpts input:not(#bPortal),#bEndOpts select').forEach(x=>x.disabled=false);});})();</script>
 {% macro base_table(chain, rows, title, note) %}
-<div class="fw-semibold mt-3 mb-1"><code>{{ title }}</code> <span class="small text-secondary fw-normal">{{ note }}</span>{% if can_manage %} <button type="button" class="btn btn-outline-primary btn-sm py-0 raw-plus" data-chain="{{ chain }}" title="Add a raw iptables command to {{ title }}"><i class="bi bi-plus-lg"></i> Raw command</button>{% endif %}</div>
+<div class="fw-semibold mt-3 mb-1"><code>{{ title }}</code> <span class="small text-secondary fw-normal">{{ note }}</span>{% if can_manage %} <button type="button" class="btn btn-outline-primary btn-sm py-0 raw-plus" data-chain="{{ chain }}" title="Add a raw {{ 'nft' if fw.now == 'nftables' else 'iptables' }} command to {{ title }}"><i class="bi bi-plus-lg"></i> Raw command</button>{% endif %}</div>
 <div class="table-responsive"><table class="table table-sm align-middle mb-1 base-rules" data-chain="{{ chain }}"><tbody>
-{% if chain == 'out' %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">first</span></td><td><span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled title="Always on"></span></td><td><code>-d &lt;portal IP&gt; -p tcp --dport &lt;portal port&gt; -j ACCEPT</code> <span class="small">Baak SHOILI portal (always on, always first)</span></td><td></td></tr>{% endif %}
+{% if chain == 'out' %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">first</span></td><td><span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled title="Always on"></span></td><td><code>{{ {'nftables': 'ip daddr <portal IP> tcp dport <portal port> counter accept', 'ufw': 'ufw allow out to <portal IP> port <portal port> proto tcp'}.get(fw.now, '-d <portal IP> -p tcp --dport <portal port> -j ACCEPT') }}</code> <span class="small">ilmGRID portal (always on, always first)</span></td><td></td></tr>{% endif %}
 {% if chain == 'end' and not host.base_top %}<tr class="text-secondary"><td style="width:1%"><span class="badge text-bg-light border">auto</span></td><td></td><td><code>-s &lt;portal IP&gt; -j ACCEPT</code> <span class="small">(BR_BASE_TOP_IN is off: the portal is let through first)</span></td><td></td></tr>{% endif %}
 {% for r in rows %}{% set mine = can_manage and (r.kind != 'global' or can_override) %}{% set first_ok = base_first[chain] %}
 <tr class="{{ '' if r.on else 'opacity-50' }}{{ ' table-info' if r.kind == 'global' }}">
   <td class="text-nowrap" style="width:1%">{% if r.kind == 'portal' %}<span class="badge text-bg-light border" title="Always first">#1</span>{% elif mine %}{{ position_box('/ruddho/hosts/%d/baseline/rules/%s/move' % (host.id, r.id), loop.index, rows|length) }}{% else %}<span class="badge text-bg-light border">#{{ loop.index }}</span>{% endif %}</td>
   <td style="width:1%">{% if r.kind == 'portal' %}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" checked disabled title="Always on"></span>{% else %}<form method="post" action="/ruddho/hosts/{{ host.id }}/baseline/rules/{{ r.id }}/toggle" class="m-0">{{ csrf_field() }}<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" {{ 'checked' if r.on }} {{ '' if mine else 'disabled' }} onchange="this.form.submit()" title="{{ ('Switch off' if r.on else 'Switch on') if mine else ('Global rule: switching it off on one host needs ruddho.baseline.override' if r.kind == 'global' else '') }}"></span></form>{% endif %}</td>
-  <td><code>{{ base_text(r) }}</code>{% if r.raw %} <span class="badge text-bg-dark" title="Typed as an iptables command (agent 1.22.0+)"><i class="bi bi-terminal"></i> raw</span>{% endif %}{% if r.kind in base_labels %} <span class="small text-secondary">{{ base_labels[r.kind] }}</span>{% elif r.kind == 'global' %} <a href="/ruddho/baseline" class="badge text-bg-primary text-decoration-none" title="Global baseline rule: on every host, edited on Baak Songjom → Global baseline"><i class="bi bi-globe"></i> global</a>{% if r.pinned %} <span class="badge text-bg-warning" title="Moved on this host: it keeps this position. Enforce on all hosts (Global baseline page) puts it back.">moved here</span>{% endif %}{% if not r.on %} <span class="badge text-bg-warning">off on this host</span>{% endif %}{% endif %}</td>
-  <td class="text-end text-nowrap">{% if can_manage and loop.index >= first_ok %}<button type="button" class="btn btn-outline-primary btn-sm raw-plus" data-at="{{ loop.index + 1 }}" data-chain="{{ chain }}" title="Add a raw iptables command right below this rule"><i class="bi bi-plus-lg"></i></button> {% endif %}{% if mine and r.kind != 'portal' %}{{ move_buttons('/ruddho/hosts/%d/baseline/rules/%s' % (host.id, r.id), loop.first or (chain == 'top' and loop.index == 2) or (r.kind != 'global' and loop.index0 <= first_ok), loop.last) }}
-    {% if r.raw and r.kind == 'custom' %}<button type="button" class="btn btn-outline-secondary btn-sm raw-edit" title="Edit the command" data-raw='{{ {"id": r.id, "chain": chain, "comment": r.comment, "command": "iptables -A " ~ ("OUTPUT" if chain == "out" else "INPUT") ~ " " ~ r.raw}|tojson|forceescape }}'><i class="bi bi-pencil"></i></button>
+  <td>{% set words, idle = base_text(r, chain) %}<code>{{ words }}</code>{% if idle %} <span class="badge text-bg-warning" title="{{ idle }}">{{ "built in" if r.kind in base_labels else "not used here" }}</span>{% endif %}{% if r.raw %} <span class="badge text-bg-dark" title="Typed as a command"><i class="bi bi-terminal"></i> raw</span>{% endif %}{% if r.kind in base_labels %} <span class="small text-secondary">{{ base_labels[r.kind] }}</span>{% elif r.kind == 'global' %} <a href="/ruddho/baseline" class="badge text-bg-primary text-decoration-none" title="Global baseline rule: on every host, edited on IlmAIS Fortify → Global baseline"><i class="bi bi-globe"></i> global</a>{% if r.pinned %} <span class="badge text-bg-warning" title="Moved on this host: it keeps this position. Enforce on all hosts (Global baseline page) puts it back.">moved here</span>{% endif %}{% if not r.on %} <span class="badge text-bg-warning">off on this host</span>{% endif %}{% endif %}</td>
+  <td class="text-end text-nowrap">{% if can_manage and loop.index >= first_ok %}<button type="button" class="btn btn-outline-primary btn-sm raw-plus" data-at="{{ loop.index + 1 }}" data-chain="{{ chain }}" title="Add a raw {{ 'nft' if fw.now == 'nftables' else 'iptables' }} command right below this rule"><i class="bi bi-plus-lg"></i></button> {% endif %}{% if mine and r.kind != 'portal' %}{{ move_buttons('/ruddho/hosts/%d/baseline/rules/%s' % (host.id, r.id), loop.first or (chain == 'top' and loop.index == 2) or (r.kind != 'global' and loop.index0 <= first_ok), loop.last) }}
+    {% if r.raw and r.kind == 'custom' %}<button type="button" class="btn btn-outline-secondary btn-sm raw-edit" title="Edit the command" data-raw='{{ {"id": r.id, "chain": chain, "comment": r.comment, "command": raw_command(r, chain)}|tojson|forceescape }}'><i class="bi bi-pencil"></i></button>
     {{ post_button('/ruddho/hosts/%d/baseline/rules/%s/delete' % (host.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this baseline rule?', 'trash') }}{% elif r.kind == 'custom' %}<button type="button" class="btn btn-outline-secondary btn-sm" title="Edit" data-base-edit='{{ r|tojson|forceescape }}' data-chain="{{ chain }}"><i class="bi bi-pencil"></i></button>
     {{ post_button('/ruddho/hosts/%d/baseline/rules/%s/delete' % (host.id, r.id), '', 'btn-outline-danger btn-sm', 'Delete this baseline rule?', 'trash') }}{% endif %}{% endif %}</td>
 </tr>{% else %}<tr><td colspan="4" class="small text-secondary">No rule of your own yet.</td></tr>{% endfor %}
-{% if chain == 'end' %}<tr class="text-secondary"><td><span class="badge text-bg-light border">last</span></td><td></td><td><code>-j DROP</code> <span class="small">Baak Songjom default DROP (always last)</span></td><td></td></tr>{% endif %}
+{% if chain == 'end' %}<tr class="text-secondary"><td><span class="badge text-bg-light border">last</span></td><td></td><td><code>{{ {'nftables': 'counter drop', 'ufw': 'ufw default deny incoming'}.get(fw.now, '-j DROP') }}</code> <span class="small">Baak Songjom default DROP (always last)</span></td><td></td></tr>{% endif %}
 </tbody></table></div>
 {% endmacro %}
 <div id="baseRules" class="mt-2">
-{% for x in (status.raw_refused if status else []) or [] %}<div class="alert alert-danger small py-2 mb-2"><i class="bi bi-exclamation-octagon"></i> This host's iptables refused a raw rule of <code>{{ x[0] }}</code>, so it is <b>not active</b> here (all other rules are): <code>{{ x[1] }}</code><br>{{ x[2] }}<br>Edit or delete the rule, or fix the host (e.g. create the user) and press <b>Re-apply all</b>.</div>{% endfor %}
-{% if base.top|selectattr('kind', 'equalto', 'global')|list or base.out|selectattr('kind', 'equalto', 'global')|list %}<div class="small mb-1"><span class="badge text-bg-primary"><i class="bi bi-globe"></i> global</span> rows come from <a href="/ruddho/baseline">Baak Songjom → Global baseline</a> and are on every host, right after the portal rule. {% if can_override %}You may switch them off or move them for this host only.{% else %}Only users with the permission <code>ruddho.baseline.override</code> can switch them off or move them on a host.{% endif %}</div>{% endif %}
+{% for x in (status.raw_refused if status else []) or [] %}<div class="alert alert-danger small py-2 mb-2"><i class="bi bi-exclamation-octagon"></i> This host's firewall refused a raw rule of <code>{{ x[0] }}</code>, so it is <b>not active</b> here (all other rules are): <code>{{ x[1] }}</code><br>{{ x[2] }}<br>Edit or delete the rule, or fix the host (e.g. create the user) and press <b>Re-apply all</b>.</div>{% endfor %}
+{% if base.top|selectattr('kind', 'equalto', 'global')|list or base.out|selectattr('kind', 'equalto', 'global')|list %}<div class="small mb-1"><span class="badge text-bg-primary"><i class="bi bi-globe"></i> global</span> rows come from <a href="/ruddho/baseline">IlmAIS Fortify → Global baseline</a> and are on every host, right after the portal rule. {% if can_override %}You may switch them off or move them for this host only.{% else %}Only users with the permission <code>ruddho.baseline.override</code> can switch them off or move them on a host.{% endif %}</div>{% endif %}
 <div class="small text-secondary">Each rule's action: <code>ACCEPT</code>, <code>DROP</code>, <code>REJECT</code> or <code>RETURN</code> (leave the chain and go on with the next rule in INPUT / OUTPUT).</div>
 {% if not base_rules_ok %}<div class="alert alert-warning small py-2 mb-2">The order and your own rules here need agent <b>1.20.0</b> (this host has {{ host.agent_version or 'no agent yet' }}; agents upgrade themselves). Older agents only follow the on / off of loopback, RELATED,ESTABLISHED and ICMP.</div>{% endif %}
 {% if raw_held %}<div class="alert alert-warning small py-2 mb-2">{{ raw_held }} raw rule(s) of this host wait for agent <b>1.22.0</b> (it has {{ host.agent_version }}; agents upgrade themselves). Every other rule is in place.</div>{% endif %}
@@ -226,7 +257,7 @@ document.getElementById('baseAddBtn').addEventListener('click',()=>{f.reset();f.
 <div class="form-text">Order in INPUT: <code>BR_BASE_TOP_IN</code> (portal IP, loopback, RELATED,ESTABLISHED, ICMP) → your whitelist policies → other firewalls' chains → <code>BR_BASE_END_IN</code> (DROP).</div>
 </div></div>
 
-<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent iptables commands (desired state r{{ host.desired_revision }})</div>
+<div class="card mb-3"><div class="card-header" data-bs-toggle="collapse" data-bs-target="#preview" role="button"><i class="bi bi-code-slash"></i> Equivalent {{ fw.now }} commands (desired state r{{ host.desired_revision }})</div>
 <div class="collapse" id="preview"><pre class="m-0 p-3 small bg-body-tertiary">{% for line in preview %}{{ line }}
 {% else %}# nothing applied{% endfor %}</pre></div></div>
 

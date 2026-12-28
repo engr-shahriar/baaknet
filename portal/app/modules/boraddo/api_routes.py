@@ -1,4 +1,4 @@
-"""Baak Boraddo: API sources page (/boraddo/api), permission boraddo.settings. Logic in apisync.py."""
+"""IlmAIS TelcoCore: API sources page (/boraddo/api), permission boraddo.settings. Logic in apisync.py."""
 from __future__ import annotations
 
 import json

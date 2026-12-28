@@ -1,0 +1,54 @@
+{# 3.59.0: a host is being added or deleted in one module: ask about the other one (hostsync.on_create / on_delete).
+   The form posts the original fields again (carry) with the answer in host_other. #}
+{% extends "base.html" %}
+{% block content %}
+<div class="mx-auto" style="max-width:760px">
+<h1 class="h4 mb-3"><i class="bi bi-{{ 'plus-circle' if what == 'create' else 'trash' }}"></i>
+  {% if what == 'create' %}Add {{ name }} to {{ there }} too?{% else %}Delete from {{ there }} too?{% endif %}</h1>
+{% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+<form method="post" action="{{ action }}" id="hostConfirm" class="card"><div class="card-body">
+  {{ csrf_field() }}
+  {% for k, x in carry %}<input type="hidden" name="{{ k }}" value="{{ x }}">
+  {% endfor %}
+  {% if what == 'create' %}
+  <p>You are adding <b>{{ name }}</b> (<code>{{ address }}</code>) to {{ here }}. {{ there }} has no host with this IP address or name.</p>
+  <div class="row g-2">
+  {% if other == 'sutra' %}
+    <div class="col-sm-5"><label class="form-label small" for="ocProto">Default protocol in IlmAIS AccessHub</label>
+      <select name="other_protocol" id="ocProto" class="form-select form-select-sm">{% for p, port in ports.items() if p != 'winbox' or config.winbox_gateway %}<option value="{{ p }}"{{ ' selected' if v.protocol == p }}>{{ 'WinBox (MikroTik)' if p == 'winbox' else 'Telnet' if p == 'telnet' else p|upper }} (port {{ port }})</option>{% endfor %}</select></div>
+    <div class="col-sm-4"><label class="form-label small" for="ocPort">Port, if not the usual one</label>
+      <input name="other_port" id="ocPort" type="number" min="1" max="65535" value="{{ v.port }}" class="form-control form-control-sm"></div>
+  {% else %}
+    {% if ask_name %}<div class="col-sm-6"><label class="form-label small" for="ocName">Name in IlmAIS Fortify</label>
+      <input name="other_name" id="ocName" value="{{ v.name }}" maxlength="64" class="form-control form-control-sm">
+      <div class="form-text">Only letters, digits, space, dot, dash and underscore there.{% if mode in ('names', 'full') and not ask_ip %} The shared host list then gives both modules this name.{% endif %}</div></div>{% endif %}
+    {% if ask_ip %}<div class="col-sm-6"><label class="form-label small" for="ocIp">IP address for IlmAIS Fortify</label>
+      <input name="other_ip" id="ocIp" value="{{ v.ip }}" class="form-control form-control-sm" placeholder="10.0.0.11"></div>{% endif %}
+    <div class="col-12 small text-secondary">It waits there for its agent; you get the enrollment command on its IlmAIS Fortify page.</div>
+  {% endif %}
+  </div>
+  {% else %}
+  <p>You are deleting {% if hosts|length == 1 %}<b>{{ hosts[0].name }}</b>{% else %}<b>{{ hosts|length }} hosts</b>{% endif %} from {{ here }}.
+     {{ there }} has {{ 'this host' if rows|length == 1 else 'these hosts' }} with the same IP address or name. Ticked ones are deleted there as well.</p>
+  <div class="table-responsive" style="max-height:50vh"><table class="table table-sm align-middle mb-2">
+    <thead><tr><th style="width:2em"></th><th>In {{ there }}</th><th>Address</th><th>Matches</th></tr></thead><tbody>
+    {% for r in rows %}<tr>
+      <td><input class="form-check-input" type="checkbox" name="other_ids" value="{{ r.h.id }}" id="o{{ r.h.id }}"{{ ' checked' if not r.shared }}></td>
+      <td><label for="o{{ r.h.id }}" class="fw-semibold">{{ r.h.name }}</label></td><td><code>{{ r.address }}</code></td>
+      <td class="small">{{ r.of.name }} <span class="badge {{ 'text-bg-warning' if r.why == 'same name' else 'text-bg-secondary' }}">{{ r.why }}{{ ', other address' if r.why == 'same name' }}</span>
+        {% if r.shared %}<div class="text-warning-emphasis">Also matches {{ r.shared }}, which stays, so it is not ticked.</div>{% endif %}</td>
+    </tr>{% endfor %}</tbody></table></div>
+  <div class="small text-secondary">{% if other == 'ruddho' %}A host deleted from IlmAIS Fortify is no longer managed; its agent and firewall rules stay on the server until you uninstall the agent there.{% else %}Grants on the host are deleted with it; session history and logs are kept.{% endif %}</div>
+  {% endif %}
+</div>
+<div class="card-footer d-flex flex-wrap gap-2 justify-content-end">
+  <a class="btn btn-outline-secondary me-auto" href="{{ cancel }}">Cancel</a>
+  {% if what == 'create' %}
+  <button class="btn btn-baak order-2" name="host_other" value="yes" id="hostBoth">Yes, add to both</button>
+  <button class="btn btn-outline-primary order-1" name="host_other" value="no" id="hostOnlyHere" formnovalidate>No, only {{ here }}</button>
+  {% else %}
+  <button class="btn btn-outline-danger" name="host_other" value="no" id="hostOnlyHere">Delete only from {{ here }}</button>
+  <button class="btn btn-danger" name="host_other" value="yes" id="hostBoth">Delete here and the ticked ones</button>
+  {% endif %}
+</div></form></div>
+{% endblock %}

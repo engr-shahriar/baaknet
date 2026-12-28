@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  Baak SHOILI - restore a server backup made by backup.sh
+#  ilmGRID - restore a server backup made by backup.sh
 #
 #    sudo ./restore.sh /var/backups/baaknet/baaksal-server-<ts>.tar.gz          # database + config
 #    sudo ./restore.sh FILE --db-only        # only the database
@@ -47,7 +47,7 @@ if [ "$DO_CFG" = 1 ]; then
   if [ -d "$WORK/portal-backups" ]; then
     mkdir -p backups; cp -an "$WORK/portal-backups/." backups/ ; chown -R 10001:10001 backups
   fi
-  if [ -d "$WORK/sutra-logs" ]; then  # Baakkalap session logs (backup.sh --with-session-logs)
+  if [ -d "$WORK/sutra-logs" ]; then  # IlmAIS AccessHub session logs (backup.sh --with-session-logs)
     mkdir -p sutra-logs; cp -an "$WORK/sutra-logs/." sutra-logs/ ; chown -R 10001:10001 sutra-logs
   fi
   echo "config restored (previous .env kept as .env.pre-restore-$TS)"

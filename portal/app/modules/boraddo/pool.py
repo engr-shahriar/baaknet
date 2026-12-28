@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from ...core import get_setting, set_setting, to_local
 from ...models import BoraddoNumber, BoraddoRequest, BoraddoRequestItem, number_category, utcnow
 
-# 3.44.0: the status list is a setting (superadmin, Baak Boraddo settings). These three objects are changed IN PLACE by
+# 3.44.0: the status list is a setting (superadmin, IlmAIS TelcoCore settings). These three objects are changed IN PLACE by
 # load_statuses(), so every module that imported them sees the current list. "free" is built in and cannot be removed.
 DEFAULT_STATUSES = [("free", "Free", "success"), ("prebooked", "Prebooked", "warning"), ("reserved", "Reserved", "info"),
                     ("allotted", "Allotted", "primary"), ("discontinued", "Discontinued", "secondary")]
@@ -136,7 +136,7 @@ class Prefix:
 
 # ------------------------------------------------------------------ prefixes (Settings)
 def prefixes(db: Session) -> list[Prefix]:
-    load_statuses(db)   # 3.44.0: every Baak Boraddo path reads the prefixes, so the status list is refreshed here
+    load_statuses(db)   # 3.44.0: every IlmAIS TelcoCore path reads the prefixes, so the status list is refreshed here
     try:
         raw = json.loads(get_setting(db, "boraddo_prefixes") or "[]")
     except ValueError:
@@ -724,7 +724,7 @@ def generate_in_background() -> None:
                     generate_all(db)
         except Exception:  # noqa: BLE001 - the worker retries
             import logging
-            logging.getLogger("baaknet").exception("Baak Boraddo: generating numbers failed")
+            logging.getLogger("baaknet").exception("IlmAIS TelcoCore: generating numbers failed")
         finally:
             _GEN_LOCK.release()
     threading.Thread(target=run, daemon=True, name="boraddo-generate").start()

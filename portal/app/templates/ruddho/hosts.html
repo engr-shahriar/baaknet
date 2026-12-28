@@ -38,7 +38,7 @@
   <button class="btn btn-sm btn-outline-primary">Apply to selected</button>{% endif %}
 </form>{% endif %}
 <div class="card"><div class="table-responsive"><table data-columns="ruddho-hosts" class="table mb-0 align-middle" id="hostTable" data-sortable data-bulk="#hostBulk">
-<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Name</th><th data-facet>Groups</th><th>IP</th><th data-facet>Agent</th><th data-facet>Rules</th><th data-facet>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th data-facet>Policies</th><th>Last seen</th></tr></thead><tbody>
+<thead><tr><th data-nosort style="width:2em"><input class="form-check-input bulk-all" type="checkbox" title="Select all shown"></th><th>Name</th><th data-facet>Groups</th><th>IP</th><th data-facet>Agent</th><th data-facet>Rules</th><th data-facet title="Firewall type the host uses (host page)">Firewall</th><th data-facet>INPUT has DROP</th><th title="Network interfaces on the host, loopback not counted (agent 1.13.0+)">Interfaces</th><th data-facet>Policies</th><th>Last seen</th></tr></thead><tbody>
 {% for h in hosts %}{% set st = h.last_status %}
 <tr data-id="{{ h.id }}" data-search="{{ h.description }} {{ h.hostname }} {{ h.os_info }} {{ h.status }}">
   <td><input class="form-check-input bulk-sel" type="checkbox" value="{{ h.id }}" aria-label="Select {{ h.name }}"></td>
@@ -47,6 +47,7 @@
   <td><code>{{ h.ip }}</code></td>
   <td data-facet="{{ 'awaiting agent' if h.status == 'pending' else h.status }}">{{ host_badge(h) }}{% set hm = mutes.get(h.id, []) %}{% if hm %} <span class="badge text-bg-warning" title="Notifications muted for {{ hm|map(attribute='user_email')|map('default', 'everyone', true)|join(', ') }}"><i class="bi bi-bell-slash"></i>{{ ' all' if hm|selectattr('user_email', 'none')|list else (' you' if hm|selectattr('user_email', 'equalto', me)|list else '') }}</span>{% endif %}</td>
   <td data-facet="{{ '' if h.status == 'pending' else ('in sync' if h.applied_revision == h.desired_revision else 'pending change') }}">{{ sync_badge(h) }}</td>
+  <td><span class="badge text-bg-{{ {"nftables": "primary", "ufw": "success"}.get(h.fw_backend or "iptables", "secondary") }}" title="Firewall type">{{ h.fw_backend or "iptables" }}</span></td>
   <td data-facet="{{ ('yes' if st.has_input_drop else 'no') if st else '' }}">{% if st %}{% if st.has_input_drop %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-triangle-fill text-danger"></i> no{% endif %}{% endif %}</td>
   {% set ifs = st.interfaces if st and st.interfaces is defined else none %}
   <td data-sort="{{ '%05d' % (ifs|length) if ifs is not none else '' }}">{% if ifs is not none %}
@@ -57,7 +58,7 @@
   <td data-sort="{{ h.assignments|map(attribute='profile.name')|join(', ') }}" data-facet="{{ h.assignments|map(attribute='profile.name')|join('|') }}">{% for a in h.assignments %}<span class="badge bg-body-secondary text-body border{{ '' if a.active else ' text-decoration-line-through opacity-50' }}" {% if not a.active %}title="disabled"{% endif %}>{{ a.profile.name }}</span> {% endfor %}</td>
   <td class="small" data-sort="{{ h.last_seen.isoformat() if h.last_seen else '' }}">{{ h.last_seen|ts }}</td>
 </tr>
-{% else %}<tr><td colspan="11" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="12" class="text-center text-secondary py-4">No hosts yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 {{ csv_import_modal('hosts', '/ruddho/hosts', csv_columns) }}
 {% endblock %}

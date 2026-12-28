@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NirBAAK agent installer (Baak SHOILI host agent, Baak Songjom iptables) - served by the portal with values filled in.
+# IlmAgent installer (ilmGRID host agent, IlmAIS Fortify iptables) - served by the portal with values filled in.
 #   curl -fsSL 'https://PORTAL/agent/install.sh?token=TOKEN' | sudo bash
 set -euo pipefail
 
@@ -11,8 +11,8 @@ STATE_DIR=/var/lib/nirbaak
 SERVICE=NirBAAK-agent
 CA_FILE="$CONF_DIR/portal-ca.crt"
 
-say() { echo -e "\033[1;36m[NirBAAK]\033[0m $*"; }
-die() { echo -e "\033[1;31m[NirBAAK] ERROR:\033[0m $*" >&2; exit 1; }
+say() { echo -e "\033[1;36m[IlmAgent]\033[0m $*"; }
+die() { echo -e "\033[1;31m[IlmAgent] ERROR:\033[0m $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (pipe into 'sudo bash')"
 command -v systemctl >/dev/null || die "systemd is required"
@@ -45,7 +45,7 @@ fi
 command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
 
 if systemctl is-active --quiet firewalld 2>/dev/null; then
-  say "WARNING: firewalld is active. Baak Songjom manages iptables directly; firewalld reloads can remove its chains (the agent will detect and report that)."
+  say "WARNING: firewalld is active. IlmAIS Fortify manages iptables directly; firewalld reloads can remove its chains (the agent will detect and report that)."
 fi
 
 mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"

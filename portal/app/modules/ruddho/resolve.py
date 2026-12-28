@@ -26,6 +26,7 @@ FIXED_BY: dict[str, tuple[str, ...]] = {
     "managed_tampered": ("managed_restored", "managed_enforced", "auto_restored", "apply_ok"),
     "apply_failed": ("apply_ok",),
     "raw_rule_refused": ("raw_rules_ok",),   # 3.48.0
+    "fw_conflict": ("fw_conflict_gone",),    # 3.62.0
     "auto_restore_failed": ("auto_restored", "drop_back", "apply_ok"),
     "restore_unavailable": ("auto_restored", "drop_back", "apply_ok"),
     "agent_upgrade_failed": ("agent_upgraded",),

@@ -12,6 +12,8 @@ RUN pip install --upgrade pip && pip install -r /srv/requirements.txt
 COPY portal/app /srv/app
 # The agent files are served to target hosts during enrollment
 COPY agent /srv/agent
+# The bulk installer, downloaded from Hosts -> Bulk enrollment (3.58.0)
+COPY tools/ruddho-bulk-agent /srv/bulk-tool
 
 RUN useradd --system --uid 10001 --home /srv baaknet && chown -R baaknet /srv
 USER baaknet

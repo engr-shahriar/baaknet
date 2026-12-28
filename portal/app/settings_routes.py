@@ -54,7 +54,7 @@ class Page:
 def _mail(m: str) -> list:
     """3.24.3: From address and subject prefix of one module's emails."""
     return [(f"mail_from_{m}", "From address of these emails (empty = the SMTP From)", "text"),
-            (f"mail_prefix_{m}", "Subject prefix (empty = none, {app} = " + config.app_name + ")", "text")]
+            (f"mail_prefix_{m}", "Subject prefix (empty = none, {app} = the product name)", "text")]
 
 
 GROUPS = [("common", "Common", "for every module"), ("server", "Server & storage", "this portal server"),
@@ -64,9 +64,11 @@ PAGES = [
     # ---- common
     Page("general", "common", "General", "sliders", "Time zone of pages and emails.", [
         ("email_timezone", "Time zone for portal pages and emails (e.g. Asia/Dhaka = UTC+6, UTC)", "text"),
-    ], links=[("/admin/settings/modules", "Switch modules on or off", ""), ("/admin/settings/hosts", "One host list for Baak Songjom and Baakkalap", "")]),
+    ], links=[("/admin/settings/modules", "Switch modules on or off", ""), ("/admin/settings/hosts", "One host list for IlmAIS Fortify and IlmAIS AccessHub", "")]),
+    Page("branding", "common", "Branding", "palette", "Names, login page texts, links, logos and favicon of this portal. Locked until the "
+         "product owner's code is entered.", words="logo favicon title heading tagline footer rename module agent white label unlock"),   # branding_routes.py
     Page("modules", "common", "Modules on / off", "grid-3x3-gap", "Switch whole modules and the WinBox gateway on or off.",
-         blocks=["modules"], words="winbox gateway songjom baakkalap boraddo shutro"),
+         blocks=["modules"], words="winbox gateway fortify accesshub telcocore teamflow songjom baakkalap boraddo shutro"),
     Page("security", "common", "Sign-in & security", "shield-lock", "Email code at sign-in (two-step verification), remembered devices, role of new users.", [
         ("twofa_enabled", "Force an email verification code at every password / Google sign-in (needs SMTP; "
                           "the .env break-glass admin stays exempt so you can never be locked out)", "bool"),
@@ -127,7 +129,7 @@ PAGES = [
         ("drop_grace_minutes", "Auto-restore when INPUT has no DROP for (minutes)", "number"),
         ("ignore_chain_regex", "Ignore changes in chains matching (regex, e.g. Docker)", "text"),
         ("auto_restore", "Auto-restore the last good filter table when DROP is missing", "bool"),
-        ("enforce_managed", "Re-apply Baak Songjom chains automatically when tampered", "bool"),
+        ("enforce_managed", "Re-apply IlmAIS Fortify chains automatically when tampered", "bool"),
         ("agent_auto_upgrade", "Agents upgrade themselves automatically when the portal has a newer agent version (agent 1.9.0 or newer)", "bool"),
     ], modules=("ruddho",), parent="ruddho"),
     Page("songjom/policies", "modules", "Policy push & approvals", "shield-check", "When policy edits reach the hosts, when held changes are submitted, global baseline.", [
@@ -143,13 +145,13 @@ PAGES = [
         ("sutra_log_force", "Always log SSH sessions (users cannot switch the log off)", "bool"),
         *_mail("sutra"),
     ], modules=("sutra",), parent="sutra", links=[("/admin/settings/storage#cat-session_logs", "How long session logs are kept", "")]),
-    Page("hosts", "modules", "Shared host list", "pc-display", "One host list for Baak Songjom and Baakkalap, matched by IP address.", [
+    Page("hosts", "modules", "Shared host list", "pc-display", "One host list for IlmAIS Fortify and IlmAIS AccessHub, matched by IP address.", [
         ("host_sync", "One host list for both modules, matched by IP address (groups, policies and access stay separate per module)",
          "choice:off=Off: each module has its own host list|names=Same IP = same name: a rename in one module follows in the other|full=Same names, and a host added in one module is added to the other"),
     ], blocks=["host_sync"], modules=("ruddho", "sutra"), parent="sutra"),
-    Page("boraddo", "modules", "Emails", "envelope", "Sender of Baak Boraddo's emails.", _mail("boraddo"), modules=("boraddo",), parent="boraddo",
+    Page("boraddo", "modules", "Emails", "envelope", "Sender of IlmAIS TelcoCore's emails.", _mail("boraddo"), modules=("boraddo",), parent="boraddo",
          links=[("/boraddo/settings", "Prefixes, approvers and statuses", "boraddo.settings"), ("/boraddo/api", "API sources", "boraddo.settings")]),
-    Page("shutro", "modules", "Emails", "envelope", "Sender of Baak Shutro's emails.", _mail("shutro"), modules=("shutro",), parent="shutro",
+    Page("shutro", "modules", "Emails", "envelope", "Sender of IlmAIS TeamFlow's emails.", _mail("shutro"), modules=("shutro",), parent="shutro",
          links=[("/shutro/settings", "Emails per event, cc / bcc, schedules", "shutro.settings")]),
 ]
 BY_SLUG = {p.slug: p for p in PAGES}
@@ -209,6 +211,8 @@ def _block_ctx(db: Session, page: Page) -> dict:
             ctx["sync_skipped"] = json.loads(get_setting(db, "host_sync_skipped") or "[]")
         except ValueError:
             ctx["sync_skipped"] = []
+        from .hostsync import exceptions
+        ctx["sync_except"] = sorted(exceptions(db))
     if "modules" in b:
         ctx.update(mod_installed=[(k, MODULES[k]) for k in ("ruddho", "sutra", "boraddo", "shutro") if k in config.installed_modules],
                    mod_on=config.modules, winbox_installed=bool(config.winbox_installed), winbox_on=bool(config.winbox_gateway))
@@ -379,7 +383,7 @@ async def storage_run(request: Request, user: User = Depends(require("settings.m
 
 
 def _global_base_counts(db: Session) -> dict | None:
-    """3.30.0: how many global baseline rules Baak Songjom has (None when the module is off)."""
+    """3.30.0: how many global baseline rules IlmAIS Fortify has (None when the module is off)."""
     if not module_enabled("ruddho"):
         return None
     from .modules.ruddho.baseline import load_global

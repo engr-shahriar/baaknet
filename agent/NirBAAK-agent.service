@@ -1,5 +1,5 @@
 [Unit]
-Description=NirBAAK agent - Baak SHOILI host agent (Baak Songjom iptables)
+Description=IlmAgent - ilmGRID host agent (IlmAIS Fortify iptables)
 Wants=network-online.target
 After=network-online.target
 

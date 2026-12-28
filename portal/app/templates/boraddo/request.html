@@ -2,7 +2,7 @@
 {% macro field_grid(px, f, sts) %}
     <div class="row g-1 align-items-center">
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_status" id="{{ px }}_status" {% if 'status' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_status">Status</label></div></div>
-      <div class="col-8"><select name="status" class="form-select form-select-sm" data-set="{{ px }}_status">{% for st in sts %}<option value="{{ st }}" {% if f.status == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
+      <div class="col-8"><select name="status" class="form-select form-select-sm" data-set="{{ px }}_status">{% for st in sts %}<option value="{{ st }}" {% if (f.status or 'prebooked') == st %}selected{% endif %}>{{ status_labels[st] }}</option>{% endfor %}</select></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_channel" id="{{ px }}_ch" {% if 'channel' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_ch">Channel</label></div></div>
       <div class="col-8"><input name="channel" class="form-control form-control-sm font-monospace" inputmode="numeric" pattern="[0-9]*" value="{{ f.channel or '' }}" data-set="{{ px }}_ch"></div>
       <div class="col-4"><div class="form-check"><input class="form-check-input" type="checkbox" name="set_client" id="{{ px }}_client" {% if 'client' in f %}checked{% endif %}><label class="form-check-label small" for="{{ px }}_client">Client name</label></div></div>

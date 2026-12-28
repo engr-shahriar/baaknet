@@ -16,21 +16,25 @@ then keep their current agent key (merge) or need re-enrolling (new hosts).
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import gzip
+import hashlib
 import json
 import os
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from .branding import ASSETS, MIMES, sniff
 from .config import config
-from .models import (AccessGrant, AccessRule, AuditLog, Host, HostEvent, HostGroup, HostProfile, PolicyGroup, Profile,
+from .core import new_setting_names
+from .models import (AccessGrant, AccessRule, AuditLog, BrandAsset, Host, HostEvent, HostGroup, HostProfile, PolicyGroup, Profile,
                      ProfileEditor, ProfileRule, Role, Setting, User, UserGroup, utcnow)
 
 SECTIONS = ["settings", "roles", "users", "allowlist", "profiles", "hosts", "groups", "grants", "sutra", "boraddo", "shutro", "events", "audit"]
 SECTION_LABELS = {
-    "settings": "Settings (notifications, SMTP, agent monitoring, email templates)",
+    "settings": "Settings (notifications, SMTP, agent monitoring, email templates, branding with its logos)",
     "roles": "Roles and their permissions",
     "users": "Users (role, superadmin flag, theme, dashboard; password hashes only with secrets) and user groups",
     "allowlist": "Login allowlist (emails / domains)",
@@ -38,11 +42,11 @@ SECTION_LABELS = {
     "hosts": "Hosts with baseline, applied policies (snapshots, order, enabled) and agent identity",
     "groups": "Host groups and policy groups (3.31.0) with their members",
     "grants": "Scoped access grants",
-    "sutra": "Baakkalap: remote hosts (with trusted SSH host keys), host groups and access grants. "
+    "sutra": "IlmAIS AccessHub: remote hosts (with trusted SSH host keys), host groups and access grants. "
              "Users' saved credentials and session logs are never in a backup",
-    "boraddo": "Baak Boraddo: stored numbers (every number that is not plainly Free) and all change requests with "
+    "boraddo": "IlmAIS TelcoCore: stored numbers (every number that is not plainly Free) and all change requests with "
                "their numbers. Prefixes and approvers are in Settings",
-    "shutro": "Baak Shutro: tasks (same Taskid) with all updates and change history, stakeholders, dashboard widgets "
+    "shutro": "IlmAIS TeamFlow: tasks (same Taskid) with all updates and change history, stakeholders, dashboard widgets "
               "and scheduled task-list emails. Email settings and API sources are in Settings",
     "events": "Firewall events (can be large)",
     "audit": "Audit log (can be large)",
@@ -54,7 +58,7 @@ BACKUP_DIR = os.environ.get("BAAKNET_BACKUP_DIR", "/backups")
 
 # what this server did last, not a choice: neither exported nor restored
 STATE_SETTINGS = {"auto_backup_last", "retention_request", "retention_running", "retention_history", "retention_last_slot",
-                  "retention_last_compact"}
+                  "retention_last_compact", "branding_unlock", "branding_requests", "names_upgraded_v360"}
 
 
 def _ts(v):
@@ -87,6 +91,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
     if "settings" in sections:
         out["settings"] = {s.key: s.value for s in db.scalars(select(Setting))
                            if (secrets or s.key not in SECRET_SETTINGS) and s.key not in STATE_SETTINGS}
+        out["brand_assets"] = [{"key": a.key, "b64": base64.b64encode(a.data).decode()} for a in db.scalars(select(BrandAsset))]
     if "roles" in sections:
         out["roles"] = [{"name": r.name, "description": r.description, "permissions": sorted(r.permissions),
                          "is_system": r.is_system, "approvers": r.approvers} for r in db.scalars(select(Role).order_by(Role.name))]
@@ -109,7 +114,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
     if "profiles" in sections:
         out["profiles"] = [{
             "name": p.name, "slug": p.slug, "description": p.description, "version": p.version,
-            "enabled": bool(p.enabled), "created_by": p.created_by, "created_at": _ts(p.created_at),
+            "enabled": bool(p.enabled), "backend": p.backend or "iptables", "created_by": p.created_by, "created_at": _ts(p.created_at),
             "updated_by": p.updated_by, "updated_at": _ts(p.updated_at),
             "rules": [{"table": r.table_name, "chain": r.chain, "src": r.src, "sport": r.sport, "dst": r.dst,
                        "protocol": r.protocol, "dport": r.dport, "in_iface": r.in_iface, "out_iface": r.out_iface,
@@ -121,7 +126,7 @@ def export(db: Session, sections: list[str], secrets: bool = False, actor: str =
         hosts = []
         for h in db.scalars(select(Host).order_by(Host.name)):
             row = {k: getattr(h, k) for k in ("name", "ip", "description", "agent_id", "baseline_drop",
-                                               "base_established", "base_loopback", "base_icmp", "base_top", "base_docker", "base_docker_open", "base_rules_json", "desired_revision",
+                                               "base_established", "base_loopback", "base_icmp", "base_top", "base_docker", "base_docker_open", "base_rules_json", "fw_backend", "desired_revision",
                                                "hostname", "os_info", "agent_version", "created_by")}
             row["created_at"] = _ts(h.created_at)
             row["enrolled_at"] = _ts(h.enrolled_at)
@@ -223,10 +228,10 @@ def loads(blob: bytes) -> dict:
     try:
         data = json.loads(blob.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError, EOFError, OSError):
-        raise ValueError("Not a Baak SHOILI backup file (not JSON or .json.gz). Server backups made by "
+        raise ValueError("Not a ilmGRID backup file (not JSON or .json.gz). Server backups made by "
                          "backup.sh (.tar.gz) are restored with restore.sh on the server.") from None
     if not isinstance(data, dict) or data.get("format") != "baaksal-backup":
-        raise ValueError("Not a Baak SHOILI backup file (missing format: baaksal-backup).")
+        raise ValueError("Not a ilmGRID backup file (missing format: baaksal-backup).")
     return data
 
 
@@ -296,12 +301,25 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
         for k, v in (data.get("settings") or {}).items():
             if k in STATE_SETTINGS:
                 continue
+            v = new_setting_names(k, str(v))   # 3.61.0: backups from before the new names
             row = db.get(Setting, k)
             if row is None:
                 db.add(Setting(key=k, value=str(v)))
             else:
                 row.value = str(v)
             n += 1
+        if "brand_assets" in data:   # 3.61.0: logos; shown only while branding is unlocked on this server
+            if replace:
+                db.execute(delete(BrandAsset))
+            for a in data["brand_assets"] or []:
+                try:
+                    raw = base64.b64decode(a["b64"], validate=True)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                ext = sniff(raw)
+                if a.get("key") in ASSETS and ext in ASSETS[a["key"]][3] and len(raw) <= ASSETS[a["key"]][2] * 1024:
+                    db.merge(BrandAsset(key=a["key"], mime=MIMES[ext], sha=hashlib.sha256(raw).hexdigest(), data=raw,
+                                        updated_by=actor.email))
         db.flush()
         rep.add("settings", n)
 
@@ -437,6 +455,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                 u += 1
             p.description = r.get("description", "")
             p.enabled = bool(r.get("enabled", True))
+            p.backend = r.get("backend") if r.get("backend") in ("nftables", "ufw") else "iptables"   # 3.62.0
             p.version = max(int(r.get("version") or 1), p.version or 1)
             p.updated_by = r.get("updated_by") or actor.email
             p.updated_at = _dt(r.get("updated_at")) or utcnow()
@@ -449,7 +468,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
                                           "dport": rr.get("dport", ""), "in_iface": rr.get("in_iface", ""),
                                           "out_iface": rr.get("out_iface", ""), "rule_date": rr.get("date", ""),
                                           "reference": rr.get("reference", ""), "src_geo": rr.get("src_geo", ""),
-                                          "target": rr.get("target", "ACCEPT"), "raw": rr.get("raw", "")})
+                                          "target": rr.get("target", "ACCEPT"), "raw": rr.get("raw", "")}, p.backend)
                 except RuleError as exc:
                     rep.warn(f"policy {r['name']} rule {i}: {exc}")
                     continue
@@ -482,7 +501,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
             else:
                 u += 1
             for k in ("ip", "description", "baseline_drop", "hostname", "os_info", "agent_version", "base_rules_json",
-                      "base_docker_open"):
+                      "base_docker_open", "fw_backend"):
                 if r.get(k) is not None:
                     setattr(h, k, r[k])
             for k in ("base_established", "base_loopback", "base_icmp", "base_top", "base_docker"):
@@ -655,7 +674,7 @@ def restore(db: Session, data: dict, sections: list[str], mode: str, actor: User
 
 
 def _restore_sutra(db: Session, data: dict, replace: bool, actor: User, rep: Report) -> None:
-    """Baakkalap hosts, host groups and grants (matched by names). Credentials / sessions are untouched."""
+    """IlmAIS AccessHub hosts, host groups and grants (matched by names). Credentials / sessions are untouched."""
     from .models import SutraGrant, SutraHost, SutraHostGroup
     d = 0
     if replace:
@@ -782,7 +801,7 @@ def _restore_boraddo(db: Session, data: dict, replace: bool, rep: Report) -> Non
     rep.add("boraddo requests", c, 0, 0, sk)
 
 
-# ---------------------------------------------------------------- Baak Shutro (3.23.0)
+# ---------------------------------------------------------------- IlmAIS TeamFlow (3.23.0)
 _SH_TASK = ("stakeholder", "agenda", "status", "matrix", "weight", "details", "additional_info", "reference", "start_at", "deadline",
             "reminder_at", "reminder_state", "lead_only", "position", "created_at", "created_by", "updated_at", "updated_by",
             "completed_at")
@@ -802,7 +821,7 @@ def _export_shutro(db: Session) -> dict:
     for x in db.scalars(select(ShChange).order_by(ShChange.id)):
         chs.setdefault(x.task_id, []).append(_row(x, ("at", "by", "kind", "field", "old", "new")))
     return {
-        "stakeholders": [_row(x, ("name", "description", "description2", "description3", "source", "active")) for x in
+        "stakeholders": [_row(x, ("name", "description", "description2", "description3", "description4", "source", "active")) for x in
                          db.scalars(select(ShStakeholder).order_by(ShStakeholder.name))],
         "tasks": [{"id": t.id, **_row(t, _SH_TASK), "lead": emails.get(t.lead_id, ""),
                    "coleads": [u.email for u in t.coleads],
@@ -845,7 +864,7 @@ def _restore_shutro(db: Session, data: dict, replace: bool, rep: Report) -> None
         else:
             u += 1
         x.description, x.source, x.active = r.get("description") or "", r.get("source") or "manual", bool(r.get("active", True))
-        for k in ("description2", "description3"):   # not in backups made before 3.57.0
+        for k in ("description2", "description3", "description4"):   # 2 / 3: not in backups before 3.57.0, 4: before 3.58.0
             if k in r:
                 setattr(x, k, r[k] or "")
     db.flush()

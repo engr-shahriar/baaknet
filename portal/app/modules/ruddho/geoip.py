@@ -83,9 +83,10 @@ def used_codes(db: Session) -> set[str]:
 def host_geo(db: Session, host: Host) -> dict[str, str]:
     """{cc: sha} of the countries the host's active rules use (what the agent should have loaded)."""
     import json
+    from .fwbackend import effective, of_policy
     codes = set()
     for hp in host.assignments:
-        if hp.active:
+        if hp.active and of_policy(hp.profile) == effective(host):
             for r in json.loads(hp.snapshot_json or "[]"):
                 codes.update(c for c in (r.get("src_geo") or "").split(",") if c)
     if not codes:

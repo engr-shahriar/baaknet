@@ -1,4 +1,4 @@
-/* Baak SHOILI knowledge base: animated step-by-step player (3.31.0).
+/* ilmGRID knowledge base: animated step-by-step player (3.31.0).
  *
  * Reads the guide from <script id="kbpData"> (kb/routes.py player_data): pictures (clean screenshots) and steps
  * with the marked elements (position in picture pixels, kind = type | select | check | click | look, the example

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Baak Songjom bulk installer - the part that runs ON each target host (as root, through sudo).
+# IlmAIS Fortify bulk installer - the part that runs ON each target host (as root, through sudo).
 # Uploaded with the agent files by baak-bulk-agent.py into a private temp folder and run as:
 #   sudo bash remote-setup.sh prepare  <dir> <agent_url> <open_route 0|1>
 #   sudo bash remote-setup.sh enroll   <dir> <agent_url>          (host enrolls itself: needs host -> portal)
 #   sudo bash remote-setup.sh conf     <dir>                      (workstation enrolled: install agent.conf)
 #   sudo bash remote-setup.sh start    <dir>
+#   sudo bash remote-setup.sh fallback <dir> <seconds>            (3.58.0: run <dir>/fallback.sh with <dir>/fallback.env)
 #   sudo bash remote-setup.sh cleanup  <dir>
 # Lines starting with @@ are read by the Windows tool; everything else goes to its log.
 # Mirrors agent/install-agent.sh (keep them in step), but takes the agent files from <dir> instead of
@@ -19,6 +20,10 @@ CONF_FILE="$CONF_DIR/agent.conf"
 
 say() { echo "[host] $*"; }
 die() { echo "@@ERROR $*"; exit 1; }
+# die_at <stage> <message>: the stage is what a fallback script's "on" condition is compared with
+die_at() { echo "@@STAGE $1"; shift; die "$@"; }
+# CentOS / RHEL 6 and older have no /etc/os-release
+os_name() { ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-$(head -1 /etc/redhat-release 2>/dev/null || uname -sr)}" ); }
 
 PHASE="${1:-}"; DIR="${2:-}"
 [ "$(id -u)" -eq 0 ] || die "not root (sudo failed?)"
@@ -55,25 +60,24 @@ PY
 case "$PHASE" in
 prepare)
   AGENT_URL="${3:-}"; OPEN_ROUTE="${4:-0}"
-  command -v systemctl >/dev/null || die "systemd is required"
-  . /etc/os-release 2>/dev/null || true
   echo "@@HOSTNAME $(hostname -f 2>/dev/null || hostname)"
-  echo "@@OS ${PRETTY_NAME:-$(uname -sr)}"
+  echo "@@OS $(os_name)"
+  command -v systemctl >/dev/null || die_at systemd "systemd is required"
   need=()
   command -v python3 >/dev/null || need+=(python3)
   command -v iptables >/dev/null || need+=(iptables)
   if [ ${#need[@]} -gt 0 ]; then
     say "installing: ${need[*]}"
-    install_pkgs "${need[@]}" >/dev/null 2>&1 || die "could not install ${need[*]} (no package repository reachable?)"
+    install_pkgs "${need[@]}" >/dev/null 2>&1 || die_at packages "could not install ${need[*]} (no package repository reachable?)"
   fi
-  command -v iptables-save >/dev/null || die "iptables-save not found"
+  command -v iptables-save >/dev/null || die_at packages "iptables-save not found"
   if ! command -v auditctl >/dev/null; then
     say "installing auditd (names who changes iptables)"
     if command -v apt-get >/dev/null; then install_pkgs auditd >/dev/null 2>&1 || say "WARNING: auditd install failed"
     else install_pkgs audit >/dev/null 2>&1 || say "WARNING: audit install failed"; fi
   fi
   command -v auditctl >/dev/null && { systemctl enable --now auditd >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true; }
-  systemctl is-active --quiet firewalld 2>/dev/null && say "WARNING: firewalld is active; its reloads can remove Baak Songjom chains"
+  systemctl is-active --quiet firewalld 2>/dev/null && say "WARNING: firewalld is active; its reloads can remove IlmAIS Fortify chains"
 
   mkdir -p "$APP_DIR" "$CONF_DIR" "$STATE_DIR"
   chmod 700 "$CONF_DIR" "$STATE_DIR"
@@ -87,7 +91,9 @@ prepare)
   else
     rm -f "$CA_FILE"
   fi
-  echo "@@AGENT_VERSION $(python3 "$APP_DIR/nirbaak-agent.py" version 2>/dev/null)"
+  ver=$(python3 "$APP_DIR/nirbaak-agent.py" version 2>&1) \
+    || die_at packages "$(python3 --version 2>&1 | tail -1) cannot run the agent (Python 3.6 or newer is needed)"
+  echo "@@AGENT_VERSION $ver"
   r=$(reach "$AGENT_URL"); echo "$r"
   if [ "$r" != "@@REACH ok" ] && [ "$OPEN_ROUTE" = "1" ]; then
     # Open this host's firewall for the portal (both directions) so the agent can make first contact.
@@ -114,7 +120,7 @@ enroll)
   systemctl stop NirBAAK-agent 2>/dev/null || true
   args=(enroll --url "$AGENT_URL" --token "$TOKEN")
   [ -s "$CA_FILE" ] && args+=(--ca "$CA_FILE")
-  python3 "$APP_DIR/nirbaak-agent.py" "${args[@]}" 2>&1 || die "agent enroll failed"
+  python3 "$APP_DIR/nirbaak-agent.py" "${args[@]}" 2>&1 || die_at enroll "agent enroll failed"
   echo "@@OK enroll"
   ;;
 conf)
@@ -141,6 +147,32 @@ start)
   if systemctl is-active --quiet NirBAAK-agent; then echo "@@SERVICE active"
   else echo "@@SERVICE $(systemctl is-active NirBAAK-agent 2>/dev/null)"; journalctl -u NirBAAK-agent -n 15 --no-pager 2>/dev/null; fi
   echo "@@OK start"
+  ;;
+fallback)
+  # The attached script gets the portal address, the token and why it runs as BAAK_* variables. They come from a
+  # file, not from the command line, so the token does not show in the host's process list or sudo log.
+  # The script is "enrolled" when it wrote a new agent.conf by itself; otherwise the tool repeats the normal install.
+  LIMIT="${3:-900}"
+  [ -s "$DIR/fallback.sh" ] && [ -s "$DIR/fallback.env" ] || die "fallback script not uploaded"
+  before=$(cksum "$CONF_FILE" 2>/dev/null)
+  set -a; . "$DIR/fallback.env"; set +a
+  # run it with the interpreter of its first line (bash when it has none)
+  read -r first < "$DIR/fallback.sh" || true
+  chmod 700 "$DIR/fallback.sh"
+  case "$first" in "#!"*) run=("$DIR/fallback.sh") ;; *) run=(bash "$DIR/fallback.sh") ;; esac
+  case "$first" in "#!"*sh|"#!"*sh\ *) run=(${first#\#!} "$DIR/fallback.sh") ;; esac   # also when /tmp is noexec
+  cd "$DIR" || die "cannot enter $DIR"
+  timeout -k 10 "$LIMIT" "${run[@]}" </dev/null 2>&1 | sed 's/^@@/ @@/'   # its output cannot pass for our marks
+  code=${PIPESTATUS[0]}
+  [ "$code" = 124 ] && say "the fallback script was stopped after $LIMIT s"
+  echo "@@EXIT $code"
+  after=$(cksum "$CONF_FILE" 2>/dev/null)
+  if [ -s "$CONF_FILE" ] && [ "$before" != "$after" ]; then
+    echo "@@ENROLLED yes"
+    sleep 3
+    echo "@@SERVICE $(systemctl is-active NirBAAK-agent 2>/dev/null || true)"
+  fi
+  echo "@@OK fallback"
   ;;
 cleanup)
   case "$DIR" in /tmp/baak-bulk.*|/var/tmp/baak-bulk.*) rm -rf "$DIR" ;; esac

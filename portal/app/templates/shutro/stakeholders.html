@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Stakeholders · Baak Shutro{% endblock %}
+{% block title %}Stakeholders · IlmAIS TeamFlow{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h1 class="h4 mb-0"><i class="bi bi-people"></i> Stakeholder Management</h1>
@@ -24,14 +24,14 @@ var a=document.getElementById('stAct').value;if(!ids.length||(a=='bulk_delete'&&
 document.getElementById('stIds').value=ids.join(',');});});</script>{% endif %}
 <div class="d-flex flex-wrap gap-2 mb-2" data-facets="#stTable"></div>
 <div class="card mb-4"><div class="table-responsive"><table class="table table-sm mb-0 align-middle" id="stTable" data-sortable data-columns="shutro-stakeholders">
-<thead><tr>{% if can_manage %}<th data-nosort style="width:1%"><input type="checkbox" class="form-check-input" id="stAll" title="Select all shown"></th>{% endif %}<th>Name</th><th data-facet>Description</th><th data-facet>Description 2</th><th data-facet>Description 3</th><th data-facet>Source</th><th>Tasks</th><th data-facet>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
-{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}">{% if can_manage %}<td><input type="checkbox" class="form-check-input st-sel" value="{{ s.id }}"></td>{% endif %}<td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td>
+<thead><tr>{% if can_manage %}<th data-nosort style="width:1%"><input type="checkbox" class="form-check-input" id="stAll" title="Select all shown"></th>{% endif %}<th>Name</th><th data-facet>Description</th><th data-facet>Description 2</th><th data-facet>Description 3</th><th data-facet>Description 4</th><th data-facet>Source</th><th>Tasks</th><th data-facet>Active</th>{% if can_manage %}<th data-nosort></th>{% endif %}</tr></thead><tbody>
+{% for s in rows %}<tr class="{{ 'text-secondary' if not s.active }}">{% if can_manage %}<td><input type="checkbox" class="form-check-input st-sel" value="{{ s.id }}"></td>{% endif %}<td class="fw-semibold">{{ s.name }}</td><td>{{ s.description }}</td><td>{{ s.description2 or '' }}</td><td>{{ s.description3 or '' }}</td><td>{{ s.description4 or '' }}</td>
   <td class="small">{{ src_names.get(s.source) and ('API: ' ~ src_names.get(s.source)) or {'manual': 'typed in', 'csv': 'CSV'}.get(s.source, s.source) }}</td>
   <td>{{ counts.get(s.name, 0) }}</td><td>{{ 'yes' if s.active else 'no' }}</td>
-  {% if can_manage %}<td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#stModal" data-st='{{ {"id": s.id, "name": s.name, "description": s.description, "description2": s.description2 or "", "description3": s.description3 or ""}|tojson }}'><i class="bi bi-pencil"></i></button>
+  {% if can_manage %}<td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#stModal" data-st='{{ {"id": s.id, "name": s.name, "description": s.description, "description2": s.description2 or "", "description3": s.description3 or "", "description4": s.description4 or ""}|tojson }}'><i class="bi bi-pencil"></i></button>
     <form method="post" action="/shutro/stakeholders" class="d-inline">{{ csrf_field() }}<input type="hidden" name="id" value="{{ s.id }}"><button name="action" value="toggle" class="btn btn-sm btn-outline-secondary" title="Switch on / off"><i class="bi bi-toggle-{{ 'on' if s.active else 'off' }}"></i></button>
     <button name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete {{ s.name }}?')"><i class="bi bi-trash"></i></button></form></td>{% endif %}</tr>
-{% else %}<tr><td colspan="9" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="10" class="text-center text-secondary py-4">No stakeholder yet.</td></tr>{% endfor %}
 </tbody></table></div></div>
 
 <h2 class="h5"><i class="bi bi-cloud-download"></i> API / curl sources</h2>
@@ -70,6 +70,7 @@ document.getElementById('stIds').value=ids.join(',');});});</script>{% endif %}
   <div class="col-md-4"><label class="form-label small">Description field (optional)</label><input name="desc_field" class="form-control form-control-sm" value="{{ e.desc_field or '' }}"></div>
   <div class="col-md-4 offset-md-4"><label class="form-label small">Description field2 (optional)</label><input name="desc_field2" class="form-control form-control-sm" value="{{ e.desc_field2 or '' }}" placeholder="e.g. rate or customer.phone"></div>
   <div class="col-md-4"><label class="form-label small">Description field3 (optional)</label><input name="desc_field3" class="form-control form-control-sm" value="{{ e.desc_field3 or '' }}"></div>
+  <div class="col-md-4 offset-md-4"><label class="form-label small">Description field4 (optional)</label><input name="desc_field4" class="form-control form-control-sm" value="{{ e.desc_field4 or '' }}"></div>
   <div class="col-md-6"><label class="form-label small">Mode</label><select name="mode" class="form-select form-select-sm"><option value="add">Add new, update descriptions</option><option value="sync" {{ 'selected' if e.mode == 'sync' }}>... and switch off this source's stakeholders that are gone</option></select></div>
   <div class="col-md-6 d-flex align-items-end gap-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="enabled" id="srcOn" {{ 'checked' if not e or e.enabled }}><label class="form-check-label small" for="srcOn">Enabled</label></div>
     <div class="form-check"><input class="form-check-input" type="checkbox" name="verify_tls" id="srcTls" {{ 'checked' if not e or e.verify_tls }}><label class="form-check-label small" for="srcTls">Check the TLS certificate</label></div></div>
@@ -86,7 +87,8 @@ document.getElementById('stIds').value=ids.join(',');});});</script>{% endif %}
   <div class="modal-body"><label class="form-label small">Name</label><input name="name" class="form-control mb-2" required maxlength="128">
     <label class="form-label small">Description</label><input name="description" class="form-control mb-2" maxlength="255">
     <label class="form-label small">Description 2</label><input name="description2" class="form-control mb-2" maxlength="255">
-    <label class="form-label small">Description 3</label><input name="description3" class="form-control" maxlength="255">
+    <label class="form-label small">Description 3</label><input name="description3" class="form-control mb-2" maxlength="255">
+    <label class="form-label small">Description 4</label><input name="description4" class="form-control" maxlength="255">
     <div class="form-text">Renaming also renames it on its tasks.</div></div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Save</button></div>
 </form></div></div></div>
@@ -94,7 +96,7 @@ document.getElementById('stIds').value=ids.join(',');});});</script>{% endif %}
 <form method="post" action="/shutro/stakeholders/import" enctype="multipart/form-data">{{ csrf_field() }}
   <div class="modal-header"><h5 class="modal-title"><i class="bi bi-upload"></i> Import stakeholders</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body"><input type="file" name="file" accept=".csv,text/csv,.txt" class="form-control mb-2" required>
-    <div class="form-text mb-2">Columns <code>name,description,description2,description3</code> (header optional; a file with one name per line works too).</div>
+    <div class="form-text mb-2">Columns <code>name,description,description2,description3,description4</code> (header optional; a file with one name per line works too).</div>
     <select name="mode" class="form-select"><option value="add">Add new only</option><option value="update">Add new and update descriptions</option></select></div>
   <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak">Import</button></div>
 </form></div></div></div>

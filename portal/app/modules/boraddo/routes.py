@@ -1,4 +1,4 @@
-"""Baak Boraddo pages: search & book, change requests (approve / reject), number history, import / export,
+"""IlmAIS TelcoCore pages: search & book, change requests (approve / reject), number history, import / export,
 settings."""
 from __future__ import annotations
 
@@ -233,7 +233,7 @@ def request_csv(rid: int, user: User = Depends(_view), db: Session = Depends(get
     for num, b, a, _ in changes.preview(db, req, 10 ** 7):
         w.writerow([num] + [b.get(f, "") for f in FIELDS] + [a.get(f, "") for f in FIELDS])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": f'attachment; filename="baakshoili-boraddo-request-{req.id}.csv"'})
+        "Content-Disposition": f'attachment; filename="ilmgrid-boraddo-request-{req.id}.csv"'})
 
 
 @router.post("/requests/{rid}/decide")
@@ -328,13 +328,13 @@ def export_csv(request: Request, user: User = Depends(_view), db: Session = Depe
     audit(db, user.email, "boraddo.export", name, module="boraddo", ip=client_ip(request))
     db.commit()
     return Response(body, media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": f'attachment; filename="baakshoili-boraddo-{name}-{utcnow():%Y%m%d-%H%M}.csv"'})
+        "Content-Disposition": f'attachment; filename="ilmgrid-boraddo-{name}-{utcnow():%Y%m%d-%H%M}.csv"'})
 
 
 @router.get("/template.csv")
 def template_csv(user: User = Depends(_view)):
     return Response(csvio.template(), media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": 'attachment; filename="baakshoili-boraddo-import-template.csv"'})
+        "Content-Disposition": 'attachment; filename="ilmgrid-boraddo-import-template.csv"'})
 
 
 @router.get("/transfer")
@@ -581,7 +581,7 @@ async def settings_save(request: Request, user: User = Depends(require("boraddo.
     db.commit()
     if bad:
         flash(request, "Ignored line(s) that are not role:/group:/email:/domain:: " + ", ".join(bad), "warning")
-    flash(request, "Baak Boraddo settings saved.")
+    flash(request, "IlmAIS TelcoCore settings saved.")
     return back("/boraddo/settings")
 
 

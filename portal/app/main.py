@@ -1,4 +1,4 @@
-"""Baak SHOILI - application entry point. Modules plug in via routers + NAV entries."""
+"""ilmGRID - application entry point. Modules plug in via routers + NAV entries."""
 from __future__ import annotations
 
 import datetime as dt
@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import app_api, auth, backup_routes, core_routes, settings_routes, twofa
+from . import app_api, auth, backup_routes, branding_routes, core_routes, settings_routes, twofa
 from .config import config
 from .db import SessionLocal, engine
 from .migrate import migrate
@@ -27,6 +27,7 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 
 app.include_router(auth.router)
 app.include_router(core_routes.router)
+app.include_router(branding_routes.router)   # 3.61.0: before settings_routes, which answers every other /admin/settings/...
 app.include_router(settings_routes.router)   # 3.51.0: Administration -> Settings, one page per topic
 app.include_router(backup_routes.router)
 app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
@@ -35,7 +36,7 @@ app.include_router(twofa.router)    # 3.49.0: forced email 2FA + remembered devi
 
 def _gate(key: str):
     """3.20.0: pages of a module switched off under Settings -> Modules answer "switched off". Its routes stay
-    loaded; the Baak Songjom agent API is not gated, so agents keep their rules and keep reporting in."""
+    loaded; the IlmAIS Fortify agent API is not gated, so agents keep their rules and keep reporting in."""
     from fastapi import Depends
 
     def module_on() -> None:
@@ -44,7 +45,7 @@ def _gate(key: str):
                                    "Administration → Settings → Modules on / off.")
     return [Depends(module_on)]
 
-# ---- Module 1: Baak Songjom (installed when BAAKNET_MODULES contains "ruddho")
+# ---- Module 1: IlmAIS Fortify (installed when BAAKNET_MODULES contains "ruddho")
 if "ruddho" in config.installed_modules:
     from .modules.ruddho import agent_api as ruddho_agent_api
     from .modules.ruddho import approvals as ruddho_approvals
@@ -88,7 +89,7 @@ if "ruddho" in config.installed_modules:
         {"section": "ruddho", "label": "GeoIP countries", "url": "/ruddho/geoip", "perm_any": ["ruddho.geoip.manage", "ruddho.profiles.view"], "icon": "globe2"},
     ])
 
-# ---- Module 2: Baakkalap (installed when BAAKNET_MODULES contains "sutra")
+# ---- Module 2: IlmAIS AccessHub (installed when BAAKNET_MODULES contains "sutra")
 if "sutra" in config.installed_modules:
     from .modules.sutra import routes as sutra_routes
     from .modules.sutra.access import nav_hook as _sutra_scoped
@@ -102,7 +103,7 @@ if "sutra" in config.installed_modules:
         {"section": "sutra", "label": "Host groups & access", "url": "/sutra/access", "perm": "sutra.access.manage", "icon": "diagram-2"},
     ])
 
-# ---- Module 3: Baak Boraddo (installed when BAAKNET_MODULES contains "boraddo")
+# ---- Module 3: IlmAIS TelcoCore (installed when BAAKNET_MODULES contains "boraddo")
 if "boraddo" in config.installed_modules:
     from .modules.boraddo import routes as boraddo_routes
     app.include_router(boraddo_routes.router, dependencies=_gate("boraddo"))
@@ -122,7 +123,7 @@ if "boraddo" in config.installed_modules:
         {"section": "boraddo", "label": "API sources", "url": "/boraddo/api", "perm": "boraddo.settings", "icon": "cloud-download"},
     ])
 
-# ---- Module 4: Baak Shutro (installed when BAAKNET_MODULES contains "shutro"), 3.23.0
+# ---- Module 4: IlmAIS TeamFlow (installed when BAAKNET_MODULES contains "shutro"), 3.23.0
 if "shutro" in config.installed_modules:
     from .modules.shutro import admin as shutro_admin
     from .modules.shutro import routes as shutro_routes

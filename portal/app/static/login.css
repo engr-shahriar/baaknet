@@ -1,4 +1,4 @@
-/* Baak Songjom login - dark two-panel design (family look of Baak BAComm) */
+/* IlmAIS Fortify login - dark two-panel design (family look of Baak BAComm) */
 :root {
   --bg: #070b18; --panel: #0d1324; --panel-2: #0a1020; --line: #1c2540; --text: #e7ecf6; --muted: #8c97b2;
   --indigo: #5146e5; --indigo-2: #6359f0; --red: #e5262f; --cyan: #34b3d8; --amber: #f5b83d; --green: #36c98d;
@@ -48,7 +48,7 @@ body::before { /* dotted grid */
 .ico { width: 10px; height: 10px; vertical-align: -1px; margin-right: 2px; }
 .logo-rule { height: 1px; background: #2b3350; margin: 18px 6px 12px; }
 .logo-tag { text-align: center; font-family: "Noto Serif", Georgia, serif; font-size: 10.6px; letter-spacing: -.1px; color: #e7e7e7; white-space: nowrap; }
-/* 3.22.0 Baak SHOILI: the name alone fills the height of the old name + tagline */
+/* 3.22.0 ilmGRID: the name alone fills the height of the old name + tagline */
 .logo-title-big { font-size: 42px; letter-spacing: 1px; }
 .project-of { text-align: center; white-space: nowrap; font-family: var(--mono); font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 10px; }
 .project-of + .meta { border-top: 0; padding-top: 0; }
@@ -119,3 +119,14 @@ footer { margin-top: 26px; font-family: var(--mono); font-size: 12px; color: #a0
 @media (prefers-reduced-motion: reduce) { .cc-wv { animation: none; } }
 .brand-foot .quote { color: #fff; font-weight: 600; font-size: 16px; line-height: 1.625; margin: 32px 0 20px; }
 @media (max-width: 640px) { .brand-foot .quote { font-size: 14px; } }
+/* 3.61.0: uploaded logo, tagline under the logo, author links in the last line (Settings -> Branding) */
+.logo-img { display: block; width: 100%; height: auto; max-height: 260px; object-fit: contain; }
+.logo-line { text-align: center; margin-top: 10px; font: 500 17.5px/1.35 "Cormorant Garamond", Georgia, "Times New Roman", serif; color: #e2e8f0; text-wrap: balance; }
+.logo-line b { font-weight: 700; color: #fff; }
+.logo-line i { font-style: normal; color: #1fa8d8; }
+.logo-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #1e293b;
+  font-family: var(--mono); font-size: 10px; color: #cbd5e1; }
+.logo-links a { color: #cbd5e1; text-decoration: none; white-space: nowrap; }
+.logo-links a:hover { color: #fff; text-decoration: underline; }
+footer a, .lead a, .quote a, .project-of a { color: var(--cyan); }
+body.preview { pointer-events: none; }

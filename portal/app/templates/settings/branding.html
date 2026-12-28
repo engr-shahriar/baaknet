@@ -1,0 +1,102 @@
+{% extends "settings/_layout.html" %}{# 3.61.0: branding_routes.py #}
+{% block settings %}
+{% set locked = not st.unlocked %}
+{% if locked %}
+<div class="card mb-3 border-warning" id="brandLock"><div class="card-body d-flex flex-wrap gap-3 align-items-start">
+  <i class="bi bi-lock-fill fs-3 text-warning"></i>
+  <div class="flex-grow-1" style="min-width:16em"><b>Branding is locked on this server.</b>
+    <div class="small text-secondary">You can see what is possible below. To change it, send an unlock request; the product owner answers by email and gives you a 6-digit code. The code unlocks this server permanently.</div>
+    {% if user.is_superadmin %}
+    {% if not smtp_ok %}<div class="small text-danger mt-1">The portal cannot send email yet: set up <a href="/admin/settings/email">Email (SMTP)</a> first.</div>{% endif %}
+    {% if waiting %}<div class="small mt-2"><i class="bi bi-hourglass-split"></i> Last request: {{ waiting.at|ts }} by {{ waiting.name }} ({{ waiting.email }}). Its code works until {{ waiting.exp|ts }}.</div>
+    <form method="post" action="/admin/settings/branding/unlock" class="d-flex gap-2 mt-2" id="unlockForm">{{ csrf_field() }}
+      <input name="code" class="form-control" style="max-width:10em;letter-spacing:.3em" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000000" aria-label="6-digit unlock code" required>
+      <button class="btn btn-baak"><i class="bi bi-unlock"></i> Unlock</button></form>{% endif %}
+    {% else %}<div class="small text-warning-emphasis mt-1">Only a superadmin can unlock or change branding.</div>{% endif %}
+  </div>
+  {% if user.is_superadmin %}<button class="btn {{ 'btn-outline-secondary' if waiting else 'btn-baak' }}" type="button" id="askBtn"><i class="bi bi-envelope-paper"></i> {{ 'Send another request' if waiting else 'Unlock…' }}</button>{% endif %}
+</div></div>
+{% else %}<div class="alert alert-success py-2 small"><i class="bi bi-unlock-fill"></i> Unlocked on this server. Empty a field to go back to its built-in text; type a single <code>-</code> to leave a login page text out.</div>{% endif %}
+
+<form method="post" action="/admin/settings/branding" enctype="multipart/form-data" id="brandForm"{% if locked %} class="brand-locked"{% endif %}>{{ csrf_field() }}
+<fieldset {% if locked or not user.is_superadmin %}disabled{% endif %}>
+<div class="card mb-3"><div class="card-header"><i class="bi bi-image"></i> Logos and icon</div><div class="card-body row g-3">
+  {% for k, (label, size, kb, exts) in assets.items() %}{% set url = brand_asset(k) %}
+  <div class="col-md-4 d-flex flex-column"><label class="form-label fw-semibold mb-1" for="f-{{ k }}">{{ label }}</label>
+    <div class="brand-pic mb-2" data-pic="{{ k }}">{% if url %}<img src="{{ url }}" alt="">{% elif k == 'favicon' %}<img src="/static/favicon.svg?v=5" alt="">{% else %}<span class="small text-secondary">built-in logo</span>{% endif %}</div>
+    <input type="file" name="{{ k }}" id="f-{{ k }}" class="form-control form-control-sm" data-kb="{{ kb }}" accept="{% for e in exts %}.{{ e }}{{ ',' if not loop.last }}{% endfor %}{{ ',.jpeg,.apng' if 'jpg' in exts }}">
+    <div class="small text-secondary mt-1" data-note="{{ k }}">{{ size }} {{ exts|join(', ')|upper }}{{ ', animated ones too' if k != 'favicon' }}; up to {{ (kb // 1024) ~ ' MB' if kb >= 1024 else kb ~ ' KB' }}.</div>
+    {% if url %}<div class="form-check mt-1"><input class="form-check-input" type="checkbox" name="del_{{ k }}" id="d-{{ k }}"><label class="form-check-label small" for="d-{{ k }}">Back to the built-in one</label></div>{% endif %}</div>
+  {% endfor %}
+</div></div>
+
+<div class="card mb-3"><div class="card-header"><i class="bi bi-tags"></i> Names <span class="small text-secondary">used on every page, in the guides, notifications and emails (also as the sender name)</span></div><div class="card-body row g-2">
+  {% for k, label, default, value in names %}<div class="col-md-{{ 12 if k == 'tagline' else 6 }}"><label class="form-label small mb-0" for="n-{{ k }}">{{ label }}</label>
+    <input class="form-control form-control-sm" name="n_{{ k }}" id="n-{{ k }}" value="{{ value }}" placeholder="{{ default }}" maxlength="{{ 120 if k == 'tagline' or k.endswith('_sub') else 40 }}"></div>{% endfor %}
+  <div class="col-12 small text-secondary">Only the displayed names change. Addresses, permissions, the service <code>NirBAAK-agent</code> on the hosts and the comments of the iptables rules stay as they are, so nothing has to be changed on the hosts.</div>
+</div></div>
+
+<div class="card mb-3"><div class="card-header"><i class="bi bi-box-arrow-in-right"></i> Login page texts</div><div class="card-body row g-2">
+  {% for k, label, default, kind, value in texts %}<div class="col-md-{{ 12 if kind != 'text' or k == 'login_heading' else 6 }}"><label class="form-label small mb-0" for="t-{{ k }}">{{ label }}</label>
+    {% if kind == 'lines' %}<textarea class="form-control form-control-sm font-monospace" rows="3" name="t_{{ k }}" id="t-{{ k }}" placeholder="{{ default }}" maxlength="1000">{{ value }}</textarea>
+    {% else %}<input class="form-control form-control-sm" name="t_{{ k }}" id="t-{{ k }}" value="{{ value }}" placeholder="{{ default }}" maxlength="1000">{% endif %}</div>{% endfor %}
+  <div class="col-12 small text-secondary"><code>{app}</code> = product name, <code>{tagline}</code> = tagline. In the subheading, quote, feature, company and footer lines <code>**bold**</code> and <code>[text](https://address)</code> work too.</div>
+</div></div>
+
+<div class="card mb-3"><div class="card-header"><i class="bi bi-link-45deg"></i> Author links <span class="small text-secondary">under the logo and in About</span></div><div class="card-body">
+  {% for l in links %}<div class="row g-2 mb-2">
+    <div class="col-4 col-md-2"><select class="form-select form-select-sm" name="l_icon_{{ loop.index0 }}" aria-label="Icon of link {{ loop.index }}">{% for i, t in link_icons.items() %}<option value="{{ i }}" {{ 'selected' if i == l.icon }}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="col-8 col-md-4"><input class="form-control form-control-sm" name="l_label_{{ loop.index0 }}" value="{{ l.label }}" maxlength="60" placeholder="Text, e.g. /my-name" aria-label="Text of link {{ loop.index }}"></div>
+    <div class="col-md-6"><input class="form-control form-control-sm" name="l_url_{{ loop.index0 }}" value="{{ l.url }}" maxlength="300" placeholder="https://…" aria-label="Address of link {{ loop.index }}"></div></div>{% endfor %}
+  <div class="small text-secondary">Empty both boxes to remove a link.</div>
+</div></div>
+<div class="d-flex flex-wrap gap-2 mb-3"><button class="btn btn-baak">Save branding</button>
+  <button class="btn btn-outline-danger ms-auto" name="action" value="reset" onclick="return confirm('Remove every customized name, text, link and logo?')">Back to the built-in branding</button></div>
+</fieldset></form>
+
+<div class="card mb-3"><div class="card-header d-flex"><span><i class="bi bi-eye"></i> Login page now</span><a class="ms-auto small" href="/admin/settings/branding/preview" target="_blank">Open in a new tab</a></div>
+  <div class="brand-preview"><iframe src="/admin/settings/branding/preview" title="Preview of the login page" loading="lazy" tabindex="-1"></iframe></div></div>
+
+{% if locked and user.is_superadmin %}
+<div class="modal fade" id="askModal" tabindex="-1" aria-labelledby="askTitle"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" method="post" action="/admin/settings/branding/request">{{ csrf_field() }}
+  <div class="modal-header"><h5 class="modal-title" id="askTitle"><i class="bi bi-lock"></i> Request to unlock branding</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+  <div class="modal-body">
+    <label class="form-label small mb-0" for="askName">Your name</label><input class="form-control mb-2" id="askName" name="name" value="{{ '' if user.email.endswith('@local') else user.name or '' }}" maxlength="100" required>
+    <label class="form-label small mb-0" for="askEmail">Your email (the answer and the code come here)</label><input class="form-control mb-2" id="askEmail" name="email" type="email" value="{{ '' if user.email.endswith('@local') else user.email }}" maxlength="200" required>
+    <label class="form-label small mb-0" for="askMsg">Message</label><textarea class="form-control" id="askMsg" name="message" rows="8" maxlength="3000" required>{{ req_message }}</textarea>
+    <div class="small text-secondary mt-2">Sent to the product owner with this portal's address and version. The code in the answer works for {{ code_days }} days.</div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-baak" {{ 'disabled' if not smtp_ok }}><i class="bi bi-send"></i> Send request</button></div>
+</form></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var modal = document.getElementById('askModal'), form = document.getElementById('brandForm');
+  function ask() { bootstrap.Modal.getOrCreateInstance(modal).show(); }
+  if (modal) {
+    document.getElementById('askBtn').addEventListener('click', ask);
+    form.addEventListener('click', ask);   // any click on the locked options opens the request (fields let clicks through, app.css)
+    if (/[?&]ask=1/.test(location.search)) ask();
+  }
+  // show the chosen picture and its real size before saving
+  form.querySelectorAll('input[type=file]').forEach(function (inp) {
+    inp.addEventListener('change', function () {
+      var f = inp.files[0], box = form.querySelector('[data-pic="' + inp.name + '"]'); if (!f) return;
+      var note = form.querySelector('[data-note="' + inp.name + '"]'), img = new Image();
+      var too = f.size > inp.dataset.kb * 1024;
+      note.classList.toggle('text-danger', too);
+      note.textContent = f.name + ': ' + Math.ceil(f.size / 1024) + ' KB' + (too ? ' is too large (at most ' + inp.dataset.kb + ' KB)' : '');
+      img.onload = function () { note.textContent += ', ' + img.naturalWidth + ' × ' + img.naturalHeight + ' px'; };
+      img.onerror = function () { note.classList.add('text-danger'); note.textContent = f.name + ' is not a picture this browser can show.'; };
+      img.src = URL.createObjectURL(f); box.replaceChildren(img);
+    });
+  });
+  // the preview is the real login page, scaled down
+  var fr = document.querySelector('.brand-preview iframe');
+  function fit() { var k = fr.parentNode.clientWidth / 1200; fr.style.transform = 'scale(' + k + ')'; fr.parentNode.style.height = 800 * k + 'px'; }
+  fit(); addEventListener('resize', fit);
+})();
+</script>
+{% endblock %}

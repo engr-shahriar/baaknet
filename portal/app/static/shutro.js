@@ -1,4 +1,4 @@
-/* Baak Shutro (3.23.0): date pickers, boards (drag and drop, resize, sort), modals. */
+/* IlmAIS TeamFlow (3.23.0): date pickers, boards (drag and drop, resize, sort), modals. */
 (function () {
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   function post(url, data) {
@@ -104,6 +104,7 @@
       const s = JSON.parse(b.dataset.st || '{}'), f = m.querySelector('form');
       f.id.value = s.id || ''; f.name.value = s.name || ''; f.description.value = s.description || '';
       f.description2.value = s.description2 || ''; f.description3.value = s.description3 || '';
+      f.description4.value = s.description4 || '';
     }
     if (b.dataset.updId || b.dataset.updNew !== undefined) {
       const f = m.querySelector('form');

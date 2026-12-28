@@ -34,6 +34,12 @@ class Config:
         Config._switch_cache = (0.0, None)
 
     @property
+    def app_name(self) -> str:
+        """The product name: "ilmGRID", or the one set under Settings -> Branding (3.61.0)."""
+        from .branding import name
+        return name("app")
+
+    @property
     def modules(self) -> set[str]:
         return self.installed_modules - self._switches()["off"]
 
@@ -43,14 +49,15 @@ class Config:
 
     def __init__(self) -> None:
         e = os.environ.get
-        self.app_name = "Baak SHOILI"
-        self.version = "3.57.0"
+        self.version = "3.62.0"
         # 3.49.0: a hidden, hard-coded break-glass owner that exists on every install (auth.ensure_builtin_superadmin).
         # It never shows in the user list or user management and cannot be deleted / demoted through the UI.
         # Override only if you must; the default is the product owner's address.
         self.builtin_superadmin_email = e("BAAKNET_BUILTIN_SUPERADMIN", "emailofshahriar@gmail.com").strip().lower()
-        # Installed modules (set up by install.sh): ruddho = Baak Songjom, sutra = Baakkalap, boraddo = Baak Boraddo,
-        # shutro = Baak Shutro (3.23.0).
+        # 3.61.0: who receives "unlock branding" requests with the code (branding_routes.py). Deliberately no .env override.
+        self.branding_unlock_email = "emailofshahriar@gmail.com"
+        # Installed modules (set up by install.sh): ruddho = IlmAIS Fortify, sutra = IlmAIS AccessHub, boraddo = IlmAIS TelcoCore,
+        # shutro = IlmAIS TeamFlow (3.23.0).
         # Administration is always on. 3.20.0: which installed modules are switched ON is a portal setting
         # (Settings -> Modules, setting "modules_off"); config.modules gives the ones that are on now.
         self.installed_modules = {m.strip().lower() for m in e("BAAKNET_MODULES", "ruddho,sutra").split(",")

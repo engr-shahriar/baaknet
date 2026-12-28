@@ -115,7 +115,7 @@ def _values(arg_names: list[str], host: SutraHost, protocol: str, t: dict) -> li
         "server-layout": "en-us-qwerty" if protocol == "rdp" else "",
         "disable-audio": "false", "enable-audio": "true" if protocol == "vnc" else "",
         "timezone": display_tz() if protocol == "rdp" else "",
-        "client-name": "Baak SHOILI",
+        "client-name": "ilmGRID",
     }
     out = []
     for name in arg_names:

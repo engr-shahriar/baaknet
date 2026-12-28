@@ -1,4 +1,4 @@
-"""Change approval for Baak Songjom.
+"""Change approval for IlmAIS Fortify.
 
 A role can name approvers (roles, emails or domains): Roles page -> "Approvers". When a member of such a
 role changes what reaches a host (apply / remove / enable / disable / reorder / push a profile, baseline,
@@ -71,7 +71,7 @@ def can_approve(user: User, req: ChangeRequest) -> bool:
 
 
 def is_approver(user: User | None) -> bool:
-    """3.37.0: may approve something in Baak Songjom: superadmin, ruddho.approvals.manage, or named as approver
+    """3.37.0: may approve something in IlmAIS Fortify: superadmin, ruddho.approvals.manage, or named as approver
     (role, user group, email or domain) on any role."""
     if user is None:
         return False
@@ -112,6 +112,7 @@ def host_state(host: Host) -> dict:
                          "applied_at": a.applied_at.isoformat() if a.applied_at else None}
                         for a in host.assignments],
         "baseline": {"baseline_drop": host.baseline_drop, "base_top": bool(host.base_top),
+                     "fw_backend": host.fw_backend or "iptables",   # 3.62.0
                      "base_docker": bool(host.base_docker), "base_docker_open": host.base_docker_open or "",
                      "base_rules_json": host.base_rules_json,
                      "base_established": bool(host.base_established),
@@ -225,6 +226,13 @@ def held_desired(host: Host) -> dict | None:
 
 # ------------------------------------------------------------------ decisions
 def diff_text(host: Host) -> str:
+    from .fwbackend import is_native
+    from .rules import managed_lines
+    after_text = expected_save(host)
+    if is_native(after_text) or is_native(host.last_ruleset or ""):   # 3.62.0: compare the managed rules only
+        d = list(difflib.unified_diff(managed_lines(host.last_ruleset or ""), managed_lines(after_text), "now (live)",
+                                      "after approval", lineterm="", n=1))
+        return "\n".join(d) if d else "(no difference in the firewall rules)"
     before = current_save(host).splitlines()
     after = [l for l in expected_save(host).splitlines() if not l.startswith("#")]
     d = list(difflib.unified_diff(before, after, "now (live)", "after approval", lineterm="", n=1))

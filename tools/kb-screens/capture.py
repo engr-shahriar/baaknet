@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baak SHOILI knowledge base: take the screenshots of every SOP (3.29.0; clean pictures + marks JSON since 3.31.0).
+"""ilmGRID knowledge base: take the screenshots of every SOP (3.29.0; clean pictures + marks JSON since 3.31.0).
 
 Run it against a FRESH TEST portal (never production: it signs in, fills in the example values of every guide
 and presses Save, so it creates demo hosts, policies, users, numbers and tasks). It reads the guides from
@@ -223,10 +223,10 @@ class Capture:
         self.settle()
 
     def do_mock_reminder(self):
-        """Show the Baak Shutro reminder box with task T-00001 (the worker that opens reminders is not needed)."""
+        """Show the IlmAIS TeamFlow reminder box with task T-00001 (the worker that opens reminders is not needed)."""
         demo = {"items": [{"id": 1, "taskid": "T-00001", "agenda": "Activate 50 SIP channels for call centre",
                            "stakeholder": "Acme Telecom Ltd", "at": "", "start": "07-Dec-26 10:30", "deadline": "10-Dec-26",
-                           "status": "In Progress"}], "snooze": [5, 10, 15, 30, 60, 180]}
+                           "status": "In Progress"}], "snooze": [5, 10, 15, 30, 60, 180, 1440, 2880, 4320, 7200, 10080, 20160]}
 
         def handler(route):
             if route.request.method == "GET":
@@ -414,7 +414,7 @@ def main():
     ap.add_argument("--chrome", default="", help="path of an installed Chrome / Chromium (optional)")
     ap.add_argument("--cdn-dir", default="", help="offline copy of the npm packages the pages load from cdn.jsdelivr.net")
     ap.add_argument("--quality", type=int, default=74, help="WebP quality (default 74)")
-    ap.add_argument("--agent-version", default="1.23.0", help="version the simulated demo agents report")
+    ap.add_argument("--agent-version", default="1.24.0", help="version the simulated demo agents report")
     ap.add_argument("--strict", action="store_true", help="stop at the first failed action")
     a = ap.parse_args()
     from playwright.sync_api import sync_playwright

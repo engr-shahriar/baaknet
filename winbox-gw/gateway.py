@@ -1,4 +1,4 @@
-"""Baakkalap WinBox gateway.
+"""IlmAIS AccessHub WinBox gateway.
 
 MikroTik WinBox is a desktop program with its own protocol (TCP 8291), so a browser cannot run it. This small
 service runs WinBox for Linux on a private virtual screen per session (Xvfb + matchbox window manager, which
