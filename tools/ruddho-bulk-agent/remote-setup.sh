@@ -24,7 +24,20 @@ die() { echo "@@ERROR $*"; exit 1; }
 # die_at <stage> <message>: the stage is what a fallback script's "on" condition is compared with
 die_at() { echo "@@STAGE $1"; shift; die "$@"; }
 # CentOS / RHEL 6 and older have no /etc/os-release
-os_name() { ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-$(head -1 /etc/redhat-release 2>/dev/null || uname -sr)}" ); }
+# Systems built on CentOS (Issabel, Elastix ...) can call themselves anything: "Issabel 4" -> "Issabel 4 (CentOS 7)",
+# so that a fallback script for "centos 7" is found (3.65.1). baak-bulk-agent.py uses this function for --check too.
+os_name() {
+  (
+    . /etc/os-release 2>/dev/null
+    name="${PRETTY_NAME:-$(head -1 /etc/redhat-release 2>/dev/null || uname -sr)}"
+    case "${ID:-}" in rhel|rocky|almalinux|ol|fedora|amzn) echo "$name"; exit ;; esac
+    el=""
+    command -v rpm >/dev/null && el=$(rpm -E '%{?rhel}' 2>/dev/null | tr -dc 0-9)
+    [ -n "$el" ] || el=$(uname -r | sed -n 's/.*\.el\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$el" ] && ! echo "$name" | grep -qiE "centos.* $el([. ]|\$)"; then name="$name (CentOS $el)"; fi
+    echo "$name"
+  )
+}
 
 PHASE="${1:-}"; DIR="${2:-}"
 [ "$(id -u)" -eq 0 ] || die "not root (sudo failed?)"
@@ -95,7 +108,7 @@ prepare)
   command -v iptables >/dev/null || need+=(iptables)
   if [ ${#need[@]} -gt 0 ]; then
     say "installing: ${need[*]}"
-    install_pkgs "${need[@]}" >/dev/null 2>&1 || die_at packages "could not install ${need[*]} (no package repository reachable?)"
+    out=$(install_pkgs "${need[@]}" 2>&1) || { echo "$out" | grep -v '^[[:space:]]*$' | tail -8; false; } || die_at packages "could not install ${need[*]} (no package repository reachable?)"
   fi
   command -v iptables-save >/dev/null || die_at packages "iptables-save not found"
   if ! command -v auditctl >/dev/null; then

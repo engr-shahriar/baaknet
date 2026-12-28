@@ -64,7 +64,7 @@ except ImportError:  # pragma: no cover - message for the operator
 
 import fwexport  # noqa: E402 - next to this file
 
-TOOL_VERSION = "1.2.0"
+TOOL_VERSION = "1.2.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_FILES = ("nirbaak-agent.py", "NirBAAK-agent.service", "uninstall.sh")
 REMOTE_SCRIPT = os.path.join(HERE, "remote-setup.sh")
@@ -462,6 +462,8 @@ class Job:
         """Run the scripts attached for this problem, one after the other, until one ends with exit code 0.
         True = one did (result["status"] is set when it also enrolled the host)."""
         r = self.result
+        if self.s["fallbacks"] and not self.tried and not self.pending(stage):
+            self.info(f"no fallback script fits (on: {stage}; os: {r['os'] or 'unknown'})")
         for f in self.pending(stage):
             self.tried.append(f)
             self.info(f"{stage}: {reason[:200]}  ->  running fallback script '{f.name}'")
@@ -584,9 +586,8 @@ class Job:
     def sudo_check(self) -> dict:
         """--check: run only the read-only part (facts + reachability)."""
         probe = r"""
-. /etc/os-release 2>/dev/null || PRETTY_NAME=$(head -1 /etc/redhat-release 2>/dev/null)
 echo "@@HOSTNAME $(hostname -f 2>/dev/null || hostname)"
-echo "@@OS ${PRETTY_NAME:-$(uname -sr)}"
+echo "@@OS $(os_name)"
 command -v systemctl >/dev/null || echo "@@ERROR systemd is required"
 if command -v python3 >/dev/null; then
   python3 - "$1" "$2" <<'PY'
@@ -601,7 +602,8 @@ PY
 else echo "@@REACH fail python3 not installed yet (the install adds it); cannot test"; fi
 echo "@@OK check"
 """
-        self.put(self.dir + "/check.sh", probe.encode(), "700")
+        os_name = re.search(rb"^os_name\(\) \{.*?^\}\n", self.s["remote_script"], re.S | re.M).group(0)
+        self.put(self.dir + "/check.sh", os_name + probe.encode(), "700")
         ca = (self.dir + "/portal-ca.crt") if self.s["ca_pem"] else (self.dir + "/none")
         script = f"bash {shlex.quote(self.dir + '/check.sh')} {shlex.quote(self.s['agent_url'])} {shlex.quote(ca)}"
         # sudo is tested too, so a bad sudo password shows up before the real run
