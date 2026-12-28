@@ -48,7 +48,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.24.0"
+VERSION = "1.25.0"
+# 1.25.0: High availability: the firewall rules for the portal cover every address the portal announced (both servers), an
+#         answer 500 / 502 / 503 / 504 counts as "not working" and the other server is tried, and each sync says how long ago
+#         the last good answer was ("ha"), which is what an automatic takeover is decided on.
 # 1.24.0: desired "backend": the managed rules can live in nftables (own tables BR_FILTER, BR_NAT, ...) or ufw instead of
 #         iptables; the agent reports what the host has and suggests a type (fw_detect), the portal decides.
 # 1.23.0: security facts (accounts, logins, sshd, open ports, updates ...) for the portal's hardening report, collected
@@ -1227,31 +1230,53 @@ RULE_TARGETS = ("ACCEPT", "DROP", "REJECT", "RETURN")
 
 BASE_TOP, BASE_END, BASE_TOP_OUT = "BR_BASE_TOP_IN", "BR_BASE_END_IN", "BR_BASE_TOP_OUT"
 BASE_DOCKER, DOCKER_USER = "BR_BASE_DOCKER", "DOCKER-USER"
-PORTAL = {"host": "", "port": 443}
+PORTAL = {"host": "", "port": 443, "all": [], "cached": {}}
 
 
-def set_portal(url):
-    p = urllib.parse.urlsplit(url)
-    PORTAL["host"] = p.hostname or ""
-    PORTAL["port"] = p.port or (443 if p.scheme == "https" else 80)
+def set_portal(url, others=()):
+    """url = the address in use, others = every address the portal announced (1.25.0: two servers)."""
+    found = []
+    for u in [url] + [o for o in others or [] if o]:
+        p = urllib.parse.urlsplit(u)
+        item = (p.hostname or "", p.port or (443 if p.scheme == "https" else 80))
+        if item[0] and item not in found:
+            found.append(item)
+    PORTAL["host"], PORTAL["port"] = found[0] if found else ("", 443)
+    PORTAL["all"] = sorted(found)   # not "in use first": moving to the other server must not change the rules
 
 
-def resolve_portal():
-    """IPv4 addresses of the portal host (honours /etc/hosts), sorted; [] if unresolvable."""
-    if not PORTAL["host"]:
-        return [], PORTAL["port"]
+def resolve_host(host, port):
+    """IPv4 addresses of one portal host (honours /etc/hosts), sorted; [] if unresolvable."""
     try:
-        infos = socket.getaddrinfo(PORTAL["host"], PORTAL["port"], socket.AF_INET, socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
         ips = sorted({i[4][0] for i in infos})
-    except OSError:
+    except (OSError, UnicodeError):
         ips = []
     ips = [ip for ip in ips if not ipaddress.ip_address(ip).is_loopback]
     if ips:
-        PORTAL["cached_ips"] = ips
+        PORTAL["cached"][host] = ips
     else:
         # DNS down or blocked (e.g. OUTPUT DROP without udp/53): keep the last known portal IPs open
-        ips = list(PORTAL.get("cached_ips") or [])
-    return ips, PORTAL["port"]
+        ips = list(PORTAL["cached"].get(host) or [])
+    return ips
+
+
+def portal_addresses():
+    """[[ip, port, host], ...] of every portal address: these stay reachable whatever the policies say."""
+    out = []
+    for host, port in PORTAL["all"]:
+        for ip in resolve_host(host, port):
+            if not any(x[0] == ip and x[1] == port for x in out):
+                out.append([ip, port, host])
+    return out
+
+
+def portal_sources(addresses):
+    """[(ip, host)]: each address once, for the rules that do not look at the port."""
+    seen = {}
+    for ip, _, host in addresses:
+        seen.setdefault(ip, host)
+    return sorted(seen.items(), key=lambda x: [a[0] for a in addresses].index(x[0]))
 
 
 def baseline_chains(b):
@@ -1268,12 +1293,9 @@ def baseline_chains(b):
     top_on = b.get("top", True) is not False
     portal_in = []
     tag = ["-m", "comment", "--comment", "Baak Songjom baseline"]
-    portal_ips, portal_port = [], None
-    if True:  # always: the agent must be able to reach the portal (older portals sent allow_portal=false)
-        portal_ips, portal_port = resolve_portal()
-        for ip in portal_ips:
-            portal_in.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"],
-                              "-j", "ACCEPT"])
+    portal = portal_addresses()   # always: the agent must be able to reach the portal (older portals sent allow_portal=false)
+    for ip, host in portal_sources(portal):
+        portal_in.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % host, "-j", "ACCEPT"])
     builtin = {"loopback": ["-i", "lo"] + tag + ["-j", "ACCEPT"],
                "established": ["-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED"] + tag + ["-j", "ACCEPT"],
                "icmp": ["-p", "icmp"] + tag + ["-j", "ACCEPT"]}
@@ -1292,10 +1314,10 @@ def baseline_chains(b):
         out.append({"table": "filter", "parent": "INPUT", "name": BASE_TOP, "rules": portal_in, "position": "top",
                     "fallback": True})
     out_rules = b.get("out_rules") if isinstance(b.get("out_rules"), list) else []
-    if portal_ips or out_rules:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
+    if portal or out_rules:  # keep agent -> portal traffic open even if someone sets OUTPUT to DROP
         out.append({"table": "filter", "parent": "OUTPUT", "name": BASE_TOP_OUT, "position": "top",
-                    "rules": [["-d", ip, "-p", "tcp", "--dport", str(portal_port), "-m", "comment", "--comment",
-                               "Baak SHOILI portal %s" % PORTAL["host"], "-j", "ACCEPT"] for ip in portal_ips]
+                    "rules": [["-d", ip, "-p", "tcp", "--dport", str(port), "-m", "comment", "--comment",
+                               "Baak SHOILI portal %s" % host, "-j", "ACCEPT"] for ip, port, host in portal]
                     + [base_rule_args(r, {}, "OUTPUT") for r in out_rules]})
     mode = b.get("drop_mode", "off")
     if mode in ("auto", "always"):
@@ -1327,8 +1349,8 @@ def docker_chain(b, chains):
             raise ValueError("bad open Docker port %r" % (item,))
         rules.append(["-p", proto, "-m", "conntrack", "--ctorigdstport", port, "-m", "comment", "--comment",
                       "Baak Songjom Docker port open to everyone", "-j", "ACCEPT"])
-    for ip in resolve_portal()[0]:
-        rules.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % PORTAL["host"], "-j", "ACCEPT"])
+    for ip, host in portal_sources(portal_addresses()):
+        rules.append(["-s", ip, "-m", "comment", "--comment", "Baak SHOILI portal %s" % host, "-j", "ACCEPT"])
     top_rules = b.get("top_rules") if isinstance(b.get("top_rules"), list) else []
     rules.extend(base_rule_args(r, {}, "FORWARD") for r in top_rules if r.get("kind") == "custom")
     rules.extend(["-j", c["name"]] for c in chains if c["table"] == "filter" and c["parent"] == "INPUT"
@@ -2440,7 +2462,7 @@ def _on_signal(signum, frame):
 class Agent:
     def __init__(self, conf):
         self.conf = conf
-        set_portal(conf["url"])
+        set_portal(conf["url"], conf.get("urls"))
         self.state = read_json(STATE_FILE, {})
         self.state.setdefault("revision", 0)
         self.state.setdefault("events", [])
@@ -2467,8 +2489,14 @@ class Agent:
         self.cmd_running = set()
         self.security = None       # 1.23.0: collected facts, sent with the next sync (cmd_lock)
         self.security_busy = False
-        if self.state.get("portal_ips"):
-            PORTAL["cached_ips"] = list(self.state["portal_ips"])
+        if self.state.get("portal_ips"):   # written by agents before 1.25.0: the address in use
+            PORTAL["cached"][PORTAL["host"]] = list(self.state["portal_ips"])
+        for ip, _, host in self.state.get("portal_all") or []:
+            have = PORTAL["cached"].setdefault(host, [])
+            if ip not in have:
+                have.append(ip)
+        self.ok_at = time.monotonic()   # last good answer of the portal; since the start as long as there was none
+        self.peer_seen = {}             # address -> (monotonic time, "ok" / "standby" / "error" / "down")
         if conf["url"].startswith("https"):
             if conf.get("insecure"):
                 self.ctx = ssl._create_unverified_context()  # noqa: S323 - explicit opt-in
@@ -2556,21 +2584,64 @@ class Agent:
                      "X-Agent-Id": self.conf.get("agent_id", ""),
                      "Authorization": "Bearer " + self.conf.get("agent_key", "")})
 
+    def _others(self):
+        return [u for u in self.conf.get("urls") or [] if u.rstrip("/") != self.conf["url"].rstrip("/")]
+
+    def _try(self, base, path, payload, timeout, quick):
+        """One call to one address. 1.25.0: remembers what each address answered; with a second address to go to, an
+        address that does not even accept a connection is given up after 5 seconds."""
+        base = base.rstrip("/")
+        if payload is not None and "ha" in payload:
+            seen = [v[1] for u, v in self.peer_seen.items() if u != base and time.monotonic() - v[0] < 120]
+            payload = dict(payload, ha={"since_ok": round(time.monotonic() - self.ok_at, 1), "term": int(self.state.get("ha_term") or 0),
+                                        "peer": seen[0] if seen else ""})
+        if quick and self.peer_seen.get(base, (0, ""))[1] == "down":
+            timeout = min(timeout, 10)   # it hung last time (e.g. a frozen machine): do not lose half a minute again
+        now = "down"
+        try:
+            if quick:
+                p = urllib.parse.urlsplit(base)
+                socket.create_connection((p.hostname, p.port or (443 if p.scheme == "https" else 80)), 5).close()
+            with self._open(self._request(base, path, payload), timeout) as resp:
+                body = resp.read()
+            now = "ok"
+            return body
+        except urllib.error.HTTPError as exc:
+            now = "error"
+            if exc.code == 503:
+                try:
+                    info = json.loads(exc.read(65536).decode("utf-8", "replace"))
+                    if info.get("standby"):
+                        now = "standby"
+                        self.ha_term(info.get("term"))
+                except (ValueError, AttributeError, OSError):
+                    pass
+            raise
+        finally:
+            self.peer_seen[base] = (time.monotonic(), now)
+
+    def ha_term(self, term):
+        """The number of the last takeover, told by either server and passed on to both."""
+        try:
+            term = int(term)
+        except (TypeError, ValueError):
+            return
+        if 0 <= term < 10 ** 9 and term > int(self.state.get("ha_term") or 0):
+            self.state["ha_term"] = term
+
     def _call(self, path, payload, timeout):
         """1.16.0: when the portal cannot be reached at its address (connection or certificate name problem, not an
-        HTTP error), try the other addresses the portal announced (conf "urls") and move to the first that works."""
+        HTTP error), try the other addresses the portal announced (conf "urls") and move to the first that works.
+        1.25.0: also when it answers 500, 502, 503 or 504 (its portal or database is broken, or it is the standby)."""
+        others = self._others()
         try:
-            with self._open(self._request(self.conf["url"], path, payload), timeout) as resp:
-                return resp.read()
-        except urllib.error.HTTPError:
-            raise
+            return self._try(self.conf["url"], path, payload, timeout, bool(others))
         except (urllib.error.URLError, OSError, ssl.SSLError, ssl.CertificateError) as first:
-            for alt in [u for u in self.conf.get("urls") or [] if u.rstrip("/") != self.conf["url"].rstrip("/")]:
+            if isinstance(first, urllib.error.HTTPError) and first.code not in (500, 502, 503, 504):
+                raise
+            for alt in others:
                 try:
-                    with self._open(self._request(alt, path, payload), timeout) as resp:
-                        body = resp.read()
-                except urllib.error.HTTPError:
-                    raise
+                    body = self._try(alt, path, payload, timeout, True)
                 except (urllib.error.URLError, OSError, ssl.SSLError, ssl.CertificateError):
                     continue
                 self.move_to(alt, "the address %s did not answer (%s)" % (self.conf["url"], str(first)[:200]))
@@ -2586,7 +2657,7 @@ class Agent:
     def move_to(self, url, why):
         old = self.conf["url"]
         self.conf["url"] = url.rstrip("/")
-        set_portal(self.conf["url"])
+        set_portal(self.conf["url"], self.conf.get("urls"))
         try:
             write_file(CONF_FILE, json.dumps(self.conf, indent=1))
         except OSError as exc:
@@ -2604,6 +2675,7 @@ class Agent:
         changed = False
         if urls and urls != self.conf.get("urls"):
             self.conf["urls"], changed = urls, True
+            set_portal(self.conf["url"], urls)
         ca = info.get("ca")
         if (isinstance(ca, str) and "BEGIN CERTIFICATE" in ca and self.conf.get("ca_file")
                 and not self.conf.get("insecure")):
@@ -2792,12 +2864,13 @@ class Agent:
     def _check(self):
         desired = self.state.get("desired")
         if desired is not None:
-            ips = resolve_portal()[0]
-            if ips and ips != self.state.get("portal_ips"):
-                if self.state.get("portal_ips") is not None:
-                    self.event("portal_ip_changed", "info", "Portal %s now resolves to %s; allow rule updated"
-                               % (PORTAL["host"], ", ".join(ips)))
-                self.state["portal_ips"] = ips
+            now_at = portal_addresses()
+            if now_at and now_at != self.state.get("portal_all"):
+                if self.state.get("portal_all") is not None:
+                    self.event("portal_ip_changed", "info", "The portal is now reached at %s; allow rules updated"
+                               % ", ".join("%s (%s)" % (host, ip) if host != ip else ip for ip, _, host in now_at))
+                self.state["portal_all"] = now_at
+                self.state["portal_ips"] = [x[0] for x in now_at if x[2] == PORTAL["host"]]   # for a roll-back to 1.24.0
                 self.apply(desired, self.state["revision"], reason="portal-ip")
         st = inspect(self.settings)
         now = time.time()
@@ -3014,7 +3087,8 @@ class Agent:
     def sync(self, st, timeout=30):
         events = list(self.state["events"])
         payload = {"agent_version": VERSION, "hostname": socket.getfqdn(), "os": os_info(),
-                   "revision": self.state["revision"], "status": self.status_payload(st), "events": events}
+                   "revision": self.state["revision"], "status": self.status_payload(st), "events": events,
+                   "ha": {}}   # filled in by _try for each address
         if self.ruleset_dirty:
             payload["ruleset"] = st["raw"]
         if self.want_desired:
@@ -3059,6 +3133,9 @@ class Agent:
             if name in DIAG_COMMANDS and name not in self.diag_due:
                 self.diag_due.append(name)
         self.last_sync = time.time()
+        self.ok_at = time.monotonic()
+        if isinstance(resp.get("ha"), dict):
+            self.ha_term(resp["ha"].get("term"))
         self.synced = True
         self.state["events"] = self.state["events"][len(events):]
         self.ruleset_dirty = False
@@ -3192,7 +3269,9 @@ class Agent:
                 try:
                     st = self.check()
                     self.check_enabled()
-                    poll = max(5, int(self.settings.get("poll_seconds", 15))) * (1 + backoff // 3)
+                    poll = max(5, int(self.settings.get("poll_seconds", 15))) 
+                    if not self._others():
+                        poll *= 1 + backoff // 3   # with a second server every poll counts: it may take over any moment
                     urgent = any(e.get("type") in URGENT_EVENTS or e.get("severity") == "critical"
                                  for e in self.state["events"])
                     with self.cmd_lock:

@@ -430,6 +430,7 @@ export COMPOSE_PROFILES
 
 set_env() {  # set_env KEY VALUE: replace or append a line in .env (values here never contain secrets)
   if grep -q "^$1=" "$INSTALL_DIR/.env"; then sed -i "s|^$1=.*|$1=$2|" "$INSTALL_DIR/.env"; else echo "$1=$2" >> "$INSTALL_DIR/.env"; fi
+  export "$1=$2"   # 3.63.0: the .env read above is in this shell's environment, which wins over the file in docker compose
 }
 
 case "${TLS_MODE_ENV:-$TLS_MODE}" in selfsigned|custom|https) NGINX_MODE="https"; SCHEME="https";; http) NGINX_MODE="http"; SCHEME="http";; *) die "Invalid TLS mode";; esac
@@ -449,12 +450,15 @@ fi
 step "Installing application files to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 if [ "$SRC_DIR" != "$INSTALL_DIR" ]; then
-  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='./backups' --exclude='./sutra-logs' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
+  tar -C "$SRC_DIR" --exclude=.git --exclude=.env --exclude='certs/*' --exclude='./backups' --exclude='./sutra-logs' --exclude='./ha' --exclude='*.log' -cf - . | tar -C "$INSTALL_DIR" -xf -
 fi
 mkdir -p "$INSTALL_DIR/certs" "$INSTALL_DIR/backups"
 chown 10001:10001 "$INSTALL_DIR/backups"; chmod 750 "$INSTALL_DIR/backups"   # portal/worker run as uid 10001
 mkdir -p "$INSTALL_DIR/sutra-logs"   # IlmAIS AccessHub SSH session logs (mounted even when the module is off)
 chown 10001:10001 "$INSTALL_DIR/sutra-logs"; chmod 750 "$INSTALL_DIR/sutra-logs"
+mkdir -p "$INSTALL_DIR/ha/db"   # 3.63.0: High availability: role of this server + the database's settings for it
+[ -f "$INSTALL_DIR/ha/db/ha.cnf" ] || printf '[mariadbd]\nserver_id=1\nbinlog_expire_logs_seconds=3600\n' > "$INSTALL_DIR/ha/db/ha.cnf"
+chown -R 10001:10001 "$INSTALL_DIR/ha"; chmod 755 "$INSTALL_DIR/ha" "$INSTALL_DIR/ha/db"; chmod 644 "$INSTALL_DIR/ha/db/ha.cnf"
 chmod 750 "$INSTALL_DIR"
 ok "files copied"
 
@@ -535,6 +539,20 @@ ok ".env: BAAKNET_MODULES=${MODULES:-(none)} COMPOSE_PROFILES=${COMPOSE_PROFILES
 
 # ----------------------------------------------------------------- start
 cd "$INSTALL_DIR"
+# 3.63.0: pin MariaDB to the version in use, so that "lts" cannot move to the next major version by itself and both servers
+# of a High availability pair stay equal. New minor updates still arrive with every run. To change it: README, High availability.
+db_version_of() { docker image inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^MARIADB_VERSION=1:\([0-9]*\.[0-9]*\)\..*/\1/p' | head -1; }
+if ! grep -q '^BAAKNET_DB_IMAGE=.' .env; then
+  DB_CID="$(docker compose ps -aq db 2>/dev/null | head -1 || true)" DB_VER=""
+  [ -n "$DB_CID" ] && DB_VER="$(db_version_of "$(docker inspect -f '{{.Image}}' "$DB_CID" 2>/dev/null)" || true)"
+  if [ -z "$DB_VER" ]; then docker pull -q mariadb:lts >/dev/null && DB_VER="$(db_version_of mariadb:lts || true)"; fi
+  if [ -n "$DB_VER" ]; then set_env BAAKNET_DB_IMAGE "mariadb:$DB_VER"; ok "database image: mariadb:$DB_VER"; fi
+fi
+HA_ROLE="$(docker compose exec -T ha python -m app.ha.cli role 2>/dev/null </dev/null | tr -d '\r' || true)"
+if [ "$HA_ROLE" = primary ] || [ "$HA_ROLE" = standby ]; then
+  ok "High availability: this is the $HA_ROLE. No automatic takeover for the next 20 minutes"
+  docker compose exec -T ha python -m app.ha.cli pause 20 </dev/null || warn "the ha container did not answer"
+fi
 if [ -n "$COMPOSE_PROFILES" ]; then
   step "Pulling images (latest nginx stable, MariaDB LTS, Python 3.12, Apache guacd for RDP / VNC)"
   docker compose pull db web guacd
@@ -557,7 +575,8 @@ docker compose up -d --force-recreate --no-deps web
 step "Waiting for the portal to become healthy"
 # shellcheck disable=SC1091
 set -a; . "$INSTALL_DIR/.env"; set +a
-HEALTH_URL="${BAAKNET_PUBLIC_URL%%://*}://127.0.0.1:$BAAKNET_PORT/healthz"
+HEALTH_IP="${BAAKNET_BIND:-0.0.0.0}"; [ "$HEALTH_IP" = 0.0.0.0 ] && HEALTH_IP=127.0.0.1   # 3.63.0: --bind IP publishes only there
+HEALTH_URL="${BAAKNET_PUBLIC_URL%%://*}://$HEALTH_IP:$BAAKNET_PORT/healthz"
 for i in $(seq 1 60); do
   if curl -fsk --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then ok "portal is up ($HEALTH_URL)"; break; fi
   [ "$i" = 60 ] && { docker compose ps; docker compose logs --tail=80; die "Portal did not become healthy in 3 minutes"; }
@@ -627,7 +646,7 @@ fi
 # ----------------------------------------------------------------- summary
 chown -R root:root "$INSTALL_DIR"
 # ...except the folders the portal / worker (uid 10001) write to
-chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs"
+chown -R 10001:10001 "$INSTALL_DIR/backups" "$INSTALL_DIR/sutra-logs" "$INSTALL_DIR/ha"
 chown -R 10001:10001 "$INSTALL_DIR/certs"; chmod 755 "$INSTALL_DIR/certs"   # 3.42.0: Settings -> HTTPS certificate writes here (the key stays 600, nginx runs as root)
 echo
 echo -e "${C_G}=====================================================================${C_0}"
@@ -643,7 +662,7 @@ echo "  Break-glass login   : user '$BAAKNET_LOCAL_ADMIN_USER', password in $INS
 [ "$NGINX_MODE" = "https" ] && [ "${TLS_MODE:-selfsigned}" != "custom" ] && echo "  NOTE: self-signed certificate - browsers will warn. Google OAuth needs a real DNS name; use --tls custom with a trusted cert for production."
 echo "  Installation log    : $LOG_FILE"
 echo "Finished: $(date -Is)"
-if [ -r /dev/tty ] && [ "$UPGRADE" = 0 ]; then
+if { true > /dev/tty; } 2>/dev/null && [ "$UPGRADE" = 0 ]; then
   echo -e "\n  ${C_Y}Break-glass password (shown once on screen, not stored in the log):${C_0}"
   printf '  %s\n' "$BAAKNET_LOCAL_ADMIN_PASSWORD" > /dev/tty
 fi

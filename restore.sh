@@ -24,6 +24,11 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 1; }
 [ -f "$FILE" ] || { echo "usage: sudo ./restore.sh BACKUP.tar.gz [--db-only|--config-only] [--yes]"; exit 1; }
 [ -f "$INSTALL_DIR/.env" ] || { echo "$INSTALL_DIR/.env not found - run ./install.sh first"; exit 1; }
+HA_ROLE="$(cd "$INSTALL_DIR" && docker compose exec -T ha python -m app.ha.cli role 2>/dev/null | tr -d '\r' || true)"
+if [ "$HA_ROLE" = standby ] && [ "$DO_DB" = 1 ]; then
+  echo "This is the standby of a High availability pair: its database is a live copy. Restore on the primary, the copy follows."; exit 1
+fi
+[ "$HA_ROLE" = primary ] && echo "High availability: the second server receives the restored database too."
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 tar -C "$WORK" -xzf "$FILE"
 echo "Backup info:"; sed 's/^/  /' "$WORK/BACKUP_INFO" 2>/dev/null || true

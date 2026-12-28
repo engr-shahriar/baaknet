@@ -43,6 +43,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 22. [IlmAIS TeamFlow: tasks, tickets and workflow (module 4)](#22-ilmais-teamflow-tasks-tickets-and-workflow-module-4)
 23. [Knowledge base: picture guides (SOPs) per module](#23-knowledge-base-picture-guides-sops-per-module)
 24. [Windows app](#24-windows-app)
+25. [High availability: a second server](#25-high-availability-a-second-server-3630-agent-1250)
 
 ---
 
@@ -127,6 +128,7 @@ Author: [github.com/engr-shahriar](https://github.com/engr-shahriar) · [linkedi
 - **Move the portal to a new name without re-enrolling agents** (3.22.0, agent 1.16.0, `reconfigure.sh --prepare`).
 - **Import / export CSV on each list page** (3.21.0): Hosts, Whitelist policies and Host groups each have an *Import / export* button: export all, the rows shown or the ticked rows; import several files at once.
 - **Host details** on the host page (3.20.0, agent 1.14.0): interfaces with IP/CIDR, CPU cores, memory and storage with usage %.
+- **High availability (3.63.0, agent 1.25.0, §25)**: a second server on another IP or domain keeps a live copy of everything and takes over by itself when the first one fails; agents move by themselves, roles can be swapped any time.
 - **iptables, nftables or ufw (3.62.0, agent 1.24.0, §10.3c)**: a new whitelist policy is made for one of the three; comments and the baseline (`BR_BASE_TOP_IN`, `BR_BASE_TOP_OUT`, `BR_BASE_END_IN`) are written in that firewall's own format. The type is set per host; the agent reports what the host has and suggests one.
 - **Hardening report (3.53.0, agent 1.23.0, §10.4c)**: the agents check the hosts you pick (read-only) and you get weak points with a suggestion for each, every host's user accounts and the last logins, by email (CSV) and in the portal.
 - **Storage retention (3.51.0, §16.5)**: see what takes space on the server, set how long every kind of log, email, event, backup and history is kept, preview before deleting; a daily clean-up does the rest.
@@ -171,6 +173,7 @@ Entries before 3.61.0 use the names of their time: Baak SHOILI = ilmGRID, Baak S
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.63.0** | 2026-12-28 | **High availability: a second server** (agent **1.25.0**, §25). *Settings → High availability* makes a join code, `sudo ./ha.sh join` on the second server connects it. Live copy of the whole database (MariaDB replication through the normal HTTPS port), copy of backups and session logs, role swap by button, automatic takeover confirmed by more than half of the agents, safe return of the old primary. Agents keep both addresses open in their firewall rules and try the other server when one does not work. New container `ha`, new script `ha.sh`. `install.sh` pins the MariaDB version in use (`BAAKNET_DB_IMAGE`), and works with `--bind IP` and without a terminal. |
 | **3.62.0** | 2026-12-28 | **IlmAIS Fortify: policies for nftables and ufw besides iptables** (agent **1.24.0**, §10.3c). *New policy* and *Add new policy* on a host page have a **Firewall type**. Every host has a type too (host page → *Firewall type*): the agent shows what is installed and suggests one, but **every host stays on iptables until you switch it**, and you can switch back. Rule comments, order, baseline chains, global rules, approvals, tamper detection, auto-restore and rollback work for all three. *Duplicate* can copy a policy for another type. nftables policies have raw `nft` rules and GeoIP. New alert when another firewall on the host also drops traffic. CSV column `firewall`, *Firewall type* in the host report, `uninstall.sh --remove-chains` also cleans nftables and ufw. |
 | **3.61.0** | 2026-12-28 | **New names: the product is now ilmGRID**, the modules **IlmAIS Fortify** (was Baak Songjom), **IlmAIS AccessHub** (was Baakkalap), **IlmAIS TelcoCore** (was Baak Boraddo) and **IlmAIS TeamFlow** (was Baak Shutro), the host agent **IlmAgent** (was NirBAAK agent): portal, guides, emails, installer, bulk tool, documents. Emails without a sender name now carry the module's name (e.g. `IlmAIS TeamFlow <address>`); saved subject prefixes, sender names and email texts with an old name are updated once at the first start. **Unchanged on purpose**: addresses, permissions, `ruddho` / `sutra` / `boraddo` / `shutro` keys, the service `NirBAAK-agent` and its folders, iptables comments, backups; nothing has to be done on the hosts. **Settings → Branding** (§7.4): names, login page texts, author links, logos and tab icon can be changed after unlocking with a code. The login page shows the tagline under the logo and the author links (now with engr.shahriar.pro) below it. The logo picture itself and the phone / Windows apps still have the old look and follow in a later release. |
 | **3.60.0** | 2026-12-28 | **Baak Songjom: bulk installer from the portal, fallback scripts** (§8.5, §8.6). (1) *Hosts → Bulk enrollment* has **Download bulk installer** (the tool as .zip) and **Download ready-to-run kit** (tool + enrollment CSV + portal address in one .zip: extract, double-click `run-windows.bat`). No repository checkout is needed any more. (2) Bulk installer **1.1.0** runs **fallback scripts** on a host when its normal enrollment fails. Each has conditions (which problem, which operating system, which hosts) and gets the portal address and the host's token at run time. Attach them on the page, in `fallback/fallback.ini` or with `--fallback`. A script for **CentOS 7** (Issabel 4, Elastix 4), whose package mirrors are gone, is included and on. (3) A host whose python3 cannot run the agent is now reported as a package problem before a token is used, and CentOS 6 is named correctly in the results. |
@@ -306,6 +309,8 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 
 - The **Android app** (§21) is a WebView of the same portal plus a small bridge (`window.BaakSALApp`): it talks to nginx like a browser (HTTPS and WSS), so the server needs nothing extra. Only Google sign-in takes a detour through the phone's browser.
 
+- **ha** (3.63.0) is a small container from the portal image. Without a second server it only writes its state; with one it links the two servers (§25.4). nginx forwards only `/ha/link/` to it; it opens no port.
+
 - **IlmAIS TelcoCore** runs entirely inside the portal and the database (no extra container, no agent, no outside connection); its emails go through the worker like every other email.
 
 - **IlmAIS TeamFlow** also runs inside the portal and the database. The worker (every 20 s) opens due reminders (bell + email), sends scheduled task lists and pulls stakeholder API sources; the browser polls `/shutro/api/reminders` every 30 s for the reminder box.
@@ -336,7 +341,7 @@ Check the running versions: see [§18](#18-check-the-version) (portal: the **i**
 | Login | **Authlib** (Google OpenID Connect), local passwords hashed with **scrypt**, signed session cookie (**itsdangerous** / Starlette), CSRF token per form | |
 | Email | Python **smtplib** | plain SMTP, STARTTLS or SSL, optional auth, HTML + text |
 | Containers | **Docker Engine** + **Docker Compose v2** | services `db`, `portal`, `worker`, `web`, and `guacd` when IlmAIS AccessHub is installed (`COMPOSE_PROFILES=sutra`) |
-| Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `letsencrypt.sh`, `backup.sh`, `restore.sh`, `baaknet-admin.sh`, `uninstall.sh` |
+| Installers / scripts | **Bash** | `install.sh`, `reconfigure.sh`, `letsencrypt.sh`, `backup.sh`, `restore.sh`, `ha.sh`, `baaknet-admin.sh`, `uninstall.sh` |
 | Certificates | **OpenSSL** (self-signed), **Let's Encrypt** via **certbot** (`certbot/certbot` container, run by `letsencrypt.sh`), or your own | agents pin a self-signed one, use the OS CA store for a trusted one |
 | Client agent | **Python 3.6+**, standard library only | runs on CentOS 7 / Issabel, Debian, Ubuntu, Mint |
 | Client firewall | **iptables** (legacy or nf_tables backend): `iptables`, `iptables-save`, `iptables-restore` | IPv4 |
@@ -390,6 +395,7 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.63.0**: just run `sudo ./install.sh` (needed once also without a second server: it creates the `ha` container and the folder `/opt/baaknet/ha`, and restarts the database with a change log that is kept for one hour). MariaDB stays on the version you run now; minor updates still arrive with each run. Agents upgrade themselves to 1.25.0. With two servers: the primary first, then the standby (§25.3).
 - **3.62.0**: just run `sudo ./install.sh`. Two new columns (`br_profiles.backend`, `br_hosts.fw_backend`) are added automatically, both start as `iptables`, so no host changes its rules. Agents upgrade themselves to 1.24.0 (with *automatic agent upgrade* on; else §9). Before you go back to an older portal version, switch all hosts back to iptables.
 - **3.61.0**: just run `sudo ./install.sh` (one new table for uploaded logos, created automatically; agents unchanged). Names in saved email settings are updated at the first start; a sender or prefix you wrote yourself without an old name stays as it is. If a mail filter looks for `[Baak SHOILI]`, change it to `[ilmGRID]`.
 - **3.60.0**: just run `sudo ./install.sh` (it builds the image again, which now also holds the bulk installer). No database change, agents stay as they are. On the workstation use the new download instead of an older `tools\ruddho-bulk-agent` folder.
@@ -644,6 +650,7 @@ How to keep the portal server itself tight. The portal host is normally enrolled
 | | Who gets alerts | extra addresses, *alerts.receive* switches, notification rules | Notifications, Notification rules |
 | | Send a message | to roles, groups, users | Send a message |
 | Server & storage | Storage & retention | how long everything is kept (§16.5) | new; session log days / files were under IlmAIS AccessHub |
+| | High availability | second server, live copy, roles, automatic takeover (§25); superadmin | new |
 | | Backups | automatic portal backups | Agent monitoring |
 | | Server monitor | CPU, memory, storage alerts | Server monitor |
 | IlmAIS Fortify | Alerts & emails | which events are emailed, subject and text, From and prefix | Notifications, Email per module |
@@ -1248,6 +1255,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `uninstall.sh` | Stop the stack. `--purge` deletes data |
 | `backup.sh` | Whole-server backup: MariaDB dump, `.env`, certificates, compose file, portal backups → one `.tar.gz`; `--install-cron` / `--remove-cron` (§16) |
 | `restore.sh` | Restores a `backup.sh` archive (all, `--db-only` or `--config-only`), after dumping the current DB to a safety file |
+| `ha.sh` | High availability on the server (§25.5): `status`, `join`, `switch`, `promote`, `recopy`, `sync-env`, `pause`, `leave`, `db-version` |
 | `docker-compose.yml` | Services `db` (MariaDB LTS), `portal`, `worker` (same image), `web` (nginx), `guacd` (profile `sutra`), `winbox` (WinBox gateway, profile `winbox`, volume `winbox_app`). `./backups` → `/backups` and `./sutra-logs` → `/sutra-logs` in portal and worker |
 | `nginx/https.conf`, `nginx/http.conf` | Reverse-proxy configs, chosen by `BAAKNET_TLS_MODE`. `location /sutra/ws/` passes WebSocket upgrades (1 h timeouts) |
 | `.env.example` | Every setting the stack reads. The real `.env` lives in `/opt/baaknet` |
@@ -1285,6 +1293,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `templates/_brand.html` | The logos: `login_logo()`, `nav_logo()` (uploaded picture or built-in vector artwork `baak_logo` / `baak_mark` with 9 wave bars), `author_links()`, `login_brand()` (left side of the login and code pages). `templates/_favicon.html`: tab icon links; `static/favicon-custom.js` animates an uploaded GIF / WebP / PNG icon, `static/favicon-anim.js` the built-in one. |
 | `core_routes.py` | Dashboard (+ customize routes, IlmAIS AccessHub card, Server / Docker widgets and `GET /api/sysinfo` = sysmon snapshot + alert levels, permission `system.view`), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, account, audit log |
 | `settings_routes.py` | 3.51.0 **Administration → Settings**. `PAGES`: one `Page` per page (slug, title, module, `fields` = (key, label, kind), partials, links) grouped by `GROUPS`; `page.html` draws the form, `save_fields()` stores only what the page posted (a switch only with its `has_<key>` marker) and audits old → new. Also the actions: modules, certificate, notification rules, message, test email, retry failed, storage preview / run. `OLD_ANCHORS` sends old `#…` links to the new pages; `POST /admin/settings` still accepts a form opened before the upgrade |
+| `ha/` | 3.63.0 **High availability** (§25). `service.py` (ha container): `Node` holds the state machine (`tick()`, `take_over()`, `may_open()`, votes), join code, tunnel, file copy, `/ha/link/*` for the other server, `/local/*` for the portal and `ha.sh`. `dbctl.py`: everything done to MariaDB (follow, drain, first copy, compare). `portal.py`: `HaGate` (what a standby answers), `/ha` page, settings actions, `watch()`. `cli.py`: behind `ha.sh`. `__init__.py`: `active()`, asked by the worker before each round. State: `/opt/baaknet/ha/state.json`. A new `.env` key that both servers need goes into `SHARED_ENV`. For tests `BAAKNET_HA_WINDOW=20` in `.env` shortens the waiting times |
 | `retention.py` | 3.51.0 **Storage clean-up** (§16.5). `CATEGORIES`: `RowCat` (table, cutoff, conditions, children; deletes in batches) and `FileCat` (folder, days / files / MB). `overview()` / `preview()` count, `run()` deletes, `compact()` = `OPTIMIZE TABLE`, `tick()` = the worker's daily slot, `write_host_conf()` writes `backups/retention.conf` for `install.sh` / `backup.sh` |
 | `worker.py` | Background loop: offline detection, auto-push, closing multi-host script runs (`scriptruns.finish_runs`, 3.19.0), host reports (`reports.run_reports`, 3.43.0), approval auto-submit (only with IlmAIS Fortify), `retention.tick()` (3.51.0: daily clean-up in its own thread), Boraddo `generate_pools()`, **`check_server()`** (resource alerts from the sysmon snapshot: thresholds `sys_alert_cpu / _mem / _disk`, repeat `sys_alert_repeat_minutes`, active alerts kept in the setting `sys_alert_state`), email sending, automatic backups (`auto_backup`) |
 | `hostsync.py` | **One host list** for IlmAIS Fortify and IlmAIS AccessHub (3.7.0): `sync(db)` matches `hosts.ip` and `sutra_hosts.address` by IP; setting `host_sync` (off / names / full), last synced names in `host_sync_names`, problems in `host_sync_skipped` (shown in Settings). 3.59.0: `on_create` / `finish_create` and `on_delete` / `finish_delete` ask about the other module (page `templates/host_confirm.html`, which posts the original form again with `host_other`), matching in `why_same()`, "only here" IPs in `host_sync_except`, `add_imported()` for CSV. Called by the worker every cycle when both modules are installed |
@@ -1368,6 +1377,7 @@ Tables (in `models.py`): `sh_stakeholders`, `sh_tasks` (Taskid = `T-` + id with 
 | `../portal/app/modules/ruddho/baseline.py` (portal, 3.23.2) | Baseline rules per host: `load()` (from `base_rules_json` or the old flags; 3.30.0: merges the global rules in with `_merge_global()`, kind `global`), `load_global()` / `save_global()` (setting `ruddho_global_base`), `enforced_count()` (portal + enforced global rows, where own rules may start), `save()` (keeps the flags in step; stores only the overrides of global rows), `validate_custom()`, `is_catch_all()`, `text()`, `for_agent()` (`top_rules` / `end_rules` in the desired state), `find()`, `move()`. Routes `POST /ruddho/hosts/<id>/baseline/rules` (add / edit) and `/baseline/rules/<rule id>/<toggle, delete, top, up, down, bottom, move>` in `routes.py` |
 | `nirbaak-agent.py` | Everything client-side. `base_rule_args()` (1.19.0: one baseline rule, own rules validated like policy rules). Key functions: `inspect()` (status), `setup_audit()` / `who_changed()` (who did it: auditd, sudo logs, `who`), `place_jump()` (append above the drop point), `input_drop_chain()` (finds catch-all DROP), `validate_desired()` / `baseline_chains()` (desired state → safe iptables args), `docker_chain()` (1.21.0: `BR_BASE_DOCKER` in `DOCKER-USER`), `apply_chains()` (restore, jumps, top/end placement, stale cleanup), `restore_filter_table()`. Class `Agent` runs `check()` (detection, watchdog), `sync()`, `apply()`, `auto_restore()`, `check_enabled()`, `on_stop()` (reports `agent_stopped`), `loop()` (3 s watch, urgent sync), `iptables_listing()` (-nvL on request), `net_interfaces()` (1.13.0: interfaces except `lo` with state, virtual flag, IPv4, sent in `status.interfaces`), GeoIP (1.15.0): `rule_args()` (one rule per country with `-m set --match-set brgeo_<cc> src`), `geo_codes()`, `geo_ensure()`, `geo_load()` (ipset restore + swap), `geo_cleanup()`, `Agent.geo_sync()` (fetches `/api/agent/geo` when the portal's hash differs), portal move (1.16.0): `Agent._call()` (falls back to the other addresses in `conf["urls"]` on a connection / certificate error, never on an HTTP error), `move_to()`, `portal_info()` (takes `portal: {urls, ca}` from the sync answer, rewrites `portal-ca.crt`, moves to the preferred address when `/healthz` answers), `order_jumps()` (3.10.0: policy jumps in host page order above the drop point), `run_command()` + `Agent.start_command()` (3.10.0: pushed commands in a thread, results in `cmd_results`), `diag_output()` (3.9.0: `DIAG_COMMANDS` ifconfig / route with fallbacks, on request), `Agent._open()` (pinned / system CA trust with automatic switch), `maybe_rename()` + `RENAME_SCRIPT` (1.17.0: a copy running as `baakruddho-agent` moves itself to `NirBAAK-agent`; `LEGACY` picks the old paths when the program runs from `/opt/baakruddho`), `ipt_wait()` (1.16.1: `-w 5`, `-w` or nothing, as the host's iptables accepts),  `baseline_chains()` 1.18.0: `top: false` (no BR_BASE_TOP_IN; portal rule moved into BR_BASE_END_IN, or a `fallback` top chain with only the portal rule when no END chain is placed, see `apply_chains()`), **self-upgrade**: `maybe_upgrade()` (download, sha256, test run, `.prev`, raises `RestartAgent`), `restart_self()` (`os.execv`), `upgrade_guard()` (runs first in `run`, counts starts), `rollback_upgrade()`, `upgrade_done()`. Bump `VERSION` for every agent change: that is what triggers the upgrade on the hosts |
 | `nirbaak-agent.py` raw rules (1.22.0) | `raw_args()` (checks one raw rule again), `try_raw()` / `_raw_probe()` (tries them in `BR_RAWTEST`, fills `RAW_REFUSED`), `Agent.report_raw()` (event, status `raw_refused`) |
+| `nirbaak-agent.py` two servers (1.25.0) | `set_portal()` / `portal_addresses()` (every announced address, for the baseline chains), `_try()` (one call to one address, fills the `ha` part of a sync), `_call()` (which address next), `ha_term()` |
 | `nirbaak-agent.py` nftables and ufw (1.24.0) | `put_firewall()` applies the desired state with its `backend` and then `leave_old()` removes the rules of the type used before; `to_nft()`, `nft_apply()` (one `nft -f`), `nft_try_raw()`, `nft_foreign_drops()`; `ufw_plan()` (fewest ufw commands from now to wanted), `ufw_apply()` (undone when one fails), `ufw_release()`; `fw_detect()` (installed, suggested), `fw_conflicts()`, `fw_inspect()` (status for nft / ufw), `fw_listing()`. ufw runs through `outside()` (`nsenter` into the host's mount namespace), because the service may not write `/etc` |
 | `nirbaak-agent.py` security facts (1.23.0) | `security_facts()` with one function per part (`account_facts()`, `login_facts()` reads wtmp / btmp / lastlog and the newer wtmpdb / lastlog2 databases, `sshd_facts()`, `listening_facts()`, `update_facts()`, `file_facts()`, `writable_facts()`, `ipv6_facts()`, `reboot_needed()`); a part that fails is left out. `Agent.collect_security()` runs it in a thread when the portal sends `want_security`; command `security` prints it |
 | `install-agent.sh` | Template served by the portal: installs dependencies, pins the certificate, enrolls, installs the systemd unit |
@@ -1429,6 +1439,7 @@ sudo docker compose logs -f portal             # web app (logins, errors, agent 
 sudo docker compose logs portal | grep ' /kb'   # knowledge base page requests (403 = guide not allowed for that user)
 sudo docker compose logs -f worker             # emails, offline detection, auto-push, approval auto-submit
 sudo ./baaknet-admin.sh mail-test --to you@company.com   # SMTP step by step
+sudo docker compose logs -f ha                 # second server: link, live copy, takeovers (3.63.0)
 sudo docker compose logs -f web                # nginx access / TLS
 sudo docker compose logs --tail=200 db         # MariaDB
 ls -lt ~/baaknet-installation-*.log ~/baaknet-reconfigure-*.log ~/baaknet-letsencrypt-*.log
@@ -1479,6 +1490,14 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 |---|---|
 | No sign-in code email arrives (3.49.0) | 2FA needs SMTP: check *Settings → Email (SMTP)* (*Email delivery* and *Send test email* on the same page). Codes are sent immediately (not via the outbox), so an SMTP error shows as a red flash on the sign-in page. With no SMTP host, 2FA is off and login goes straight through. A wrong/expired code says so; six wrong codes or six resends in 10 minutes restart the sign-in. |
 | Locked out of 2FA for everyone / SMTP broke | Sign in with the `.env` break-glass `admin` (`BAAKNET_LOCAL_ADMIN_PASSWORD` in `/opt/baaknet/.env`) — it skips 2FA when mail is undeliverable — then fix *Settings → Email (SMTP)*. |
+| *High availability*: *The ha service does not answer* (3.63.0) | Run `sudo ./install.sh` once from the new release; then `sudo docker compose logs --tail=50 ha` |
+| `ha.sh join`: *cannot be reached from here* or *shows another certificate* | The second server must reach the primary's portal address: `curl -vk https://primary:port/healthz`. Another certificate: a proxy sits in between, or the certificate changed after the code was made (make a new code) |
+| Live copy *not in step* | On the standby `sudo ./ha.sh status`; the link needs the standby to reach the primary's address. It repairs itself when the link is back; else *Copy again* |
+| *changes are not confirmed right now* | The standby is away or slow: the primary works alone. It switches back by itself |
+| The primary is gone and nothing takes over | Fewer than 3 agents, less than half of them confirm it, the switch is off, or the copy was not complete: the email of the standby says which. Open the standby's address, sign in, *Promote* |
+| A server says *This server is waiting* | It cannot find out whether the other one took over. Start the other one, or, when you know it is off: sign in there and *Work as primary*, or `sudo ./ha.sh promote --force` |
+| Email *changes made on the old primary only* | §25.3: look at `backups/ha-own-changes-*.csv` on that server and enter again what is missing |
+| Email *old primary has changes of its own* | They could not be saved, e.g. the disk is full. Repair that, then *Save them and copy the primary* on the settings page |
 | A policy is applied but has no effect, badge *waits* (3.62.0) | It is made for another firewall type than the host uses. Duplicate it for the host's type, or change the host's *Firewall type* (§10.3c) |
 | *Switch to nftables / ufw* is refused (3.62.0) | The red line says why: the program is not installed (`apt install ufw`), the agent is older than 1.24.0, or the Docker guard is on (not possible with ufw) |
 | Red box *Another firewall on this host also drops incoming traffic*, event `fw_conflict` (3.62.0) | The host has a second firewall: firewalld (`systemctl disable --now firewalld`), its own `/etc/nftables.conf`, or ufw (`ufw disable`). Switch it off, or allow the same traffic there |
@@ -1648,7 +1667,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 ```bash
 cd /e/NewDocuments20261019/GitProjects/baaknet
 tar -xzf ~/Downloads/baaknet-<version>.tar.gz --strip-components=1 -C .
-git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh backup.sh restore.sh agent/install-agent.sh agent/uninstall.sh agent/nirbaak-agent.py
+git update-index --chmod=+x install.sh uninstall.sh reconfigure.sh baaknet-admin.sh backup.sh restore.sh ha.sh agent/install-agent.sh agent/uninstall.sh agent/nirbaak-agent.py
 git add -A && git commit -m "v<version>" && git push
 ```
 `.gitattributes` keeps LF line endings, so the scripts run on Linux. Keep `git config --global core.autocrlf false`.
@@ -2419,3 +2438,82 @@ git add ../portal/app/static/app/windows && git commit -m "Windows app 1.0.1"
 | App does not update | App menu → *App update…* shows the last result. The portal must be 3.46.0+ and serve a higher version (`curl -s https://<portal>/api/app/version?platform=windows`) |
 | Blank window / *page engine could not start* | Install or repair the *Microsoft Edge WebView2 Runtime* (<https://go.microsoft.com/fwlink/p/?LinkId=2124703>); Windows 11 has it built in |
 | More details | `%APPDATA%\BaakSHOILI\app.log`; reset the app: quit it, delete `%APPDATA%\BaakSHOILI` and `%LOCALAPPDATA%\BaakSHOILI` |
+
+---
+
+## 25. High availability: a second server (3.63.0, agent 1.25.0)
+
+A second portal server on another IP address or domain keeps a live copy of the first one: users, roles, policies, hosts, tasks, numbers, settings, files, and the agents' keys. When the first server fails, the second takes over by itself; agents move to it without re-enrolling. The two servers can change roles at any time. Everything is under *Administration → Settings → High availability* (superadmin) and in `ha.sh`.
+
+### 25.1 What you need
+
+- Two Linux servers with the **same release** and the same MariaDB version (`install.sh` pins it in `.env` as `BAAKNET_DB_IMAGE`). They need not be in the same place.
+- **HTTPS on both.** A self-signed certificate is fine: the servers and the agents pin it.
+- Each server reaches the other one's portal address (same port the browser uses, nothing extra). The database port is never opened: the copy travels inside HTTPS.
+- Agents must reach both addresses. Agent **1.25.0** keeps both open in its own firewall rules; a company firewall in between is yours to open.
+- For the automatic takeover: at least **3 online hosts** with agent 1.25.0. With fewer, a person presses the button.
+
+### 25.2 Set it up
+
+```bash
+# 1. first server: upgrade it to this release
+sudo ./install.sh
+# 2. second server: normal new install of the same release, with its own address
+sudo ./install.sh
+# 3. first server, browser: Settings -> High availability: enter https://second-server:port, "Make join code"
+# 4. second server, in /opt/baaknet: paste the code when it asks
+cd /opt/baaknet && sudo ./ha.sh join
+```
+
+`join` **replaces everything stored in the second server's portal** (after you type `replace`; its old database is saved to `/var/backups/baaknet/before-ha-join-<time>.sql.gz` first). It also takes over the shared `.env` settings of the first server: portal secret, superadmins, Google login, SMTP, modules, break-glass admin. Address, port, certificate and database passwords stay its own. A code works once and for 30 minutes.
+
+If it says that both servers need the same MariaDB version, run on the second server the command it names, for example `sudo ./ha.sh db-version 11.8`, then `join` again.
+
+**Google login**: add `https://second-server:port/auth/google/callback` to the redirect URIs of the same Google client.
+
+### 25.3 Daily use
+
+- People use the **primary's** address. The standby shows a page with a link to the primary, for every address of the portal.
+- The settings page shows whether the live copy is *in step*, how many agents can confirm a failure, and what happened.
+- **Change roles**: *Make … the primary* on the settings page, or `sudo ./ha.sh switch` on either server. It takes a few seconds and loses nothing. Open terminal sessions end and people sign in at the other address.
+- **Primary broken and no automatic takeover** (switched off, fewer than 3 agents, or the agents do not confirm it): open the standby's address, *The primary is broken? Superadmins can sign in here*, then *Promote*. Or on the server: `sudo ./ha.sh promote`.
+- **The old primary comes back**: it asks the other server first and becomes the standby by itself. If it was cut off while it was still working, it may hold changes that never reached the other server. It then saves its database and a list of the differences to its `backups/ha-own-changes-<time>.sql.gz` / `.csv`, emails you, and takes a fresh copy. Those changes are not in the portal: look at the list and enter again what is missing. Passwords and keys are left out of the list.
+- **Upgrade both servers**: the **primary first**, then the standby (`sudo ./install.sh` on each). The installer holds the automatic takeover for 20 minutes. Between the two runs the standby is on the older release: do not switch roles then.
+- **Backups**: keep `backup.sh` running on the primary. A second server is not a backup: a deletion reaches it within milliseconds. Restores run on the primary, `restore.sh` refuses on the standby.
+- **Reboot of the primary for maintenance**: `sudo ./ha.sh switch` first, or `sudo ./ha.sh pause 20`.
+
+### 25.4 How it works
+
+- **One server writes.** The standby's MariaDB follows the primary's change log (GTID replication, row format). With semi-synchronous replication the primary confirms a change only after the standby has it, so a takeover does not lose what a person saw as saved. When the standby is away, the primary waits 2 seconds once and then goes on alone (the page shows it); such changes exist only on the primary until the standby is back.
+- **`ha` container** (portal image, `app/ha/service.py`): the link between the servers, the role of this server, and the tunnel for the database, a WebSocket through nginx `/ha/link/`. Every call needs the pair's key; the join code pins the certificate.
+- **The standby works nowhere else**: portal requests get the standby page, the worker sleeps, emails are sent by the primary only. Agents that call the standby are passed on to the primary.
+- **Automatic takeover.** With each sync an agent says how long ago it last got a good answer. The standby takes over when it cannot reach the primary, or the primary's portal or database does not work, for `2 × W + 15` seconds and **more than half of the agents** say the same. W is 60 seconds, or 4 polls when the poll interval is longer than 15 s: with the defaults a takeover starts after 135 seconds, and agents follow within one poll.
+- **Never two primaries.** A primary that loses the standby *and* more than half of the agents for W seconds closes its database for changes before the other one can have its majority. A primary that starts again is closed until the other server, or the agents, say that nobody took over. Each takeover raises a number (*takeover number*); a server that sees a higher one than its own becomes the standby.
+- **Files**: portal backups and session logs are copied to the standby every minute. Certificates are not: each server has its own.
+- **Agents** (1.25.0) get both addresses and certificates in every sync, allow both in `BR_BASE_TOP_IN` / `BR_BASE_TOP_OUT` / the Docker guard (nftables and ufw hosts too), and try the other server when one does not connect within 5 seconds or answers 500, 502, 503 or 504. Older agents move only when the connection itself fails and may block the second address with their own default DROP: let them upgrade before you rely on the takeover.
+
+### 25.5 Commands and logs
+
+```bash
+cd /opt/baaknet
+sudo ./ha.sh status                  # role, live copy, last events (also: status --json)
+sudo ./ha.sh switch                  # swap the roles
+sudo ./ha.sh promote [--force]       # standby takes over; --force also when the last changes may be missing
+sudo ./ha.sh recopy                  # copy the primary's database to the standby again
+sudo ./ha.sh sync-env                # on the standby: take the shared .env settings again
+sudo ./ha.sh pause 20                # no automatic takeover for 20 minutes
+sudo ./ha.sh leave                   # on the standby: independent portal with the data it has
+sudo docker compose logs -f ha       # link, copy, takeovers
+sudo docker compose exec db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SHOW ALL SLAVES STATUS\G"'   # on the standby
+```
+
+What happened is also in *Administration → Audit log* (module `ha`), and people with *alerts.receive* get an email for a takeover, a lost standby, and a primary that waits.
+
+**Remove the second server**: *Remove the second server* on the primary. The standby keeps its data and does nothing; `sudo ./ha.sh leave` there makes it an independent portal, or uninstall it. Never let both work with the same data: agents know both addresses until they have synced once.
+
+### 25.6 Limits
+
+- The Android and Windows apps know one address. After a takeover, open the second address in the app settings, or let both servers share a DNS name that you move.
+- Emails, links in emails and the Google login use the address of the server that is primary at that time.
+- MariaDB stays on its pinned version. To move to a new major version: *Remove the second server*, set `BAAKNET_DB_IMAGE` on the primary, run `install.sh`, and join the second server again (`db-version` first).
+- Change of a server's own address (`reconfigure.sh`): do it while the servers see each other, then the other one learns the new address by itself.

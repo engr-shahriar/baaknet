@@ -23,6 +23,7 @@ from .config import config
 from .core import (MAIL_MODULES, SETTING_DEFAULTS, alert_recipients, audit, get_setting, queue_email, set_setting, smtp_send,
                    smtp_target)
 from .db import SessionLocal, get_db
+from .ha.portal import page_ctx as ha_page_ctx
 from .models import EmailOutbox, Host, Role, User, UserGroup
 from .rbac import MODULES, module_enabled
 from .web import client_ip, flash, form_data, render, require
@@ -112,6 +113,8 @@ PAGES = [
         ("sys_alert_disk", "Alert when the root storage reaches (%, 0 = off)", "number"),
         ("sys_alert_repeat_minutes", "Repeat the alert while it lasts every (minutes, 0 = only once)", "number"),
     ]),
+    Page("ha", "server", "High availability", "hdd-network", "A second server that keeps a live copy of this one and takes over when it fails.",
+         blocks=["ha"], words="secondary standby failover replica replication cluster promote switch roles backup server"),   # 3.63.0: ha/portal.py
     # ---- modules
     Page("songjom/alerts", "modules", "Alerts & emails", "envelope-exclamation", "Which firewall events are emailed, and the email's subject and text.", [
         ("notify_on_apply", "Email when profiles are applied / fail to apply", "bool"),
@@ -616,7 +619,7 @@ def settings_page(slug: str, request: Request, user: User = Depends(require("set
         return back(URL)
     return render(request, "settings/page.html", {
         **_ctx(page), "values": _values(db, page.fields), "roles": db.scalars(select(Role).order_by(Role.name)).all(),
-        **_block_ctx(db, page)})
+        **_block_ctx(db, page), **(ha_page_ctx(user) if "ha" in page.blocks else {})})
 
 
 @router.post(URL + "/{slug:path}")

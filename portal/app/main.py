@@ -1,6 +1,7 @@
 """ilmGRID - application entry point. Modules plug in via routers + NAV entries."""
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
@@ -8,11 +9,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import app_api, auth, backup_routes, branding_routes, core_routes, settings_routes, twofa
+from . import app_api, auth, backup_routes, branding_routes, core_routes, ha, settings_routes, twofa
 from .config import config
 from .db import SessionLocal, engine
+from .ha import portal as ha_portal
 from .migrate import migrate
 from .rbac import seed_roles
 from .web import NAV, NAV_PERM_HOOKS, LoginRequired, PermissionDenied, render
@@ -28,6 +31,7 @@ app.mount("/static", StaticFiles(directory=__file__.rsplit("/", 1)[0] + "/static
 app.include_router(auth.router)
 app.include_router(core_routes.router)
 app.include_router(branding_routes.router)   # 3.61.0: before settings_routes, which answers every other /admin/settings/...
+app.include_router(ha_portal.router)         # 3.63.0: /ha and the actions of Settings -> High availability (also before settings_routes)
 app.include_router(settings_routes.router)   # 3.51.0: Administration -> Settings, one page per topic
 app.include_router(backup_routes.router)
 app.include_router(app_api.router)  # Android app: device token + notifications for push (3.6.0)
@@ -175,8 +179,21 @@ def _initial_switches() -> None:
             config.forget_switches()
 
 
+app.add_middleware(ha_portal.HaGate)   # 3.63.0: outermost: a standby answers only its own page and the agents
+
+
 @app.on_event("startup")
-def startup() -> None:
+async def startup() -> None:
+    if ha.active():
+        await run_in_threadpool(start_working)
+        ha_portal.started()
+    else:   # 3.63.0: a standby must not touch its database; watch() does this after a takeover
+        log.info("%s %s started as standby", config.app_name, config.version)
+    app.state.ha_watch = asyncio.create_task(ha_portal.watch(start_working))
+
+
+def start_working() -> None:
+    """What a portal does before it answers people: at start, or on a standby when it takes over."""
     migrate()
     with SessionLocal() as db:
         seed_roles(db)

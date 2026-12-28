@@ -1,0 +1,76 @@
+{# 3.63.0: Settings -> High availability. ha = what the ha container says (service.py Node.info), join_code = shown to the superadmin who made it #}
+{% macro badge(kind, text) %}<span class="badge text-bg-{{ kind }}">{{ text }}</span>{% endmacro %}
+{% macro act(action, label, icon, cls='btn-outline-secondary', sure='', ask='') %}
+<form method="post" action="/admin/settings/ha/{{ action }}" class="d-flex flex-wrap align-items-center gap-2 mb-2">{{ csrf_field() }}
+  <button class="btn btn-sm {{ cls }}"><i class="bi bi-{{ icon }}"></i> {{ label }}</button>
+  {% if sure %}<div class="form-check mb-0 small"><input class="form-check-input" type="checkbox" name="sure" value="yes" id="sure-{{ action }}" required><label class="form-check-label" for="sure-{{ action }}">{{ sure }}</label></div>{% endif %}
+</form>{% endmacro %}
+{% if ha.error %}
+<div class="alert alert-warning">{{ ha.error }}<br>This portal itself is not affected. After an upgrade run <code>sudo ./install.sh</code> once: it creates the <code>ha</code> container.</div>
+{% elif not ha.paired %}
+<div class="card mb-3"><div class="card-header"><i class="bi bi-hdd-network"></i> Add a second server</div><div class="card-body small">
+  <p>The second server keeps a live copy of everything in this portal: users, roles, policies, hosts, tasks, numbers, settings and files. When this server fails, the second one takes over and the agents and people use it. The two can change roles at any time.</p>
+  {% if not user.is_superadmin %}<div class="text-warning-emphasis">Only a superadmin can add a second server.</div>
+  {% elif not ha.https %}<div class="alert alert-warning py-2 mb-0">High availability needs HTTPS. This portal runs with <code>BAAKNET_TLS_MODE=http</code>.</div>
+  {% elif not ha.db.ok or not ha.db.binlog %}<div class="alert alert-warning py-2 mb-0">The database is not ready for a live copy yet. Run <code>sudo ./install.sh</code> of this release once on this server.</div>
+  {% else %}
+  <ol class="mb-3">
+    <li>Install the same release ({{ ha.version }}) on the other server with <code>sudo ./install.sh</code>. It can have another IP address, domain and port. Both servers must reach each other's portal address.</li>
+    <li>Enter its address here and make a join code.
+      <form method="post" action="/admin/settings/ha/code" class="row g-2 my-1">{{ csrf_field() }}
+        <div class="col-md-8"><input class="form-control form-control-sm" name="url" required placeholder="https://second-server.example.com:8443" value="{{ ha.code_url or '' }}" aria-label="Address of the second server"></div>
+        <div class="col-auto"><button class="btn btn-baak btn-sm"><i class="bi bi-key"></i> Make join code</button></div>
+      </form></li>
+    <li>Run on the second server, in the release folder, and paste the code when it asks: <code>sudo ./ha.sh join</code><br>
+      <span class="text-danger-emphasis">Everything stored in the second server's portal is replaced by the copy.</span> (It saves a dump of its old database first.)</li>
+  </ol>
+  {% if join_code %}<label class="form-label mb-1" for="haCode">Join code for {{ ha.code_url }}, valid until {{ ha.code_until|ts }}, works once:</label>
+  <div class="input-group input-group-sm"><textarea class="form-control font-monospace" id="haCode" rows="3" readonly onclick="this.select()">{{ join_code }}</textarea>
+    <button class="btn btn-outline-secondary" type="button" onclick="var t=document.getElementById('haCode');t.select();(navigator.clipboard?navigator.clipboard.writeText(t.value):document.execCommand('copy'))"><i class="bi bi-clipboard"></i> Copy</button></div>
+  <div class="text-secondary mt-1">Treat it like a password: who has it can copy this whole portal.</div>{% endif %}
+  {% endif %}
+</div></div>
+{% else %}
+{% set ps = ha.peer_status %}{% set prim = ha.role == 'primary' %}{% set step = ps.in_step and ha.link %}
+<div class="card mb-3" id="haState"><div class="card-header d-flex flex-wrap gap-2 align-items-center"><i class="bi bi-hdd-network"></i> Two servers
+  {% if step %}{{ badge('success', 'live copy in step') }}{% elif ha.link %}{{ badge('warning', ps.busy or 'live copy not in step') }}{% else %}{{ badge('danger', 'second server not reachable') }}{% endif %}
+  <a class="ms-auto small" href="/admin/settings/ha"><i class="bi bi-arrow-clockwise"></i> Refresh</a></div>
+<div class="card-body small">
+  <div class="table-responsive"><table class="table table-sm align-middle mb-2">
+    <thead><tr><th></th><th>This server</th><th>Second server</th></tr></thead><tbody>
+    <tr><td class="text-secondary">Address</td><td>{{ ha.url }}</td><td><a href="{{ ha.peer.url }}" target="_blank" rel="noopener">{{ ha.peer.url }}</a></td></tr>
+    <tr><td class="text-secondary">Role</td><td>{{ badge('primary', 'primary') }} since {{ ha.since|ts }}</td><td>{% if ha.link %}{{ badge('secondary', ps.role or '?') }}{% else %}no contact{% if ha.link_age is not none %} for {{ ha.link_age }} s{% endif %}{% endif %}</td></tr>
+    <tr><td class="text-secondary">Portal</td><td>{{ ha.version }}</td><td>{{ ps.version or ha.peer.version }}{% if ha.link %} {{ badge('success', 'works') if ps.portal_ok else badge('danger', 'does not answer') }}{% endif %}</td></tr>
+    <tr><td class="text-secondary">Database</td><td>{{ ha.db.version }}{% if ha.db.semisync %} <span class="text-secondary">each change is confirmed by the second server</span>{% elif ha.link %} {{ badge('warning', 'changes are not confirmed right now') }}{% endif %}</td><td>{{ ps.db_version or '-' }}</td></tr>
+    </tbody></table></div>
+  {% if not ha.link %}<div class="alert alert-danger py-2">The second server does not answer: {{ ha.out_error or 'no contact' }}. Changes stay on this server until it is back, then it catches up by itself.</div>
+  {% elif ps.reach == false %}<div class="alert alert-warning py-2">This server reaches the second one, but not the other way round. The live copy needs the second server to reach {{ ha.url }}.</div>{% endif %}
+  {% if ps.diverged %}<div class="alert alert-danger py-2">The other server was primary and holds changes that never arrived here, so its live copy is stopped. Press the button: it saves its own database and a list of the differences (Backups folder: <code>ha-own-changes-*.sql.gz</code> and <code>.csv</code>), then takes a fresh copy from this server.
+    {% if user.is_superadmin %}<div class="mt-2">{{ act('recopy', 'Save them and copy the primary', 'arrow-repeat', 'btn-danger', 'Yes, replace the database of the second server') }}</div>{% endif %}</div>{% endif %}
+  {% if ha.env_same == false %}<div class="alert alert-warning py-2">Some settings in <code>.env</code> (portal secret, Google, SMTP, modules) differ between the two servers. Run on the second server: <code>sudo ./ha.sh sync-env</code></div>{% endif %}
+  {% if ha.peer.version and ps.version and ps.version != ha.version %}<div class="alert alert-warning py-2">The two servers run different releases. Upgrade the primary first, then the second server.</div>{% endif %}
+  <div>Agents that can confirm a failure: <b>{{ ha.voters }}</b> online with IlmAgent 1.25.0 or newer{% if ha.voters < ha.min_voters %} {{ badge('warning', 'automatic takeover needs ' ~ ha.min_voters) }}{% endif %}</div>
+</div></div>
+{% if user.is_superadmin %}
+<div class="card mb-3"><div class="card-header"><i class="bi bi-shield-check"></i> Automatic takeover</div><div class="card-body small">
+  <p>{% if ha.auto %}{{ badge('success', 'on') }} The second server takes over when it cannot reach this server for {{ ha.takeover_after }} seconds and more than half of the agents say the same. When this server is cut off from the second server and from most agents, it stops accepting changes, so the two never work at the same time.
+  {% else %}{{ badge('secondary', 'off') }} When this server fails, a superadmin opens {{ ha.peer.url }}, signs in and presses Promote.{% endif %}</p>
+  <form method="post" action="/admin/settings/ha/auto">{{ csrf_field() }}<input type="hidden" name="on" value="{{ 'no' if ha.auto else 'yes' }}">
+    <button class="btn btn-sm btn-outline-secondary">{{ 'Switch automatic takeover off' if ha.auto else 'Switch automatic takeover on' }}</button></form>
+</div></div>
+<div class="card mb-3"><div class="card-header"><i class="bi bi-arrow-left-right"></i> Change roles</div><div class="card-body small">
+  <p>The second server becomes the primary and this one the standby. It takes a few seconds and loses nothing; running terminal sessions end, people sign in at the other address, agents move by themselves.</p>
+  {{ act('switch', 'Make ' ~ ha.peer.url ~ ' the primary', 'arrow-left-right', 'btn-baak', 'Yes, switch now') }}
+</div></div>
+<div class="card mb-3"><div class="card-header"><i class="bi bi-tools"></i> Repair or remove</div><div class="card-body small">
+  {% if not ps.diverged %}<p class="mb-1">Copy everything to the second server again (it is not a full standby until that is finished):</p>
+  {{ act('recopy', 'Copy again', 'arrow-repeat', 'btn-outline-secondary', 'Yes, replace the database of the second server') }}{% endif %}
+  <p class="mb-1 mt-3">Go on with this server alone. The agents forget the second address.</p>
+  {{ act('unpair', 'Remove the second server', 'x-circle', 'btn-outline-danger', 'Yes, remove it') }}
+</div></div>
+{% endif %}
+{% endif %}
+{% if not ha.error and ha.log %}
+<div class="card mb-3"><div class="card-header"><i class="bi bi-clock-history"></i> What happened</div><div class="table-responsive"><table class="table table-sm small mb-0">
+  {% for e in ha.log %}<tr><td class="text-nowrap text-secondary">{{ e.at|ts }}</td><td>{{ e.text }}</td><td class="text-secondary">{{ '' if e.who == 'ha' else e.who }}</td></tr>{% endfor %}</table></div></div>
+{% endif %}

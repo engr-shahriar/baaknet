@@ -7,6 +7,7 @@ import time
 
 from sqlalchemy import select
 
+from . import ha
 from .core import get_int, process_outbox, queue_alert
 from .config import config
 from .db import SessionLocal
@@ -167,10 +168,20 @@ def _gb(n) -> str:
 
 
 def main() -> None:
-    migrate()
+    ready = False
     log.info("worker started")
     while True:
+        if not ha.active():   # 3.63.0: the other server does this work
+            if ready:
+                log.info("standby: background jobs are off")
+            ready = False
+            time.sleep(5)
+            continue
         try:
+            if not ready:
+                migrate()
+                ready = True
+                log.info("background jobs are on")
             with SessionLocal() as db:
                 if "ruddho" in config.modules:
                     check_offline(db)

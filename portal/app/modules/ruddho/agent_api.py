@@ -21,9 +21,11 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ... import ha
 from ...config import config
 from ...core import get_bool, get_int, get_setting, new_names, queue_alert, queue_email
 from ...db import get_db
+from ...ha.portal import note_contact
 import datetime as dt
 
 from ...models import GeoList, Host, HostCommand, HostEvent, utcnow
@@ -281,8 +283,12 @@ def portal_info() -> dict:
                 pems.append(fh.read().strip())
     except OSError:
         pass
+    peer = (ha.state().get("peer") or {}) if ha.paired() else {}   # 3.63.0: the second server
+    if peer.get("url"):
+        out["urls"] = list(dict.fromkeys(urls + [peer["url"].rstrip("/")]))
+        pems.append(peer.get("ca") or "")
     pems = [p for p in dict.fromkeys(pems) if p]
-    if pems and pems[0]:
+    if pems:
         out["ca"] = "\n".join(pems)
     return out
 
@@ -300,6 +306,7 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         host.applied_revision = int(data.get("revision", host.applied_revision))
     except (TypeError, ValueError):
         pass
+    note_contact(host.agent_id, data.get("ha") or {}, host.agent_version)   # 3.63.0
     if isinstance(data.get("status"), dict):
         host.last_status_json = json.dumps(data["status"])[:60000]
     if isinstance(data.get("ruleset"), str):
@@ -377,6 +384,8 @@ async def sync(request: Request, db: Session = Depends(get_db)):
         resp["desired"] = held_desired(host) or build_desired(host)
     if version_tuple(host.agent_version or "0") >= PORTAL_MOVE_MIN:
         resp["portal"] = portal_info()
+    if ha.paired():
+        resp["ha"] = {"term": int(ha.state().get("term") or 0)}
     if agent_supports_geo(host):
         geo = {cc: digest for cc, digest in geoip.host_geo(db, host).items() if digest}
         if geo:
