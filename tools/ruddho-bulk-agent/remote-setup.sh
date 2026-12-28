@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # IlmAIS Fortify bulk installer - the part that runs ON each target host (as root, through sudo).
 # Uploaded with the agent files by baak-bulk-agent.py into a private temp folder and run as:
+#   sudo bash remote-setup.sh fwread   <dir>                      (3.65.0: copy the existing firewall rules, changes nothing)
 #   sudo bash remote-setup.sh prepare  <dir> <agent_url> <open_route 0|1>
 #   sudo bash remote-setup.sh enroll   <dir> <agent_url>          (host enrolls itself: needs host -> portal)
 #   sudo bash remote-setup.sh conf     <dir>                      (workstation enrolled: install agent.conf)
@@ -58,6 +59,32 @@ PY
 }
 
 case "$PHASE" in
+fwread)
+  # The firewall as it is before the agent: read only, for the policy CSV (fwexport.py). Needs neither python3 nor systemd.
+  # firewalld / ufw / fail2ban rules are in these listings too, as they put them into iptables or nftables.
+  out="$DIR/fw"; mkdir -p "$out"
+  if command -v iptables-save >/dev/null; then
+    iptables-save -t filter > "$out/save" 2>/dev/null
+    # both kinds at once: the default program writes nftables, older programs still use the legacy tables
+    case "$(iptables --version 2>/dev/null)" in *nf_tables*)
+      if command -v iptables-legacy-save >/dev/null && grep -qx filter /proc/net/ip_tables_names 2>/dev/null; then
+        iptables-legacy-save -t filter 2>/dev/null | grep -q '^-A' && iptables-legacy-save -t filter > "$out/legacy" 2>/dev/null
+      fi ;;
+    esac
+  fi
+  if command -v nft >/dev/null; then
+    if nft list tables 2>/dev/null | grep -qE '^table (ip|inet) '; then
+      nft -j list ruleset > "$out/nft" 2>/dev/null \
+        || { rm -f "$out/nft"; nft list tables | grep -qvE '^table ip6? (filter|nat|mangle|raw|security)$' \
+             && echo "ATTENTION: nft on this host cannot list its rules as JSON; its own nftables tables were not read" >> "$out/info"; }
+    fi
+  fi
+  if command -v ufw >/dev/null && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then echo "ufw was active" >> "$out/info"; fi
+  systemctl is-active --quiet firewalld 2>/dev/null && echo "firewalld was active" >> "$out/info"
+  [ -s "$out/save" ] || [ -s "$out/nft" ] || echo "no iptables or nftables rules found" >> "$out/info"
+  chmod 755 "$out"; chmod 644 "$out"/* 2>/dev/null   # $DIR itself is closed to everyone but the SSH user
+  echo "@@OK fwread"
+  ;;
 prepare)
   AGENT_URL="${3:-}"; OPEN_ROUTE="${4:-0}"
   echo "@@HOSTNAME $(hostname -f 2>/dev/null || hostname)"

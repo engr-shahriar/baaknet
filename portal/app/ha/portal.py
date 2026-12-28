@@ -4,7 +4,7 @@
                 (/ha), agents get their answer from the working server through this one, or 503 "standby" when that is not
                 possible (they then try the other address and keep their rules).
   /ha           status page of a standby, with sign-in for superadmins and the Promote button
-  Settings      POST /admin/settings/ha/<action> (superadmin); the page itself is a block of settings_routes.PAGES
+  Settings      POST /admin/settings/ha/<action> (permission settings.ha); the page itself is a block of settings_routes.PAGES
   watch()       background task: tells the ha container which agents called, and starts the normal portal after a takeover
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ MAX_BODY = 100 * 1024 ** 2
 _ready = False              # the start-up work of a working portal is done in this process
 _contacts: dict[str, dict] = {}
 _codes: dict[str, dict] = {}
-_join_codes: dict[int, tuple[str, float]] = {}   # superadmin id -> (code, until): shown on the page, kept out of the cookie
+_join_codes: dict[int, tuple[str, float]] = {}   # user id -> (code, until): shown on the page, kept out of the cookie
 _limit = LoginLimiter(limit=8)
 
 
@@ -271,17 +271,15 @@ def page_ctx(user: User) -> dict:
     if info.get("code_until"):
         info["code_until"] = dt.datetime.fromtimestamp(info["code_until"], dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     code, until = _join_codes.get(user.id, ("", 0))
-    return {"ha": info, "join_code": code if user.is_superadmin and info.get("code_until") and time.time() < until else ""}
+    return {"ha": info, "join_code": code if info.get("code_until") and time.time() < until else ""}
 
 
 ACTIONS = {"code": "ha.join_code", "switch": "ha.switch", "auto": "ha.auto", "recopy": "ha.recopy", "unpair": "ha.unpair"}
 
 
 @router.post("/admin/settings/ha/{action}")
-async def settings_action(action: str, request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def settings_action(action: str, request: Request, user: User = Depends(require("settings.ha")), db: Session = Depends(get_db)):
     data = await form_data(request)
-    if not user.is_superadmin:
-        raise PermissionDenied("Only a superadmin can change high availability.")
     if action not in ACTIONS:
         return RedirectResponse("/admin/settings/ha", 303)
     who = user.email

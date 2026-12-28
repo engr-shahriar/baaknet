@@ -2,6 +2,7 @@
 
 PAGES is the whole structure: groups, pages and sub-pages, the setting fields on each and the extra blocks (templates
 settings/_<block>.html). To add a setting: put its default in core.SETTING_DEFAULTS and one field line on a page here.
+Every page has its own permission (3.64.0): a new page also needs a line in rbac.SETTINGS_PERMS.
 Saving a page touches only the fields that page posted, so nothing on other pages (or added by an upgrade after the
 page was opened) can change by accident. The old address /admin/settings is the overview.
 """
@@ -25,8 +26,8 @@ from .core import (MAIL_MODULES, SETTING_DEFAULTS, alert_recipients, audit, get_
 from .db import SessionLocal, get_db
 from .ha.portal import page_ctx as ha_page_ctx
 from .models import EmailOutbox, Host, Role, User, UserGroup
-from .rbac import MODULES, module_enabled
-from .web import client_ip, flash, form_data, render, require
+from .rbac import MODULES, SETTINGS_PERMS, module_enabled, user_permissions
+from .web import PermissionDenied, client_ip, current_user, flash, form_data, render, require
 
 router = APIRouter()
 URL = "/admin/settings"
@@ -51,6 +52,10 @@ class Page:
     links: list = field(default_factory=list)     # (url, label, permission): related pages elsewhere
     words: str = ""              # more words the search box finds it by
 
+    @property
+    def perm(self) -> str:
+        return SETTINGS_PERMS[self.slug][0]
+
 
 def _mail(m: str) -> list:
     """3.24.3: From address and subject prefix of one module's emails."""
@@ -65,7 +70,7 @@ PAGES = [
     # ---- common
     Page("general", "common", "General", "sliders", "Time zone of pages and emails.", [
         ("email_timezone", "Time zone for portal pages and emails (e.g. Asia/Dhaka = UTC+6, UTC)", "text"),
-    ], links=[("/admin/settings/modules", "Switch modules on or off", ""), ("/admin/settings/hosts", "One host list for IlmAIS Fortify and IlmAIS AccessHub", "")]),
+    ], links=[("/admin/settings/modules", "Switch modules on or off", "settings.modules"), ("/admin/settings/hosts", "One host list for IlmAIS Fortify and IlmAIS AccessHub", "settings.hosts")]),
     Page("branding", "common", "Branding", "palette", "Names, login page texts, links, logos and favicon of this portal. Locked until the "
          "product owner's code is entered.", words="logo favicon title heading tagline footer rename module agent white label unlock"),   # branding_routes.py
     Page("modules", "common", "Modules on / off", "grid-3x3-gap", "Switch whole modules and the WinBox gateway on or off.",
@@ -106,7 +111,7 @@ PAGES = [
         ("auto_backup_hours", "Automatic backup to /opt/baaknet/backups every (hours, 0 = off)", "number"),
         ("auto_backup_keep", "Keep this many automatic backups", "number"),
     ], links=[("/admin/backup", "Backup & restore", "backup.manage"),
-              ("/admin/settings/storage", "Other backup files: Storage & retention", "")]),
+              ("/admin/settings/storage", "Other backup files: Storage & retention", "settings.storage")]),
     Page("monitor", "server", "Server monitor", "cpu", "Alerts for CPU, memory and storage of this server.", [
         ("sys_alert_cpu", "Alert when CPU use (1-minute average) reaches (%, 0 = off)", "number"),
         ("sys_alert_mem", "Alert when memory use reaches (%, 0 = off)", "number"),
@@ -125,7 +130,7 @@ PAGES = [
         ("email_subject_template", "Email subject", "template"),
         ("email_body_template", "Email body", "textarea"),
     ], blocks=["template_help"], modules=("ruddho",), parent="ruddho",
-        links=[("/admin/settings/alerts", "Who gets alerts", "")], words="template placeholders"),
+        links=[("/admin/settings/alerts", "Who gets alerts", "settings.alerts")], words="template placeholders"),
     Page("songjom/agents", "modules", "Agents", "hdd-network", "Polling, auto-restore, offline detection and self-upgrade of the agents.", [
         ("agent_poll_seconds", "Agent poll interval (seconds)", "number"),
         ("offline_minutes", "Mark host offline after no contact for (minutes)", "number"),
@@ -147,7 +152,7 @@ PAGES = [
         ("sutra_log_default", "Tick \"keep a session log\" by default for new SSH sessions", "bool"),
         ("sutra_log_force", "Always log SSH sessions (users cannot switch the log off)", "bool"),
         *_mail("sutra"),
-    ], modules=("sutra",), parent="sutra", links=[("/admin/settings/storage#cat-session_logs", "How long session logs are kept", "")]),
+    ], modules=("sutra",), parent="sutra", links=[("/admin/settings/storage#cat-session_logs", "How long session logs are kept", "settings.storage")]),
     Page("hosts", "modules", "Shared host list", "pc-display", "One host list for IlmAIS Fortify and IlmAIS AccessHub, matched by IP address.", [
         ("host_sync", "One host list for both modules, matched by IP address (groups, policies and access stay separate per module)",
          "choice:off=Off: each module has its own host list|names=Same IP = same name: a rename in one module follows in the other|full=Same names, and a host added in one module is added to the other"),
@@ -158,6 +163,7 @@ PAGES = [
          links=[("/shutro/settings", "Emails per event, cc / bcc, schedules", "shutro.settings")]),
 ]
 BY_SLUG = {p.slug: p for p in PAGES}
+assert {s: m for s, (_, _, m) in SETTINGS_PERMS.items()} == {p.slug: tuple(p.modules) for p in PAGES}, "rbac.SETTINGS_PERMS and PAGES differ"
 # bookmarks and links from before 3.51.0: /admin/settings#<anchor>
 OLD_ANCHORS = {"modules": "modules", "certificate": "certificate", "notifyRules": "alerts#notifyRules", "sendMessage": "message",
                "globalBaseline": "songjom/policies#globalBaseline"}
@@ -167,11 +173,38 @@ def visible(p: Page) -> bool:
     return all(module_enabled(m) for m in p.modules)
 
 
-def menu() -> list[dict]:
+def allowed(user: User) -> list[Page]:
+    """The settings pages this user may open (3.64.0: one permission per page)."""
+    perms = user_permissions(user)
+    return [p for p in PAGES if visible(p) and p.perm in perms]
+
+
+def nav_perm(user: User) -> set[str]:
+    return {"settings.any"} if allowed(user) else set()
+
+
+def _open(user: User, slug: str) -> Page | None:
+    """The page at this address; None = no such page or its module is off, PermissionDenied = not for this user."""
+    page = BY_SLUG.get(slug.strip("/"))
+    if page is None or not visible(page):
+        return None
+    if page.perm not in user_permissions(user):
+        raise PermissionDenied(f"Missing permission: {page.perm}")
+    return page
+
+
+def _any_page(user: User = Depends(current_user)) -> User:
+    if not allowed(user):
+        raise PermissionDenied("Missing permission: none of the settings pages is open to your roles")
+    return user
+
+
+def menu(user: User) -> list[dict]:
     """Groups for the left menu and the overview: [{title, sub, pages, parents: [(module title, icon, pages)]}]"""
+    mine = allowed(user)
     out = []
     for key, title, sub in GROUPS:
-        pages = [p for p in PAGES if p.group == key and visible(p)]
+        pages = [p for p in mine if p.group == key]
         heads = list(dict.fromkeys(p.parent for p in pages))
         if pages:
             out.append({"key": key, "title": title, "sub": sub,
@@ -188,8 +221,8 @@ def _values(db: Session, fields: list) -> dict:
     return v
 
 
-def _ctx(page: Page | None) -> dict:
-    return {"menu": menu(), "page": page}
+def _ctx(page: Page | None, user: User) -> dict:
+    return {"menu": menu(user), "page": page}
 
 
 def _block_ctx(db: Session, page: Page) -> dict:
@@ -204,6 +237,7 @@ def _block_ctx(db: Session, page: Page) -> dict:
     if b & {"delivery", "mail_modules"}:
         ctx["mail_modules"] = [(k, v) for k, v in MAIL_MODULES.items() if k == "core" or module_enabled(k)]
         ctx["mail_pages"] = {"core": "email", "ruddho": "songjom/alerts", "sutra": "baakkalap", "boraddo": "boraddo", "shutro": "shutro"}
+        ctx["mail_perms"] = {k: SETTINGS_PERMS[slug][0] for k, slug in ctx["mail_pages"].items()}
         ctx["senders"] = {k: (get_setting(db, f"mail_from_{k}"), get_setting(db, f"mail_prefix_{k}")) for k in MAIL_MODULES}
     if "certificate" in b:
         ctx["tls"] = _tls_ctx()
@@ -289,17 +323,17 @@ def _saved(request: Request, db: Session, user: User, where: str, changes: list[
 
 
 @router.get(URL)
-def settings_index(request: Request, user: User = Depends(require("settings.manage"))):
-    return render(request, "settings/index.html", {**_ctx(None), "old_anchors": OLD_ANCHORS,
+def settings_index(request: Request, user: User = Depends(_any_page)):
+    return render(request, "settings/index.html", {**_ctx(None, user), "old_anchors": OLD_ANCHORS,
                                                     "storage_labels": [c.title for c in retention.categories()]
                                                     + [h[2] for h in retention.HOST_FIELDS]})
 
 
 @router.post(URL)
-async def settings_save_old(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def settings_save_old(request: Request, user: User = Depends(_any_page), db: Session = Depends(get_db)):
     """The one long form of 3.50 and older, still open in a browser during the upgrade."""
     data = await form_data(request)
-    changes = save_fields(request, db, data, [f for p in PAGES if visible(p) for f in p.fields])
+    changes = save_fields(request, db, data, [f for p in allowed(user) for f in p.fields])
     _saved(request, db, user, "", changes)
     flash(request, "Settings saved. The settings now have one page per topic.")
     return back(URL)
@@ -311,17 +345,17 @@ COMPACT_CHOICES = {"off": "Never (only with the button)", "weekly": "Every week"
 
 
 @router.get(URL + "/storage")
-def storage_page(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+def storage_page(request: Request, user: User = Depends(require("settings.storage")), db: Session = Depends(get_db)):
     ov = retention.overview(db)
     return render(request, "settings/storage.html", {
-        **_ctx(BY_SLUG["storage"]), **ov, "human": retention.human, "host_fields": retention.HOST_FIELDS,
+        **_ctx(BY_SLUG["storage"], user), **ov, "human": retention.human, "host_fields": retention.HOST_FIELDS,
         "compact_field": retention.COMPACT_FIELD, "compact_choices": COMPACT_CHOICES, "compact": get_setting(db, "db_compact"),
         "enabled": get_setting(db, "retention_enabled") == "true", "time": get_setting(db, "retention_time"),
         "history": retention.history(db), "job": retention.state(db)})
 
 
 @router.post(URL + "/storage/preview")
-async def storage_preview(request: Request, user: User = Depends(require("settings.manage"))):
+async def storage_preview(request: Request, user: User = Depends(require("settings.storage"))):
     """What a clean-up would remove with the numbers typed on the page (nothing is saved or deleted)."""
     data = await form_data(request)
 
@@ -333,7 +367,7 @@ async def storage_preview(request: Request, user: User = Depends(require("settin
 
 
 @router.post(URL + "/storage")
-async def storage_save(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def storage_save(request: Request, user: User = Depends(require("settings.storage")), db: Session = Depends(get_db)):
     data = await form_data(request)
     changes = save_fields(request, db, data, [("retention_enabled", "", "bool"),
                                               ("db_compact", "", "choice:" + "|".join(f"{k}=" for k in COMPACT_CHOICES))])
@@ -371,7 +405,7 @@ def _write_conf() -> bool:
 
 
 @router.post(URL + "/storage/run")
-async def storage_run(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def storage_run(request: Request, user: User = Depends(require("settings.storage")), db: Session = Depends(get_db)):
     """Clean up now / compact now: the worker does it (never inside a web request)."""
     data = await form_data(request)
     kind = "compact" if data.get("kind") == "compact" else "clean"
@@ -401,13 +435,10 @@ def _tls_ctx() -> dict:
 
 
 @router.post("/admin/settings/modules")
-async def settings_modules(request: Request, user: User = Depends(require("settings.manage")),
+async def settings_modules(request: Request, user: User = Depends(require("settings.modules")),
                            db: Session = Depends(get_db)):
-    """3.20.0: switch installed modules (and the WinBox gateway) on or off without the installer. Superadmins only."""
+    """3.20.0: switch installed modules (and the WinBox gateway) on or off without the installer."""
     data = await form_data(request)
-    if not user.is_superadmin:
-        flash(request, "Only a superadmin can switch modules on or off.", "danger")
-        return back("/admin/settings/modules")
     off = sorted(k for k in config.installed_modules if data.get(f"on_{k}") != "on")
     before_off = sorted(config.installed_modules - config.modules)
     set_setting(db, "modules_off", ",".join(off))
@@ -426,15 +457,12 @@ async def settings_modules(request: Request, user: User = Depends(require("setti
 
 
 @router.post("/admin/settings/certificate")
-async def settings_certificate(request: Request, user: User = Depends(require("settings.manage")),
+async def settings_certificate(request: Request, user: User = Depends(require("settings.certificate")),
                                db: Session = Depends(get_db)):
-    """3.42.0: install the portal's own TLS certificate (certificate file(s) + private key). Superadmins only."""
+    """3.42.0: install the portal's own TLS certificate (certificate file(s) + private key)."""
     from . import tls_cert
     from .web import form_with_files
     fields, files = await form_with_files(request, multi=True)
-    if not user.is_superadmin:
-        flash(request, "Only a superadmin can change the certificate.", "danger")
-        return back("/admin/settings/certificate")
     action = str(fields.get("action", "install"))
     try:
         if action == "revert":
@@ -488,7 +516,7 @@ def _id_list(data: dict, key: str) -> list[int]:
 
 
 @router.post("/admin/settings/notify-rules")
-async def notify_rule_save(request: Request, user: User = Depends(require("settings.manage")),
+async def notify_rule_save(request: Request, user: User = Depends(require("settings.alerts")),
                            db: Session = Depends(get_db)):
     from .core import parse_subject
     from .models import NotifyRule
@@ -528,7 +556,7 @@ async def notify_rule_save(request: Request, user: User = Depends(require("setti
 
 
 @router.post("/admin/settings/message")
-async def send_message(request: Request, user: User = Depends(require("settings.manage")),
+async def send_message(request: Request, user: User = Depends(require("settings.message")),
                        db: Session = Depends(get_db)):
     """Send a text to users / user groups / roles as a bell notification, an email, or both."""
     from .core import notify, subject_matches_user
@@ -569,7 +597,7 @@ async def send_message(request: Request, user: User = Depends(require("settings.
 
 
 @router.post("/admin/settings/test-email")
-async def settings_test_email(request: Request, user: User = Depends(require("settings.manage")),
+async def settings_test_email(request: Request, user: User = Depends(require("settings.email")),
                               db: Session = Depends(get_db)):
     data = await form_data(request)
     from .core import mail_from, mail_prefix
@@ -598,7 +626,7 @@ async def settings_test_email(request: Request, user: User = Depends(require("se
 
 
 @router.post("/admin/settings/retry-failed")
-async def settings_retry_failed(request: Request, user: User = Depends(require("settings.manage")),
+async def settings_retry_failed(request: Request, user: User = Depends(require("settings.email")),
                                 db: Session = Depends(get_db)):
     await form_data(request)
     rows = db.scalars(select(EmailOutbox).where(EmailOutbox.status == "failed")).all()
@@ -612,21 +640,21 @@ async def settings_retry_failed(request: Request, user: User = Depends(require("
 
 # ------------------------------------------------------------------ every other page (last: the addresses above win)
 @router.get(URL + "/{slug:path}")
-def settings_page(slug: str, request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
-    page = BY_SLUG.get(slug.strip("/"))
-    if page is None or not visible(page):
+def settings_page(slug: str, request: Request, user: User = Depends(_any_page), db: Session = Depends(get_db)):
+    page = _open(user, slug)
+    if page is None:
         flash(request, "This settings page does not exist, or its module is switched off.", "warning")
         return back(URL)
     return render(request, "settings/page.html", {
-        **_ctx(page), "values": _values(db, page.fields), "roles": db.scalars(select(Role).order_by(Role.name)).all(),
+        **_ctx(page, user), "values": _values(db, page.fields), "roles": db.scalars(select(Role).order_by(Role.name)).all(),
         **_block_ctx(db, page), **(ha_page_ctx(user) if "ha" in page.blocks else {})})
 
 
 @router.post(URL + "/{slug:path}")
-async def settings_save(slug: str, request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def settings_save(slug: str, request: Request, user: User = Depends(_any_page), db: Session = Depends(get_db)):
     data = await form_data(request)
-    page = BY_SLUG.get(slug.strip("/"))
-    if page is None or not visible(page) or not page.fields:
+    page = _open(user, slug)
+    if page is None or not page.fields:
         flash(request, "This settings page does not exist, or its module is switched off. Nothing was saved.", "danger")
         return back(URL)
     changes = save_fields(request, db, data, page.fields)

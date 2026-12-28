@@ -40,9 +40,13 @@ class Role(Base):
     @property
     def permissions(self) -> set[str]:
         try:
-            return set(json.loads(self.permissions_json or "[]"))
+            perms = set(json.loads(self.permissions_json or "[]"))
         except ValueError:
             return set()
+        from .rbac import LEGACY_SETTINGS, LEGACY_SETTINGS_PERMS
+        if LEGACY_SETTINGS in perms:   # 3.64.0: written out as one permission per page when the role is saved
+            perms = (perms - {LEGACY_SETTINGS}) | LEGACY_SETTINGS_PERMS
+        return perms
 
     @permissions.setter
     def permissions(self, perms) -> None:

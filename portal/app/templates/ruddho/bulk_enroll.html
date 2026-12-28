@@ -11,7 +11,9 @@
 <p class="text-secondary small mb-3">Install the agent on many hosts at once from your own workstation: tick the hosts and download the
 <b>ready-to-run kit</b>: the bulk installer together with one new enrollment token per host (valid {{ ttl }} h, usable once). The installer logs in to each host over SSH with your sudo account,
 installs the agent and enrolls it. The hosts do not need to reach the portal during the install; the running agent does
-(README §8.5).</p>
+(README §8.5).
+Before that it reads each host's <b>existing firewall</b> and saves its accept / drop rules as policy CSV files, only for hosts where the agent was deployed,
+to import on <a href="/ruddho/profiles">Whitelist policies</a> (README §8.7).</p>
 
 <div class="row g-3">
 <div class="col-xl-8">

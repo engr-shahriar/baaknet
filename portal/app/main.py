@@ -45,7 +45,7 @@ def _gate(key: str):
 
     def module_on() -> None:
         if key not in config.modules:
-            raise PermissionDenied("This module is switched off. A superadmin can switch it on under "
+            raise PermissionDenied("This module is switched off. Someone with the permission settings.modules can switch it on under "
                                    "Administration → Settings → Modules on / off.")
     return [Depends(module_on)]
 
@@ -151,13 +151,14 @@ for _m in ("ruddho", "sutra", "boraddo", "shutro"):
         NAV.append({"section": _m, "label": "Knowledge base", "url": f"/kb/{_m}", "perm_any": kb_routes.module_perms(_m), "icon": "life-preserver"})
 
 # ---- Administration (common to every module)
+NAV_PERM_HOOKS.append(settings_routes.nav_perm)   # 3.64.0: Settings shows with any settings page
 NAV.extend([
     {"section": "admin", "label": "Login allowlist", "url": "/admin/access", "perm": "access.manage", "icon": "person-check"},
     {"section": "admin", "label": "Users", "url": "/admin/users", "perm": "users.manage", "icon": "people"},
     {"section": "admin", "label": "User groups", "url": "/admin/groups", "perm": "users.manage", "icon": "people-fill"},
     {"section": "admin", "label": "Roles (RBAC)", "url": "/admin/roles", "perm": "roles.manage", "icon": "diagram-3"},
     {"section": "admin", "label": "Backup & restore", "url": "/admin/backup", "perm": "backup.manage", "icon": "archive"},
-    {"section": "admin", "label": "Settings", "url": "/admin/settings", "perm": "settings.manage", "icon": "gear"},
+    {"section": "admin", "label": "Settings", "url": "/admin/settings", "perm_any": ["settings.any"], "icon": "gear"},
     {"section": "admin", "label": "Audit log", "url": "/admin/audit", "perm": "audit.view", "icon": "journal-text"},
     {"section": "admin", "label": "Knowledge base", "url": "/kb/admin", "perm_any": kb_routes.module_perms("admin"), "icon": "life-preserver"},
 ])

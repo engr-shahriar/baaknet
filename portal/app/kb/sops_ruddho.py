@@ -555,7 +555,9 @@ SOPS = [
             "Click **Download ready-to-run kit**. Keep this .zip secret and delete it after use.",
             "On your Windows PC extract the .zip and double-click `run-windows.bat` (Python 3 is needed once).",
         ],
-        tips=["CentOS 7 / Issabel 4 / Elastix 4 hosts: a script that gets the packages from the CentOS archive is already in the kit.",
+        tips=["The folder `policies-…` next to your enrollment CSV holds the **existing firewall** of every host that got the agent, as policy files. "
+              "Read `_REPORT.csv`, then import the files on **Whitelist policies → Import / export** (first with *Dry run*).",
+              "CentOS 7 / Issabel 4 / Elastix 4 hosts: a script that gets the packages from the CentOS archive is already in the kit.",
               "**Download bulk installer** gives the tool alone, without tokens."],
         related=["enroll-agent"]),
 

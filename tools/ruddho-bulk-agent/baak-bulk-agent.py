@@ -22,6 +22,10 @@ Enrollment ("--enroll"):
 A host that cannot reach the portal is still installed, but shows "offline" until its route to the portal is
 open; "--open-route" adds a temporary iptables ACCEPT for the portal on such hosts (see README).
 
+Existing firewall (1.2.0): before anything is installed the host's own firewall is read, and for every host where the
+agent was deployed its accept / drop rules are saved as a policy CSV for the portal, in the folder policies-<time>
+next to the enrollment CSV (fwexport.py; --no-firewall-export turns it off).
+
 Fallback scripts (1.1.0): scripts that run on a host, as root, only when its normal enrollment fails. Attach them in
 fallback/fallback.ini (or --fallback "my.sh;on=packages;os=centos 7"), each with its conditions. The script gets
 the portal address and the host's token at run time (BAAK_PORTAL_URL, BAAK_TOKEN, ...). When it ends with exit
@@ -58,7 +62,9 @@ try:
 except ImportError:  # pragma: no cover - message for the operator
     sys.exit("paramiko is missing. Install it with:  py -m pip install -r requirements.txt")
 
-TOOL_VERSION = "1.1.0"
+import fwexport  # noqa: E402 - next to this file
+
+TOOL_VERSION = "1.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_FILES = ("nirbaak-agent.py", "NirBAAK-agent.service", "uninstall.sh")
 REMOTE_SCRIPT = os.path.join(HERE, "remote-setup.sh")
@@ -294,6 +300,7 @@ class Job:
         self.enrolled = False           # this run enrolled the host: a repeat must not use the token again
         self.tried: list[Fallback] = []  # fallback scripts already run here (each runs once per host)
         self.out: list[str] = []
+        self.firewall: fwexport.Export | None = None   # the host's rules before the agent
 
     def info(self, msg: str):
         log.info("%-20s %s", self.name, msg)
@@ -395,6 +402,8 @@ class Job:
             if code != 0 or not self.dir.startswith("/tmp/baak-bulk."):
                 raise Fail(f"could not create a temp folder: {out.strip()[:200]}")
             try:
+                if not self.o.check and not self.o.no_firewall_export:
+                    self.read_firewall()
                 self.install()
             finally:
                 try:
@@ -413,6 +422,24 @@ class Job:
             if self.client:
                 self.client.close()
         return self.result
+
+    def read_firewall(self):
+        """The firewall as it is now, for the policy CSV. A problem here never stops the install."""
+        try:
+            self.put(self.dir + "/remote-setup.sh", self.s["remote_script"], "700")
+            self.sudo("fwread", self.dir, timeout=90)
+            got = {}
+            for name in ("save", "legacy", "nft", "info"):
+                path = shlex.quote(f"{self.dir}/fw/{name}")
+                code, out = self.run(f"[ ! -f {path} ] || cat {path}", timeout=90)
+                if code != 0:
+                    raise Fail(f"could not read fw/{name}")
+                got[name] = out
+            self.firewall = fwexport.convert(self.name, got)
+            self.info(f"existing firewall read: {len(self.firewall.rows)} rule(s) for the policy CSV")
+        except Exception as exc:  # noqa: BLE001 - see above
+            log.warning("%-20s existing firewall not read: %s", self.name, exc)
+            log.debug("%-20s", self.name, exc_info=True)
 
     def install(self):
         """The normal steps; when one fails, the fallback scripts whose conditions fit, then the steps again."""
@@ -660,6 +687,8 @@ def main():
                     "on = any (default), " + ", ".join(ALL_STAGES) + "; os = e.g. centos 7; hosts = names or IPs, * allowed")
     ap.add_argument("--fallback-file", default=FALLBACK_INI, help="list of fallback scripts (default fallback/fallback.ini)")
     ap.add_argument("--no-fallback", action="store_true", help="run no fallback script")
+    ap.add_argument("--no-firewall-export", action="store_true", help="do not read the hosts' existing firewall and "
+                    "write no policy CSV files")
     ap.add_argument("--check", action="store_true", help="only test SSH, sudo and host->portal reachability; "
                     "installs nothing and uses no token")
     ap.add_argument("--workers", type=int, default=8, help="hosts in parallel (default 8)")
@@ -813,7 +842,8 @@ def main():
     t0 = time.time()
     results = []
     with cf.ThreadPoolExecutor(max_workers=max(1, o.workers)) as pool:
-        for res in pool.map(lambda h: Job(h, o, shared).main(), hosts):
+        jobs = [Job(h, o, shared) for h in hosts]
+        for res in pool.map(lambda j: j.main(), jobs):
             results.append(res)
     shared["hostkeys"].save()
 
@@ -824,6 +854,17 @@ def main():
         w = csv.DictWriter(f, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(results)
+    # policy CSVs of the firewalls found, only where the agent is deployed and running
+    policies = ""
+    exports = [(j.name, j.ip, j.firewall) for j in jobs if j.firewall is not None
+               and j.result["status"] in ("installed", "installed, offline")]
+    if exports:
+        folder = os.path.join(out_dir, f"policies-{stamp}")
+        try:
+            n = fwexport.write_files(folder, exports)
+            policies = f"{folder}  ({n} policy file(s) for {len(exports)} deployed host(s), see _REPORT.csv)"
+        except OSError as exc:
+            policies = f"could not be written: {exc}"
     counts: dict = {}
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -832,6 +873,9 @@ def main():
         print(f"  {k:<32} {v}")
     print(f"  {'time':<32} {int(time.time() - t0)} s")
     print(f"Results: {res_file}\nLog:     {log_file}")
+    if policies:
+        print(f"Policies: {policies}")
+        log.debug("policies: %s", policies)
     if state:
         print(f"NOTE: {len(state)} host(s) were enrolled but not finished; run again to finish them "
               f"(keys kept in {state_file}, delete it once done).")

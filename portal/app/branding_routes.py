@@ -75,11 +75,11 @@ def _send(subject: str, body: str, reply_to: str) -> None:
 
 # ------------------------------------------------------------------ page
 @router.get(PAGE)
-def page(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+def page(request: Request, user: User = Depends(require("settings.branding")), db: Session = Depends(get_db)):
     st = branding.state()
     req = _requests(db)
     return render(request, "settings/branding.html", {
-        **_ctx(BY_SLUG["branding"]), "st": st, "names": [(k, lb, branding.Raw(d), "" if st["names"][k] == d else branding.Raw(st["names"][k]))
+        **_ctx(BY_SLUG["branding"], user), "st": st, "names": [(k, lb, branding.Raw(d), "" if st["names"][k] == d else branding.Raw(st["names"][k]))
                                                          for k, (lb, d) in branding.NAMES.items()],
         "texts": [(k, lb, branding.Raw(d), kind, "" if st["texts"][k] == d else branding.Raw(st["texts"][k])) for k, (lb, d, kind) in branding.TEXTS.items()],
         "links": st["links"] + [{"icon": "globe", "label": "", "url": ""}] * (branding.MAX_LINKS - len(st["links"])),
@@ -88,23 +88,16 @@ def page(request: Request, user: User = Depends(require("settings.manage")), db:
 
 
 @router.get(PAGE + "/preview")
-def preview(request: Request, user: User = Depends(require("settings.manage"))):
+def preview(request: Request, user: User = Depends(require("settings.branding"))):
     """The login page as visitors see it (shown in a frame on the Branding page)."""
     return render(request, "login.html", {"google_enabled": config.google_enabled, "preview": True})
 
 
-def _may(request: Request, user: User) -> bool:
-    if user.is_superadmin:
-        return True
-    flash(request, "Only a superadmin can change or unlock branding.", "danger")
-    return False
-
-
 # ------------------------------------------------------------------ unlock
 @router.post(PAGE + "/request")
-async def ask(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def ask(request: Request, user: User = Depends(require("settings.branding")), db: Session = Depends(get_db)):
     data = await form_data(request)
-    if not _may(request, user) or branding.state()["unlocked"]:
+    if branding.state()["unlocked"]:
         return back(PAGE)
     who = " ".join(str(data.get("name", "")).split())[:100]
     email = str(data.get("email", "")).strip()[:200]
@@ -144,9 +137,9 @@ async def ask(request: Request, user: User = Depends(require("settings.manage"))
 
 
 @router.post(PAGE + "/unlock")
-async def unlock(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def unlock(request: Request, user: User = Depends(require("settings.branding")), db: Session = Depends(get_db)):
     data = await form_data(request)
-    if not _may(request, user) or branding.state()["unlocked"]:
+    if branding.state()["unlocked"]:
         return back(PAGE)
     req = _requests(db)
     code = re.sub(r"\D", "", str(data.get("code", "")))
@@ -176,10 +169,8 @@ async def unlock(request: Request, user: User = Depends(require("settings.manage
 
 # ------------------------------------------------------------------ save
 @router.post(PAGE)
-async def save(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+async def save(request: Request, user: User = Depends(require("settings.branding")), db: Session = Depends(get_db)):
     data, files = await form_with_files(request)
-    if not _may(request, user):
-        return back(PAGE)
     st = branding.state()
     if not st["unlocked"]:
         flash(request, "Branding is locked on this server. Send an unlock request first.", "danger")

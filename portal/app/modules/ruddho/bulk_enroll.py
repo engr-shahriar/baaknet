@@ -36,7 +36,7 @@ router = APIRouter(prefix="/ruddho")
 
 TOOL_DIR = "ruddho-bulk-agent"     # folder name inside the .zip
 # only these files are ever put in a download (a used tool folder also holds logs, tokens and certificates)
-TOOL_FILES = ("baak-bulk-agent.py", "remote-setup.sh", "requirements.txt", "run-windows.bat", "hosts-example.csv",
+TOOL_FILES = ("baak-bulk-agent.py", "fwexport.py", "remote-setup.sh", "requirements.txt", "run-windows.bat", "hosts-example.csv",
               "fallback/fallback.ini", "fallback/centos7-packages.sh")
 FAIL_ON = {"any": "Any failure", "packages": "Packages could not be installed (old OS)", "systemd": "No systemd on the host",
            "prepare": "Preparing the host failed", "enroll": "Enrolling failed", "service": "Agent service does not start",

@@ -186,7 +186,9 @@ SOPS = [
         ],
         result="The role appears in the list. Give it to people under **Users** or **User groups**.",
         tips=["The built-in roles (Admin, Network Operator, Viewer, Number Approver, Task User …) are a good start: open one to see its permissions.",
-              "A user with several roles gets all their permissions together."],
+              "A user with several roles gets all their permissions together.",
+              "The **Settings** card has one tick per settings page: untick a page and people with this role no longer see it. "
+              "**Branding**, **Modules**, **HTTPS certificate** and **High availability** can only be granted by a superadmin."],
         related=["admin/add-user", "admin/user-groups"]),
 
     SOP("admin", "user-groups", "Make a user group",
@@ -212,7 +214,7 @@ SOPS = [
 
     SOP("admin", "email-settings", "Set up email (SMTP) and send a test",
         "The portal sends alerts, approval requests and task emails through your mail server. Set it once here.",
-        perms=["settings.manage"], pages=["/admin/settings/email"],
+        perms=["settings.email"], pages=["/admin/settings/email"],
         need=["Your mail server name and port, and (if it needs one) its user name and password. Ask your mail administrator."],
         steps=[
             Shot("/admin/settings/email", do=[fill("input[name=smtp_host]", "mx.example.com"), fill("input[name=smtp_port]", "25"),
@@ -237,7 +239,7 @@ SOPS = [
     SOP("admin", "twofa", "Turn on two-step verification at login",
         "Force every password / Google sign-in to confirm a one-time code emailed to the user. It is on by "
         "default and needs email (SMTP) to work.",
-        perms=["settings.manage"], pages=["/admin/settings/security"], level="advanced",
+        perms=["settings.security"], pages=["/admin/settings/security"], level="advanced",
         need=["Email (SMTP) set up and tested first — see *Set up email (SMTP) and send a test*. With no SMTP the "
               "portal cannot send codes, so two-step verification stays off until you configure it."],
         steps=[
@@ -261,7 +263,7 @@ SOPS = [
 
     SOP("admin", "send-message", "Send a message to users",
         "Tell a role, a user group or some people something (e.g. *maintenance tonight*), as a bell notification, an email or both.",
-        perms=["settings.manage"], pages=["/admin/settings/message"],
+        perms=["settings.message"], pages=["/admin/settings/message"],
         steps=[
             Shot("/admin/settings/message", do=[js("(() => { const s = document.querySelector('select[name=\"to[]\"]'); [...s.options].forEach(o => o.selected = /Network Operator/.test(o.text)); })()"),
                                                      fill("#sendMessage input[name=title]", "Maintenance tonight 23:00"),
@@ -279,8 +281,8 @@ SOPS = [
     SOP("admin", "branding", "Use your own name and logo (branding)",
         "Change the product, module and agent names, the login page texts and links, the logos and the tab icon. Branding is "
         "locked until you enter a code from the product owner.",
-        perms=["settings.manage"], pages=["/admin/settings/branding"], level="advanced",
-        need=["You are a superadmin.", "Email (SMTP) is set up, because the unlock request is sent by email."],
+        perms=["settings.branding"], pages=["/admin/settings/branding"], level="advanced",
+        need=["You are a superadmin, or your role has the permission `settings.branding`.", "Email (SMTP) is set up, because the unlock request is sent by email."],
         steps=[
             Shot("/admin/settings/branding", marks={1: "nav:/admin/settings", 2: "#askBtn"}),
             "Open **Administration → Settings** and click **Branding**.",
@@ -302,7 +304,7 @@ SOPS = [
 
     SOP("admin", "modules", "Switch a module on or off",
         "Turn a whole module (IlmAIS Fortify, IlmAIS AccessHub, IlmAIS TelcoCore, IlmAIS TeamFlow) on or off without reinstalling.",
-        perms=["settings.manage"], pages=["/admin/settings/modules"], level="advanced",
+        perms=["settings.modules"], pages=["/admin/settings/modules"], level="advanced",
         steps=[
             Shot("/admin/settings/modules",
                  marks={1: "#modules .form-switch", 2: "#modules button.btn-baak"}),
@@ -315,7 +317,7 @@ SOPS = [
     SOP("admin", "storage", "Set how long data is kept and free storage",
         "Logs, emails, events, backups and history are cleaned up every night. See what takes space, choose how long each "
         "kind of data is kept, and check what would be deleted before you save.",
-        perms=["settings.manage"], pages=["/admin/settings/storage"], level="advanced",
+        perms=["settings.storage"], pages=["/admin/settings/storage"], level="advanced",
         steps=[
             Shot("/admin/settings/storage", marks={1: "nav:/admin/settings", 2: "main .row.g-3.mb-3",
                                                    3: "#s-retention_time", 4: "#s-keep_audit_days"},

@@ -14,7 +14,7 @@ from .core import SUBJECT_KINDS, audit, get_int, get_setting, normalize_domain, 
 from .db import get_db
 from .models import AccessGrant, AccessRule, AuditLog, Host, ProfileEditor, Role, User, UserGroup
 from .passwords import hash_password, password_problem
-from .rbac import MODULES, PERMISSIONS, enabled_permissions, module_enabled
+from .rbac import MODULES, PERMISSIONS, SETTINGS_CARD, SUPERADMIN_GRANTS, enabled_permissions, module_enabled
 from .web import client_ip, current_user, flash, form_data, render, require
 
 router = APIRouter()
@@ -151,8 +151,8 @@ def _allow_targets(db: Session, data: dict, user: User) -> tuple[int, int | None
     rv = str(data.get("role_id", "") or "")
     role = db.get(Role, int(rv)) if rv.isdigit() else None
     for r in ([role] if role else []) + list(grp.roles):
-        if "access.manage" in r.permissions and not user.is_superadmin:
-            raise ValueError("Only a superadmin can give new users a role with the login allowlist permission.")
+        if r.permissions & SUPERADMIN_GRANTS and not user.is_superadmin:
+            raise ValueError(f"Only a superadmin can give new users the role {r.name} (login allowlist, branding, modules, certificate or high availability permission).")
     return grp.id, role.id if role else None, rv == ""
 
 
@@ -229,6 +229,8 @@ async def user_create(request: Request, user: User = Depends(require("users.mana
                password_hash=hash_password(data["password"]))
     db.add(new)
     _set_roles(db, new, data)
+    if _reserved_refused(request, db, user, _reserved(new)):
+        return back("/admin/users")
     audit(db, user.email, "user.create_local", email, f"superadmin={make_super}", ip=client_ip(request))
     db.commit()
     flash(request, f"Local account {email} created. It signs in with email + password on the login page.")
@@ -417,6 +419,19 @@ async def account_columns(request: Request, user: User = Depends(current_user), 
     return JSONResponse({"ok": True})
 
 
+def _reserved(target: User) -> set[str]:
+    """Permissions only a superadmin can hand out that this user holds through roles and user groups."""
+    return {p for r in target.roles for p in r.permissions if p in SUPERADMIN_GRANTS}
+
+
+def _reserved_refused(request: Request, db: Session, user: User, new: set[str]) -> bool:
+    if user.is_superadmin or not new:
+        return False
+    db.rollback()
+    flash(request, f"Not saved: only a superadmin can give someone a role or user group with {', '.join(sorted(new))}.", "danger")
+    return True
+
+
 def _set_roles(db: Session, target: User, data: dict) -> None:
     ids = data.get("role_ids[]", [])
     ids = {int(x) for x in ([ids] if isinstance(ids, str) else ids) if str(x).isdigit()}
@@ -438,6 +453,7 @@ async def user_update(uid: int, request: Request, user: User = Depends(require("
     if target.is_superadmin and not user.is_superadmin:
         flash(request, "Only a superadmin can change a superadmin.", "danger")
         return back("/admin/users")
+    before = _reserved(target)
     if "roles_sent" in data:   # 3.19.0: several roles (ticks) + user groups on the Users page
         _set_roles(db, target, data)
         if "groups_sent" in data:
@@ -445,7 +461,10 @@ async def user_update(uid: int, request: Request, user: User = Depends(require("
             gids = {int(x) for x in ([gids] if isinstance(gids, str) else gids) if str(x).isdigit()}
             target.groups = [g for g in db.scalars(select(UserGroup).order_by(UserGroup.name)) if g.id in gids]
     else:
-        target.role_id = int(data["role_id"]) if data.get("role_id") else None
+        target.role = db.get(Role, int(data["role_id"])) if str(data.get("role_id") or "").isdigit() else None
+        target.role_id = target.role.id if target.role else None
+    if _reserved_refused(request, db, user, _reserved(target) - before):
+        return back("/admin/users")
     target.is_active = data.get("is_active") == "on"
     if target.id == user.id and not target.is_active:
         target.is_active = True
@@ -503,8 +522,8 @@ async def group_save(request: Request, user: User = Depends(require("users.manag
     if data.get("role_id"):
         rids.insert(0, data.get("role_id"))
     roles = [r for r in (db.get(Role, int(x)) for x in dict.fromkeys(str(x) for x in rids if str(x).isdigit())) if r]
-    if any("access.manage" in r.permissions for r in roles) and not user.is_superadmin:
-        flash(request, "Only a superadmin can give a group a role with the login allowlist permission.", "danger")
+    if any(r.permissions & SUPERADMIN_GRANTS for r in roles) and not user.is_superadmin:
+        flash(request, "Only a superadmin can give a group a role with the login allowlist, branding, modules, certificate or high availability permission.", "danger")
         return back("/admin/groups")
     role_id = roles[0].id if roles else None
     if grp is None:
@@ -583,11 +602,11 @@ def role_edit_page(request: Request, rid: int, user: User = Depends(require("rol
                    db: Session = Depends(get_db)):
     role = db.get(Role, rid) if rid else None
     groups: dict[str, list] = {}
-    for mod in ("ruddho", "sutra", "boraddo", "shutro", "admin"):  # one card per installed module, Administration last
+    for mod in ("ruddho", "sutra", "boraddo", "shutro", "admin", "settings"):  # one card per installed module, Administration last
         items = [(k, d) for k, (m, d) in enabled_permissions().items() if m == mod]
         if items:
             groups[mod] = items
-    return render(request, "role_edit.html", {"role": role, "groups": groups, "modules": MODULES,
+    return render(request, "role_edit.html", {"role": role, "groups": groups, "modules": {**MODULES, "settings": SETTINGS_CARD},
                                               "all_roles": db.scalars(select(Role).order_by(Role.name)).all()})
 
 
@@ -602,10 +621,11 @@ async def role_save(request: Request, user: User = Depends(require("roles.manage
     perms = data.get("perms[]", [])
     perms = [perms] if isinstance(perms, str) else perms
     perms = [p for p in perms if p in PERMISSIONS]
-    if "access.manage" in perms and not user.is_superadmin:
-        perms.remove("access.manage")
-        flash(request, "Only a superadmin can grant access.manage.", "warning")
     role = db.get(Role, rid) if rid else None
+    refused = set() if user.is_superadmin else set(perms) & SUPERADMIN_GRANTS - (role.permissions if role else set())
+    if refused:
+        perms = [p for p in perms if p not in refused]
+        flash(request, f"Only a superadmin can grant {', '.join(sorted(refused))}.", "warning")
     clash = db.scalar(select(Role).where(Role.name == name))
     if clash and (role is None or clash.id != role.id):
         flash(request, "A role with that name already exists.", "danger")

@@ -173,6 +173,8 @@ Entries before 3.61.0 use the names of their time: Baak SHOILI = ilmGRID, Baak S
 
 | Version | Date | Changes |
 |---|---|---|
+| **3.65.0** | 2026-12-28 | **IlmAIS Fortify: bulk enrollment saves the existing firewall as policy files** (§8.7). Before the bulk installer (now 1.2.0) installs anything it reads the host's own firewall (iptables, nftables, ufw, firewalld) and writes its accept / drop rules in the policy CSV format, one `For-<host>.csv` per host plus one file with all, ready for *Whitelist policies → Import CSV*. Only for hosts where the agent was deployed in that run. `_REPORT.csv` names every rule that could not be carried over. Off with `--no-firewall-export`. |
+| **3.64.0** | 2026-12-28 | **Every settings page is allowed or refused per role** (§7.3a). *Roles* has a new card **Settings** with one permission per page of *Administration → Settings* instead of the single `settings.manage`. A user sees only the pages their roles (own or through a user group) allow, and the menu entry *Settings* only with at least one. **Branding**, **Modules on / off**, **HTTPS certificate** and **High availability** were for superadmins only; a superadmin can now give them to a role. Existing roles with `settings.manage` keep all the other pages. Fixed: an administrator who may manage users can no longer give someone (or themselves) a role with one of the permissions that only a superadmin may grant, the login allowlist included. |
 | **3.63.0** | 2026-12-28 | **High availability: a second server** (agent **1.25.0**, §25). *Settings → High availability* makes a join code, `sudo ./ha.sh join` on the second server connects it. Live copy of the whole database (MariaDB replication through the normal HTTPS port), copy of backups and session logs, role swap by button, automatic takeover confirmed by more than half of the agents, safe return of the old primary. Agents keep both addresses open in their firewall rules and try the other server when one does not work. New container `ha`, new script `ha.sh`. `install.sh` pins the MariaDB version in use (`BAAKNET_DB_IMAGE`), and works with `--bind IP` and without a terminal. |
 | **3.62.0** | 2026-12-28 | **IlmAIS Fortify: policies for nftables and ufw besides iptables** (agent **1.24.0**, §10.3c). *New policy* and *Add new policy* on a host page have a **Firewall type**. Every host has a type too (host page → *Firewall type*): the agent shows what is installed and suggests one, but **every host stays on iptables until you switch it**, and you can switch back. Rule comments, order, baseline chains, global rules, approvals, tamper detection, auto-restore and rollback work for all three. *Duplicate* can copy a policy for another type. nftables policies have raw `nft` rules and GeoIP. New alert when another firewall on the host also drops traffic. CSV column `firewall`, *Firewall type* in the host report, `uninstall.sh --remove-chains` also cleans nftables and ufw. |
 | **3.61.0** | 2026-12-28 | **New names: the product is now ilmGRID**, the modules **IlmAIS Fortify** (was Baak Songjom), **IlmAIS AccessHub** (was Baakkalap), **IlmAIS TelcoCore** (was Baak Boraddo) and **IlmAIS TeamFlow** (was Baak Shutro), the host agent **IlmAgent** (was NirBAAK agent): portal, guides, emails, installer, bulk tool, documents. Emails without a sender name now carry the module's name (e.g. `IlmAIS TeamFlow <address>`); saved subject prefixes, sender names and email texts with an old name are updated once at the first start. **Unchanged on purpose**: addresses, permissions, `ruddho` / `sutra` / `boraddo` / `shutro` keys, the service `NirBAAK-agent` and its folders, iptables comments, backups; nothing has to be done on the hosts. **Settings → Branding** (§7.4): names, login page texts, author links, logos and tab icon can be changed after unlocking with a code. The login page shows the tagline under the logo and the author links (now with engr.shahriar.pro) below it. The logo picture itself and the phone / Windows apps still have the old look and follow in a later release. |
@@ -395,6 +397,8 @@ sudo ./install.sh            # detects /opt/baaknet/.env, copies the new code, r
 `git pull` can stop with *Your local changes to the following files would be overwritten by merge: reconfigure.sh ...*. That is only the exec bit you added with `chmod +x` while GitHub stores the file without it. `git reset --hard origin/main` above fixes it (your settings live in `/opt/baaknet/.env`, not in `~/baaknet`). To stop it for good, run `git config core.fileMode false` in `~/baaknet` once, and set the bit in the repo from Windows (§14).
 
 - `.env`, certificates and the database volume are kept. New tables and columns are added automatically at start.
+- **3.65.0**: just run `sudo ./install.sh` (it builds the image again, which holds the new bulk installer 1.2.0). No database change, agents stay as they are. On the workstation download the installer or kit again; an older copy keeps working but writes no policy files.
+- **3.64.0**: just run `sudo ./install.sh` (portal code only; no database change, agents unchanged). Roles with `settings.manage` get all settings pages except Branding, Modules, HTTPS certificate and High availability, which they could look at but not change; a superadmin can tick these four per role. Open *Administration → Roles* and untick what a role should not have.
 - **3.63.0**: just run `sudo ./install.sh` (needed once also without a second server: it creates the `ha` container and the folder `/opt/baaknet/ha`, and restarts the database with a change log that is kept for one hour). MariaDB stays on the version you run now; minor updates still arrive with each run. Agents upgrade themselves to 1.25.0. With two servers: the primary first, then the standby (§25.3).
 - **3.62.0**: just run `sudo ./install.sh`. Two new columns (`br_profiles.backend`, `br_hosts.fw_backend`) are added automatically, both start as `iptables`, so no host changes its rules. Agents upgrade themselves to 1.24.0 (with *automatic agent upgrade* on; else §9). Before you go back to an older portal version, switch all hosts back to iptables.
 - **3.61.0**: just run `sudo ./install.sh` (one new table for uploaded logos, created automatically; agents unchanged). Names in saved email settings are updated at the first start; a sender or prefix you wrote yourself without an old name stays as it is. If a mail filter looks for `[Baak SHOILI]`, change it to `[ilmGRID]`.
@@ -538,7 +542,7 @@ sudo /opt/baaknet/letsencrypt.sh --email you@bol-online.com --method dns
 **B. Your company's certificate** (e.g. a `*.bol-online.com` wildcard). A wildcard certificate covers every sub-domain one level below it, so a certificate for `*.bol-online.com` is fine for `voicecloud.bol-online.com` (not for `a.voicecloud.bol-online.com`, and not for the bare IP). Agents 1.10.0 follow it the same way as Let's Encrypt.
 - **Where the files go.** The portal runs in containers, but you do not copy certificates into a container: they live in the **`certs` folder on the server** (`/opt/baaknet/certs/`), which is mounted into the `portal` and `web` (nginx) containers as `/certs`. nginx reads `portal.crt` (the certificate **followed by its intermediate certificates**, i.e. the *fullchain*) and `portal.key` (the private key, PEM, no password).
 - **Which files from your certificate bundle.** From a set like `STAR_bol-online_com.crt`, `SectigoPublicServerAuthenticationCADV R36.crt`, `..._USERTrust.crt`, `bol-online_com_fullchain.pem`, `bol-online_com_private_key.txt`: use **`bol-online_com_fullchain.pem`** (certificate + chain) and **`bol-online_com_private_key.txt`** (the private key; the `.txt` name does not matter). The `.csr` file and the root `.crt` are not needed; the `.crt` files alone are not enough without the intermediate (Android and old Linux then say *not trusted*).
-- **Easiest, from the browser (3.42.0):** *Administration → Settings → HTTPS certificate* (superadmin): choose the certificate file(s) and the key file, *Install certificate*. The portal checks that the key matches, that it has not expired, whether it covers the portal's name, puts the chain in order, and nginx reloads it within about 20 seconds. *Back to the previous certificate* undoes it. The first time after upgrading to 3.42.0 run `sudo ./install.sh` once (it makes the `certs` folder writable for the portal and lets nginx reload by itself).
+- **Easiest, from the browser (3.42.0):** *Administration → Settings → HTTPS certificate* (superadmin or `settings.certificate`): choose the certificate file(s) and the key file, *Install certificate*. The portal checks that the key matches, that it has not expired, whether it covers the portal's name, puts the chain in order, and nginx reloads it within about 20 seconds. *Back to the previous certificate* undoes it. The first time after upgrading to 3.42.0 run `sudo ./install.sh` once (it makes the `certs` folder writable for the portal and lets nginx reload by itself).
 - **From the shell:** `sudo ./reconfigure.sh --domain voicecloud.bol-online.com --public-port 14135 --cert bol-online_com_fullchain.pem --key bol-online_com_private_key.txt` (also changes the address; it recreates the containers).
 - Renew the same way every time the certificate is renewed. Do not use Let's Encrypt (A) and your own certificate together: `letsencrypt.sh --renew` would replace yours.
 
@@ -637,12 +641,12 @@ How to keep the portal server itself tight. The portal host is normally enrolled
 
 ### 7.3 Where every setting is (3.51.0)
 
-*Administration → Settings* opens an overview with a search box; each topic has its own page (`/admin/settings/<page>`). A page saves only its own settings. All pages need the permission `settings.manage`; modules and the certificate can only be changed by a superadmin. Pages of a module that is switched off are hidden, their values are kept.
+*Administration → Settings* opens an overview with a search box; each topic has its own page (`/admin/settings/<page>`). A page saves only its own settings. Each page has its own permission (§7.3a). Pages of a module that is switched off are hidden, their values are kept.
 
 | Group | Page | What is on it | Was in the old long page |
 |---|---|---|---|
 | Common | General | time zone | Notifications |
-| | Branding | names, login page, links, logos, tab icon (§7.4); superadmin, locked until a code is entered | new |
+| | Branding | names, login page, links, logos, tab icon (§7.4); locked until a code is entered | new |
 | | Modules on / off | modules, WinBox gateway | Modules |
 | | Sign-in & security | two-step verification, remembered devices, default role | Login |
 | | HTTPS certificate | upload, back to the previous one | HTTPS certificate |
@@ -650,7 +654,7 @@ How to keep the portal server itself tight. The portal host is normally enrolled
 | | Who gets alerts | extra addresses, *alerts.receive* switches, notification rules | Notifications, Notification rules |
 | | Send a message | to roles, groups, users | Send a message |
 | Server & storage | Storage & retention | how long everything is kept (§16.5) | new; session log days / files were under IlmAIS AccessHub |
-| | High availability | second server, live copy, roles, automatic takeover (§25); superadmin | new |
+| | High availability | second server, live copy, roles, automatic takeover (§25) | new |
 | | Backups | automatic portal backups | Agent monitoring |
 | | Server monitor | CPU, memory, storage alerts | Server monitor |
 | IlmAIS Fortify | Alerts & emails | which events are emailed, subject and text, From and prefix | Notifications, Email per module |
@@ -663,9 +667,27 @@ How to keep the portal server itself tight. The portal host is normally enrolled
 
 Prefixes, approvers and API sources stay in *IlmAIS TelcoCore*, task emails, schedules and file limits in *IlmAIS TeamFlow → Emails & schedules*, because managers without access to Administration use them.
 
+### 7.3a Who may open which settings page (3.64.0)
+
+*Administration → Roles* → open a role → card **Settings**: one tick per page. Give the role to a user (*Users*) or to a user group (*User groups*). Permissions of several roles add up, so to refuse a page, untick it in **every** role the person has. Superadmins always have all of them. A change works at once, no new sign-in is needed.
+
+| Page | Permission | | Page | Permission |
+|---|---|---|---|---|
+| General | `settings.general` | | Backups | `settings.backups` |
+| Branding * | `settings.branding` | | Server monitor | `settings.monitor` |
+| Modules on / off * | `settings.modules` | | High availability * | `settings.ha` |
+| Sign-in & security | `settings.security` | | IlmAIS Fortify: Alerts & emails | `settings.ruddho.alerts` |
+| HTTPS certificate * | `settings.certificate` | | IlmAIS Fortify: Agents | `settings.ruddho.agents` |
+| Email (SMTP) | `settings.email` | | IlmAIS Fortify: Policy push & approvals | `settings.ruddho.policies` |
+| Who gets alerts | `settings.alerts` | | IlmAIS AccessHub: Sessions & emails | `settings.sutra` |
+| Send a message | `settings.message` | | Shared host list | `settings.hosts` |
+| Storage & retention | `settings.storage` | | IlmAIS TelcoCore / TeamFlow: Emails | `settings.boraddo` / `settings.shutro` |
+
+\* Only a superadmin can tick these in a role, and only a superadmin can give such a role to a user, a user group or an allowlist entry. The join code of *High availability* copies the whole portal to another server, so give `settings.ha` only to people you trust like a superadmin. The permission opens the whole page; single fields on a page cannot be split. The settings inside a module have their own permissions: `boraddo.settings`, `shutro.settings`.
+
 ### 7.4 Branding: your own names, login page and logos (3.61.0)
 
-*Administration → Settings → Branding* (superadmins).
+*Administration → Settings → Branding* (superadmins, and roles with the permission `settings.branding`, §7.3a).
 
 **Unlock (once per server).** Everything on the page is locked at first. *Unlock…*, or a click on any grey option, opens a form with your name, your email address and a ready-written request. It goes by email to the product owner together with the portal's address and version, so Settings → Email (SMTP) must work. The owner answers to the address you typed and, once agreed, gives you a **6-digit code**. Type it on the page: branding is then unlocked on this server permanently, also after upgrades and restarts.
 - A code works for 14 days; the last three requests stay valid. After 10 wrong codes all open codes are cancelled and a new request is needed. At most 5 requests in 24 hours.
@@ -760,16 +782,17 @@ Double-click `run-windows.bat` with no options to be asked for everything. All o
 | `--enroll auto\|host\|workstation` | who enrolls: `auto` = the host if it can reach the portal, else the workstation |
 | `--open-route` | open the host's iptables for the portal when it blocks it (see above) |
 | `--fallback "FILE;on=…;os=…;hosts=…"` | attach a fallback script (§8.6); repeat for more. `--fallback-file` = another list than `fallback/fallback.ini`, `--no-fallback` = run none |
+| `--no-firewall-export` | do not read the hosts' existing firewall and write no policy files (§8.7) |
 | `--check` | dry run: SSH, sudo, reachability only |
 | `--workers 8`, `--timeout 10` | hosts in parallel, SSH connect timeout |
 | `--portal-ca file`, `--portal-insecure` | how this workstation trusts the portal certificate. Without them, a self-signed certificate is shown with its SHA-256 fingerprint once and saved as `portal-ca.crt` after you accept it |
 | `-y`, `-v` | no confirmation; print every line the hosts print |
 
-**What happens on each host** (`remote-setup.sh`, mirrors `agent/install-agent.sh`): log in (first port that answers) → private temp folder `/tmp/baak-bulk.XXXXXX` → `sudo`: install `python3`, `iptables`, `auditd` if missing (needs the host's package repository) → copy the agent, unit and uninstaller to `/opt/nirbaak`, pin the portal certificate → test HTTPS to the portal from the host → enroll (`nirbaak-agent.py enroll` on the host, or the workstation calls `/api/agent/enroll` and writes `/etc/nirbaak/agent.conf`, mode 600) → enable and start `NirBAAK-agent` → delete the temp folder. The result is the same as the one-line command.
+**What happens on each host** (`remote-setup.sh`, mirrors `agent/install-agent.sh`): log in (first port that answers) → private temp folder `/tmp/baak-bulk.XXXXXX` → read the existing firewall (§8.7) → `sudo`: install `python3`, `iptables`, `auditd` if missing (needs the host's package repository) → copy the agent, unit and uninstaller to `/opt/nirbaak`, pin the portal certificate → test HTTPS to the portal from the host → enroll (`nirbaak-agent.py enroll` on the host, or the workstation calls `/api/agent/enroll` and writes `/etc/nirbaak/agent.conf`, mode 600) → enable and start `NirBAAK-agent` → delete the temp folder. The result is the same as the one-line command.
 
 **Statuses in the results**: `installed` (online within a few seconds), `installed, offline` (agent runs, host cannot reach the portal: see above), `installed, service not running` (see `journalctl -u NirBAAK-agent` on the host), `skipped` (token expired or used: download a new CSV), `failed` (reason in the *detail* column), `checked` (`--check`).
 
-**Safety**: the SSH password is only held in memory. SSH host keys are remembered in `known_hosts.baak` the first time (your `~/.ssh/known_hosts` is honoured too); a changed key stops that host. If the workstation enrolled a host but the run broke before the agent started, the agent key is kept in `baak-bulk-agent-state.json` and the next run finishes that host without a new token (the file is deleted when nothing is left in it). Generating a new token for a host that already has an agent does not cut it off; the old agent stops only when a new one enrolls. `tools/ruddho-bulk-agent/.gitignore` keeps the CSV, logs, state, `known_hosts.baak` and `portal-ca.crt` out of Git.
+**Safety**: the SSH password is only held in memory. SSH host keys are remembered in `known_hosts.baak` the first time (your `~/.ssh/known_hosts` is honoured too); a changed key stops that host. If the workstation enrolled a host but the run broke before the agent started, the agent key is kept in `baak-bulk-agent-state.json` and the next run finishes that host without a new token (the file is deleted when nothing is left in it). Generating a new token for a host that already has an agent does not cut it off; the old agent stops only when a new one enrolls. `tools/ruddho-bulk-agent/.gitignore` keeps the CSV, logs, policy files, state, `known_hosts.baak` and `portal-ca.crt` out of Git.
 
 ### 8.6 Fallback scripts: when the normal enrollment fails (3.60.0)
 
@@ -810,6 +833,38 @@ The token goes to the host in a file only root and your SSH user can read, not o
 **Included: CentOS 7** (`fallback/centos7-packages.sh`, also Issabel 4 and Elastix 4). The mirrors of CentOS 7 are gone since 2024, so `yum install python3` fails. The script installs `python3`, `iptables`, `ca-certificates` and `audit` from `vault.centos.org` with a temporary yum configuration (packages stay signature-checked). The repository files of the host are **not** changed, so `yum` itself stays broken there until you repair it. The host must reach `vault.centos.org` over HTTP; for a mirror of your own change `VAULT` in the script. To switch it off: `enabled = no` in `fallback.ini`.
 
 The results CSV has a column **fallback**: which scripts ran and how they ended. Their output is in the log.
+
+### 8.7 The hosts' existing firewall as policy files (3.65.0, tool 1.2.0)
+
+On every run (not with `--check`) the bulk installer reads the firewall of each host **before it installs anything** and turns the accept / drop rules it finds into policy files for the portal. Reading changes nothing on the host. A firewall that cannot be read never stops the install; the log says why.
+
+Files are written **only for hosts where the agent was deployed in this run** (status `installed` or `installed, offline`), not for `failed`, `skipped` or `installed, service not running`. They are in the folder `policies-<date-time>` next to the enrollment CSV:
+
+| File | Content |
+|---|---|
+| `For-<host>.csv` | one policy per host, named `For-<host>`, in the policy CSV format of §16.1 |
+| `_ALL-policies-in-one.csv` | all of them in one file (the import page takes at most 20 files at once) |
+| `_REPORT.csv` | per host: file, number of rules, actions and notes. **Read the notes that start with `ATTENTION`**: they name every rule that could not be carried over |
+
+**Import**: *IlmAIS Fortify → Whitelist policies → Import / export → Import CSV*, first with *Dry run*. The import only creates the policies. **Check a policy, then apply it to its host yourself**; nothing is applied by the import. The host's old rules are not touched by the export.
+
+**What is read**: the filter table with INPUT, OUTPUT and FORWARD, from `iptables-save` (also the legacy tables when both kinds are in use) and `nft -j list ruleset`. Rules made with ufw or firewalld are in there too.
+
+**How rules become policy rows**
+- The order stays. The rules of the host's own chains (e.g. `ISSABEL_INPUT`, `WAN-Filter`) are written into INPUT / OUTPUT / FORWARD at the place of the jump, with the condition of the jump added. The reference says where each came from: `From WAN-Filter on pbx-1: <comment>`.
+- ACCEPT, DROP and REJECT keep their action. What the rule form cannot hold (`! -s`, ICMP types, limits, ipsets ...) becomes a raw iptables rule (§10.3b).
+- `NEW` is left away in INPUT, as the baseline accepts RELATED,ESTABLISHED before. A TCP / UDP rule without a port gets `1:65535`.
+- All policies are of the type **iptables**, which enrolled hosts use by default (§10.3c), also when the rules came from nftables or ufw.
+
+**Left out**
+- what the baseline does anyway: loopback, RELATED,ESTABLISHED, the closing DROP / REJECT of INPUT
+- chains other programs write again by themselves: Docker, Kubernetes, fail2ban, libvirt; the portal's own chains; ufw's fixed rules (your ufw rules are taken)
+- NAT, mangle and raw tables, IPv6 rules, LOG rules
+- with an `ATTENTION` note: rules behind a `RETURN` exception they would ignore, and conditions that have no equivalent. A left-out DROP means the policy may allow more than the old firewall did, a left-out ACCEPT that something may be blocked
+
+A host whose INPUT was open by default (policy ACCEPT, no closing DROP) also gets an `ATTENTION` note: what no rule names was allowed there, and the baseline's default DROP blocks it. Add the services it needs before you use the policy.
+
+Switch it off with `--no-firewall-export`.
 
 ## 9. Client hosts (agent): upgrade
 
@@ -1262,7 +1317,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `portal/Dockerfile`, `portal/requirements.txt` | Portal image (python:3.12-slim, non-root user) |
 | `winbox-gw/Dockerfile`, `winbox-gw/gateway.py` | WinBox gateway image (python:3.12-slim-bookworm + Xvfb, x11vnc, matchbox, Qt/X libraries; user 10002). `gateway.py` (standard library only): WinBox download / update (`ensure_winbox`, `WINBOX_URL`, hand-copied zip), `start()` (display :20 and up, VNC port 5900 + display, one-time VNC password via `-passwdfile rm:`), `stop()`, `reaper()` (ends desktops whose WinBox or x11vnc exited), HTTP API `/health`, `/start`, `/stop` with header `X-Token`. `WINBOX_CMD` runs another program instead of WinBox (tests) |
 | `agent/` | Client-side files the portal serves to hosts (see 11.4) |
-| `tools/ruddho-bulk-agent/` | Workstation tool (§8.5), served as .zip by the portal (`portal/Dockerfile` copies it to `/srv/bulk-tool`). 3.60.0: `fallback/` (§8.6: `fallback.ini`, `centos7-packages.sh`); in `baak-bulk-agent.py` the class `Fallback` (conditions), `load_fallbacks()`, `Job.install()` (repeat loop), `Job.fallback()`; `Fail.stage` = the `on` value; in `remote-setup.sh` `die_at <stage>` and phase `fallback`. A new file must be added to `TOOL_FILES` in `bulk_enroll.py`, a new `on` value to `FAIL_ON` there. `baak-bulk-agent.py` (CLI: reads the enrollment CSV, checks tokens via `/agent/install.sh`, downloads `/agent/files/*` once, SSH with paramiko, thread pool, `Job` per host, `HostKeyBook` trust-on-first-use, results CSV, state file), `remote-setup.sh` (runs on the host as root in phases `prepare`, `enroll`, `conf`, `start`, `cleanup`; prints `@@KEY value` lines the tool reads; keep it in step with `agent/install-agent.sh`), `run-windows.bat`, `requirements.txt`, `hosts-example.csv` |
+| `tools/ruddho-bulk-agent/` | Workstation tool (§8.5), served as .zip by the portal (`portal/Dockerfile` copies it to `/srv/bulk-tool`). 3.60.0: `fallback/` (§8.6: `fallback.ini`, `centos7-packages.sh`); in `baak-bulk-agent.py` the class `Fallback` (conditions), `load_fallbacks()`, `Job.install()` (repeat loop), `Job.fallback()`; `Fail.stage` = the `on` value; in `remote-setup.sh` `die_at <stage>` and phase `fallback`. 3.65.0: `fwexport.py` (§8.7, standard library only: `parse_save()` / `parse_nft()` read the listings into `Rule` / `Match`, `Export` walks the chains like a packet and writes rows, `convert()` one host, `write_files()` the folder; its `HEADER` must equal the policy columns of `csvio.py`), `Job.read_firewall()`, phase `fwread` in `remote-setup.sh`. A new file must be added to `TOOL_FILES` in `bulk_enroll.py`, a new `on` value to `FAIL_ON` there. `baak-bulk-agent.py` (CLI: reads the enrollment CSV, checks tokens via `/agent/install.sh`, downloads `/agent/files/*` once, SSH with paramiko, thread pool, `Job` per host, `HostKeyBook` trust-on-first-use, results CSV, state file), `remote-setup.sh` (runs on the host as root in phases `prepare`, `enroll`, `conf`, `start`, `cleanup`; prints `@@KEY value` lines the tool reads; keep it in step with `agent/install-agent.sh`), `run-windows.bat`, `requirements.txt`, `hosts-example.csv` |
 | `tools/kb-screens/` | Picture tool for the knowledge base (§23.4), not deployed: `capture.py` signs in to a **test** portal with Playwright, creates the demo data through the real pages, takes every guide's screenshots and saves clean WebP pictures plus a `<slug>.json` with each step's control (position, kind, example value) into `portal/app/static/kb/` (3.33.0; before, the marks were drawn into the pictures) |
 | `windows-app/` | The Windows 10/11 app (§24.4): `BaakShoili.csproj`, `src/*.cs` (WinForms + WebView2), `installer/BaakShoili.nsi` (NSIS), `build.sh` (builds app + installer, `PUBLISH=1` copies to `portal/app/static/app/windows/`) |
 | `portal/app/static/app/windows/` | `BaakSHOILI-Setup.exe` + `version.json`: the Windows installer the portal serves for downloads and app self-updates (3.46.0) |
@@ -1278,7 +1333,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `db.py` | SQLAlchemy engine, `SessionLocal`, `Base`, `get_db` dependency |
 | `models.py` | All tables. Core: `User` (3.19.0: `role` + `extra_roles` through table `user_roles`; `own_roles` = direct roles; properties `roles`, `role_names`, `group_names`), `UserGroup` + `user_group_members`, `Role` (incl. `approvers_json`), `AccessRule`, `Setting`, `AuditLog`, `EmailOutbox` (3.43.0: `attach_name`, `attach_data`), `Notification` (3.40.0: `ref` = host alert it reports). Ruddho: `Host` (incl. `held_desired_json`), `Profile`, `ProfileRule` (incl. `in_iface`, `out_iface`), `ProfileEditor`, `HostProfile` (frozen snapshot), `HostEvent` (3.40.0: `alert_ref`, `resolved_at`, `resolved_by`), `HostGroup`, `AccessGrant`, `ChangeRequest`; `NotifyRule` (`notify_rules`, 3.19.0); IlmAIS Fortify `ScriptRun` (`br_script_runs`, 3.19.0), `HostReport` (`br_host_reports`, 3.43.0) |
 | `migrate.py` | `create_all` plus `ADDED_COLUMNS`. **When you add a column to an existing table, add it here too** |
-| `rbac.py` | `MODULES` (key → title, subtitle, icon: `ruddho`, `sutra`, `boraddo`, `admin`), `PERMISSIONS` catalogue (`key: (module, description)`), `module_enabled()`, `enabled_permissions()`, `DEFAULT_ROLES`, `seed_roles()` (also the one-time renames / upgrades), `user_permissions()` (own role ∪ user-group roles) |
+| `rbac.py` | `MODULES` (key → title, subtitle, icon: `ruddho`, `sutra`, `boraddo`, `admin`), `PERMISSIONS` catalogue (`key: (module, description)`), `SETTINGS_PERMS` (3.64.0: settings page → its permission; add a line for every new page), `SUPERADMIN_GRANTS` (only a superadmin can grant these), `LEGACY_SETTINGS` (`settings.manage` of older roles and backups, read as the page permissions by `Role.permissions`), `module_enabled()`, `enabled_permissions()`, `DEFAULT_ROLES`, `seed_roles()` (also the one-time renames / upgrades), `user_permissions()` (own role ∪ user-group roles) |
 | `web.py` | Jinja `templates`, `render()`, `current_user` / `require(perm)` dependencies, CSRF (`form_data`, `form_with_files` for uploads), `flash`, `NAV` list |
 | `auth.py` | `/login`, password login (local users and break-glass), Google OAuth, allowlist matching, `login_user()`, Android app sign-in (`/auth/app/google`, `/auth/app/redeem`), `/logout` (also removes the app device of that login, 3.45.0) |
 | `app_api.py` | Apps (Android, Windows): `POST /api/app/device` (device token), `device_from_token()`, `GET /api/app/notifications` (push), `POST /auth/app/resume` (stay signed in, 3.45.0), `forget_session_device()`, `GET /api/app/version` (self-update; `?platform=windows` for the Windows app, 3.46.0), `app_downloads()` (Account page download buttons), Account page phone / PC list |
@@ -1292,7 +1347,7 @@ The expected `iptables-save` is computed by the portal from the ruleset the agen
 | `prefs.py` | Per-user page settings (3.9.0): `get_pref()` / `set_pref()` on `users.prefs_json` (JSON object). Used for the Search & book column order (`boraddo_cols`) and, since 3.17.0, the column settings of every other list page (`cols`: `{"<table key>": {"order": [...], "hidden": [...]}}`, saved by `POST /account/columns` in `core_routes.py`, handed to the page by `web.render()` as `col_prefs` → `<script id="baakCols">` in `base.html`) |
 | `templates/_brand.html` | The logos: `login_logo()`, `nav_logo()` (uploaded picture or built-in vector artwork `baak_logo` / `baak_mark` with 9 wave bars), `author_links()`, `login_brand()` (left side of the login and code pages). `templates/_favicon.html`: tab icon links; `static/favicon-custom.js` animates an uploaded GIF / WebP / PNG icon, `static/favicon-anim.js` the built-in one. |
 | `core_routes.py` | Dashboard (+ customize routes, IlmAIS AccessHub card, Server / Docker widgets and `GET /api/sysinfo` = sysmon snapshot + alert levels, permission `system.view`), login allowlist, users (local accounts, passwords, superadmin), **user groups** (`/admin/groups`, renames update grants / editors / approvers), roles, account, audit log |
-| `settings_routes.py` | 3.51.0 **Administration → Settings**. `PAGES`: one `Page` per page (slug, title, module, `fields` = (key, label, kind), partials, links) grouped by `GROUPS`; `page.html` draws the form, `save_fields()` stores only what the page posted (a switch only with its `has_<key>` marker) and audits old → new. Also the actions: modules, certificate, notification rules, message, test email, retry failed, storage preview / run. `OLD_ANCHORS` sends old `#…` links to the new pages; `POST /admin/settings` still accepts a form opened before the upgrade |
+| `settings_routes.py` | 3.51.0 **Administration → Settings**. `PAGES`: one `Page` per page (slug, title, module, `fields` = (key, label, kind), partials, links) grouped by `GROUPS`; `page.html` draws the form, `allowed(user)` = the pages the user may open; `save_fields()` stores only what the page posted (a switch only with its `has_<key>` marker) and audits old → new. Also the actions: modules, certificate, notification rules, message, test email, retry failed, storage preview / run. `OLD_ANCHORS` sends old `#…` links to the new pages; `POST /admin/settings` still accepts a form opened before the upgrade |
 | `ha/` | 3.63.0 **High availability** (§25). `service.py` (ha container): `Node` holds the state machine (`tick()`, `take_over()`, `may_open()`, votes), join code, tunnel, file copy, `/ha/link/*` for the other server, `/local/*` for the portal and `ha.sh`. `dbctl.py`: everything done to MariaDB (follow, drain, first copy, compare). `portal.py`: `HaGate` (what a standby answers), `/ha` page, settings actions, `watch()`. `cli.py`: behind `ha.sh`. `__init__.py`: `active()`, asked by the worker before each round. State: `/opt/baaknet/ha/state.json`. A new `.env` key that both servers need goes into `SHARED_ENV`. For tests `BAAKNET_HA_WINDOW=20` in `.env` shortens the waiting times |
 | `retention.py` | 3.51.0 **Storage clean-up** (§16.5). `CATEGORIES`: `RowCat` (table, cutoff, conditions, children; deletes in batches) and `FileCat` (folder, days / files / MB). `overview()` / `preview()` count, `run()` deletes, `compact()` = `OPTIMIZE TABLE`, `tick()` = the worker's daily slot, `write_host_conf()` writes `backups/retention.conf` for `install.sh` / `backup.sh` |
 | `worker.py` | Background loop: offline detection, auto-push, closing multi-host script runs (`scriptruns.finish_runs`, 3.19.0), host reports (`reports.run_reports`, 3.43.0), approval auto-submit (only with IlmAIS Fortify), `retention.tick()` (3.51.0: daily clean-up in its own thread), Boraddo `generate_pools()`, **`check_server()`** (resource alerts from the sysmon snapshot: thresholds `sys_alert_cpu / _mem / _disk`, repeat `sys_alert_repeat_minutes`, active alerts kept in the setting `sys_alert_state`), email sending, automatic backups (`auto_backup`) |
@@ -1460,7 +1515,7 @@ ls -lt /var/backups/baaknet/                   # backup.sh archives and restore.
 ```
 In the portal: **Firewall events** (per host and global), **Audit log** (IlmAIS AccessHub actions are `sutra.*`, incl. every SFTP upload / download / delete), **IlmAIS AccessHub → Sessions & logs**, and **Settings → Email (SMTP) → Email delivery** (outbox, status and last error).
 
-**Bulk installer (workstation, §8.5)**: next to the enrollment CSV, `baak-bulk-agent-<date-time>.log` (every step and every line the hosts printed) and `baak-bulk-agent-<date-time>-results.csv` (one row per host: SSH port, status, enrolled by, portal reachable, service, hostname, OS, detail). Add `-v` to see host output live.
+**Bulk installer (workstation, §8.5)**: next to the enrollment CSV, `baak-bulk-agent-<date-time>.log` (every step and every line the hosts printed) and `baak-bulk-agent-<date-time>-results.csv` (one row per host: SSH port, status, enrolled by, portal reachable, service, hostname, OS, detail). Add `-v` to see host output live. `policies-<date-time>/_REPORT.csv` (3.65.0, §8.7): what was taken from each host's old firewall and what was not.
 
 **Client host (agent)**
 ```bash
@@ -1540,6 +1595,9 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Bulk installer: *skipped: token invalid, expired or already used* | Tokens last 24 h and work once. Download a fresh CSV on *Bulk enrollment* (tick those hosts). A host that shows *online* is already done |
 | Bulk installer: *could not install python3 (no package repository reachable?)* | Old system with dead mirrors. CentOS 7: the included fallback script handles it; look at the *fallback* column and the log, the host must reach `http://vault.centos.org`. Other systems: attach your own script (§8.6) |
 | *The bulk installer is not in this portal's image* | The image is from before 3.60.0: run `sudo ./install.sh` again |
+| Bulk installer: *NO FILE* in `_REPORT.csv`, or no `policies-…` folder | *NO FILE*: the host had no accept / drop rule of its own (see the notes). No folder: no host was deployed in this run, only `--check` ran, or `--no-firewall-export` was given. A host that failed first and is deployed in a later run gets its file then |
+| Bulk installer: *existing firewall not read* | The install goes on. The log has the reason. Read it by hand on the host: `sudo iptables-save -t filter`, `sudo nft list ruleset` |
+| Import of a `For-<host>.csv`: *skipped* | A policy with that name exists. Choose *Add new and update existing* to replace its rules |
 | Bulk installer: *SSH host key … CHANGED* | The host was reinstalled or something sits in between. If you trust it, delete its line from `tools/ruddho-bulk-agent/known_hosts.baak` (and `~/.ssh/known_hosts`) |
 | *HTTPS certificate* card says the portal cannot write (3.42.0) | Run `sudo ./install.sh` once from the new release (it makes `/opt/baaknet/certs` writable for the portal and recreates the web container). Check: `ls -ld /opt/baaknet/certs` shows owner `10001` |
 | Certificate installed in Settings but the browser still shows the old one (3.42.0) | nginx reloads within ~20 s: wait, then Ctrl+F5. If not: `docker compose logs web` (a failing `nginx -t` keeps the old one) and make sure the web container was recreated by the 3.42.0 install (`docker inspect baaknet-web-1 --format '{{.Config.Cmd}}'` shows the watcher loop) |
@@ -1607,7 +1665,7 @@ sudo grep -E 'COMMAND=.*(iptables|systemctl)' /var/log/secure /var/log/auth.log 
 | Too many `ruleset_changed` emails (e.g. Docker) | Add the chain pattern to Settings → IlmAIS Fortify → Agents → *Ignore changes in chains matching*, or turn off *Email on ANY iptables change* (Alerts & emails) |
 | Locked out of SSH after enabling the DROP | Use the console, or a session that is still open: `sudo iptables -D INPUT -j BR_BASE_END_IN`. Whitelist your SSH port in a profile, then Save baseline again |
 | Emergency: remove everything on a client | `sudo /opt/nirbaak/uninstall.sh --remove-chains` |
-| A module is missing from the menu | It is switched off: **Administration → Settings → Modules on / off** (superadmin). If it is not listed there it is not installed: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` (installs all). Or the user's roles lack its permissions (Roles → that module's card) |
+| A module is missing from the menu | It is switched off: **Administration → Settings → Modules on / off** (superadmin or `settings.modules`). If it is not listed there it is not installed: `grep BAAKNET_MODULES /opt/baaknet/.env`, re-run `sudo ./install.sh` (installs all). Or the user's roles lack its permissions (Roles → that module's card) |
 | IlmAIS AccessHub: SSH tab says *Connection closed (1006)* at once, RDP / VNC *Connection failed* | 1. nginx still has the old config: `cd /opt/baaknet && sudo docker compose exec web nginx -T 2>/dev/null \| grep -A4 sutra/ws` must print the WebSocket block; if empty, `sudo docker compose up -d --force-recreate web`. 2. The real error is in `sudo docker compose logs --since 5m portal \| grep -v healthz \| tail -60` (e.g. `PermissionError ... /sutra-logs/...` → `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs`, fixed in 2.0.1). 3. An own reverse proxy / load balancer in front must pass `Upgrade` / `Connection` headers for `/sutra/ws/` (see `nginx/https.conf`). Browser: F12 → Network → *WS* shows the socket's status (101 = open) |
 | IlmAIS AccessHub: *Warning: no session log, the log folder is not writable* | `sudo chown -R 10001:10001 /opt/baaknet/sutra-logs` (re-running `install.sh` does it too) |
 | SSH: *Cannot connect: ... timed out / refused* | The **server** (portal container) must reach the host's SSH port: `cd /opt/baaknet && sudo docker compose exec portal python -c "import socket;socket.create_connection(('10.0.0.11',22),5);print('ok')"`. If the host runs IlmAIS Fortify, whitelist the portal server's IP for port 22 in a policy |
@@ -1764,7 +1822,7 @@ Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz
 
 ### 16.5 Storage: what is kept, for how long (3.51.0)
 
-*Administration → Settings → Storage & retention* (`settings.manage`). The worker cleans up **once a day** at the time on the page (default **03:30**, portal time zone). `0` keeps that data forever.
+*Administration → Settings → Storage & retention* (`settings.storage`). The worker cleans up **once a day** at the time on the page (default **03:30**, portal time zone). `0` keeps that data forever.
 
 | Data | Where | Default | Smallest |
 |---|---|---|---|
@@ -1790,7 +1848,7 @@ Undo a server restore: `gunzip -c /var/backups/baaknet/pre-restore-<time>.sql.gz
 
 - **See before you delete**: each line shows what is stored now, since when, and what the next clean-up removes. *Preview without saving* recounts with the numbers you typed.
 - **Clean up now** runs with the saved numbers. Deleting is final: take a backup first if you may need the data (`sudo /opt/baaknet/backup.sh`).
-- **Record**: *Last clean-ups* on the page, audit log `retention.run` / `retention.compact`, changed limits as `settings.update`. If something fails, everyone with `settings.manage` gets a bell notification.
+- **Record**: *Last clean-ups* on the page, audit log `retention.run` / `retention.compact`, changed limits as `settings.update`. If something fails, everyone with `settings.storage` gets a bell notification.
 - A deleted file on a finished Shutro task disappears from the task; its updates and texts stay.
 
 **Database files do not shrink by themselves.** MariaDB keeps the space of deleted rows inside the table's file and uses it for new rows, so with limits set the files stop growing instead of getting smaller. *Compact* rebuilds a table without the empty space (`OPTIMIZE TABLE`) and returns it to the disk. Default: monthly after the clean-up, tables with at least 100 MB unused; *Compact database now* takes tables from 10 MB. The portal stays usable meanwhile (large tables make it slower for a while). A table is skipped if the disk does not have 1.5 × its size + 512 MB free, because MariaDB first writes a full copy. So do not wait until the disk is completely full.
@@ -2443,7 +2501,7 @@ git add ../portal/app/static/app/windows && git commit -m "Windows app 1.0.1"
 
 ## 25. High availability: a second server (3.63.0, agent 1.25.0)
 
-A second portal server on another IP address or domain keeps a live copy of the first one: users, roles, policies, hosts, tasks, numbers, settings, files, and the agents' keys. When the first server fails, the second takes over by itself; agents move to it without re-enrolling. The two servers can change roles at any time. Everything is under *Administration → Settings → High availability* (superadmin) and in `ha.sh`.
+A second portal server on another IP address or domain keeps a live copy of the first one: users, roles, policies, hosts, tasks, numbers, settings, files, and the agents' keys. When the first server fails, the second takes over by itself; agents move to it without re-enrolling. The two servers can change roles at any time. Everything is under *Administration → Settings → High availability* (superadmin or `settings.ha`) and in `ha.sh`.
 
 ### 25.1 What you need
 

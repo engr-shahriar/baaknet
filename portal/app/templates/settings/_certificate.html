@@ -8,7 +8,6 @@
   issued by {{ ci.issuer }}{% if ci.self_signed %} <span class="badge text-bg-warning">self-signed: browsers warn</span>{% else %} <span class="badge text-bg-success">trusted CA</span>{% endif %},
   valid until {{ ci.not_after.strftime('%Y-%m-%d') }} <span class="badge {{ 'text-bg-danger' if ci.days_left < 15 else 'text-bg-secondary' }}">{{ ci.days_left }} days left</span>
   {% if not ci.covers_portal %}<span class="badge text-bg-danger">does not cover {{ tls.host }}</span>{% endif %}</div>{% endif %}
-{% if user.is_superadmin %}
 {% if not tls.can_write %}<div class="alert alert-warning py-2">The portal cannot write to its certificate folder yet. Run <code>sudo ./install.sh</code> once from the new release folder (it makes the folder writable for the portal and lets the web server reload certificates by itself), then come back here.</div>{% endif %}
 <form method="post" action="/admin/settings/certificate" enctype="multipart/form-data" class="row g-2">{{ csrf_field() }}
   <div class="col-md-6"><label class="form-label mb-0">Certificate file(s) <span class="text-secondary">(PEM: <code>.pem</code>, <code>.crt</code>; select several with Ctrl; a fullchain file alone is enough)</span></label>
@@ -20,6 +19,5 @@
   <div class="col-12"><button class="btn btn-baak btn-sm" {% if not tls.can_write %}disabled{% endif %}><i class="bi bi-upload"></i> Install certificate</button>
     {% if tls.backup %}<button class="btn btn-outline-secondary btn-sm ms-2" name="action" value="revert" formnovalidate onclick="return confirm('Go back to the previous certificate?')"><i class="bi bi-arrow-counterclockwise"></i> Back to the previous certificate</button>{% endif %}</div>
 </form>
-{% else %}<div class="text-warning-emphasis">Only a superadmin can change the certificate.</div>{% endif %}
 {% endif %}
 </div></div>

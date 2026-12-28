@@ -487,7 +487,7 @@ def run(kind: str, by: str, compact_min: int | None) -> dict:
             audit(db, by, "retention.compact" if kind == "compact" else "retention.run", "storage",
                   entry["text"] + ("; ERRORS: " + "; ".join(entry["errors"]) if entry["errors"] else ""))
         if entry["errors"]:
-            notify_perm(db, "settings.manage", "warning", "Storage clean-up finished with errors", "\n".join(entry["errors"])[:2000],
+            notify_perm(db, "settings.storage", "warning", "Storage clean-up finished with errors", "\n".join(entry["errors"])[:2000],
                         "/admin/settings/storage")
         entry["errors"] = [e[:300] for e in entry["errors"]][:10]
         set_setting(db, "retention_history", json.dumps([entry, *history(db)][:20]))

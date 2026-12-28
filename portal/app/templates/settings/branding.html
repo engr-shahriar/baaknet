@@ -6,20 +6,18 @@
   <i class="bi bi-lock-fill fs-3 text-warning"></i>
   <div class="flex-grow-1" style="min-width:16em"><b>Branding is locked on this server.</b>
     <div class="small text-secondary">You can see what is possible below. To change it, send an unlock request; the product owner answers by email and gives you a 6-digit code. The code unlocks this server permanently.</div>
-    {% if user.is_superadmin %}
-    {% if not smtp_ok %}<div class="small text-danger mt-1">The portal cannot send email yet: set up <a href="/admin/settings/email">Email (SMTP)</a> first.</div>{% endif %}
+    {% if not smtp_ok %}<div class="small text-danger mt-1">The portal cannot send email yet: {% if 'settings.email' in perms %}set up <a href="/admin/settings/email">Email (SMTP)</a> first{% else %}ask an administrator to set up Settings → Email (SMTP){% endif %}.</div>{% endif %}
     {% if waiting %}<div class="small mt-2"><i class="bi bi-hourglass-split"></i> Last request: {{ waiting.at|ts }} by {{ waiting.name }} ({{ waiting.email }}). Its code works until {{ waiting.exp|ts }}.</div>
     <form method="post" action="/admin/settings/branding/unlock" class="d-flex gap-2 mt-2" id="unlockForm">{{ csrf_field() }}
       <input name="code" class="form-control" style="max-width:10em;letter-spacing:.3em" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000000" aria-label="6-digit unlock code" required>
       <button class="btn btn-baak"><i class="bi bi-unlock"></i> Unlock</button></form>{% endif %}
-    {% else %}<div class="small text-warning-emphasis mt-1">Only a superadmin can unlock or change branding.</div>{% endif %}
   </div>
-  {% if user.is_superadmin %}<button class="btn {{ 'btn-outline-secondary' if waiting else 'btn-baak' }}" type="button" id="askBtn"><i class="bi bi-envelope-paper"></i> {{ 'Send another request' if waiting else 'Unlock…' }}</button>{% endif %}
+  <button class="btn {{ 'btn-outline-secondary' if waiting else 'btn-baak' }}" type="button" id="askBtn"><i class="bi bi-envelope-paper"></i> {{ 'Send another request' if waiting else 'Unlock…' }}</button>
 </div></div>
 {% else %}<div class="alert alert-success py-2 small"><i class="bi bi-unlock-fill"></i> Unlocked on this server. Empty a field to go back to its built-in text; type a single <code>-</code> to leave a login page text out.</div>{% endif %}
 
 <form method="post" action="/admin/settings/branding" enctype="multipart/form-data" id="brandForm"{% if locked %} class="brand-locked"{% endif %}>{{ csrf_field() }}
-<fieldset {% if locked or not user.is_superadmin %}disabled{% endif %}>
+<fieldset {% if locked %}disabled{% endif %}>
 <div class="card mb-3"><div class="card-header"><i class="bi bi-image"></i> Logos and icon</div><div class="card-body row g-3">
   {% for k, (label, size, kb, exts) in assets.items() %}{% set url = brand_asset(k) %}
   <div class="col-md-4 d-flex flex-column"><label class="form-label fw-semibold mb-1" for="f-{{ k }}">{{ label }}</label>
@@ -57,7 +55,7 @@
 <div class="card mb-3"><div class="card-header d-flex"><span><i class="bi bi-eye"></i> Login page now</span><a class="ms-auto small" href="/admin/settings/branding/preview" target="_blank">Open in a new tab</a></div>
   <div class="brand-preview"><iframe src="/admin/settings/branding/preview" title="Preview of the login page" loading="lazy" tabindex="-1"></iframe></div></div>
 
-{% if locked and user.is_superadmin %}
+{% if locked %}
 <div class="modal fade" id="askModal" tabindex="-1" aria-labelledby="askTitle"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" method="post" action="/admin/settings/branding/request">{{ csrf_field() }}
   <div class="modal-header"><h5 class="modal-title" id="askTitle"><i class="bi bi-lock"></i> Request to unlock branding</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
   <div class="modal-body">

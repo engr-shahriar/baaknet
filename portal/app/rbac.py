@@ -9,7 +9,6 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "access.manage": ("admin", "Manage the login allowlist (emails / domains)"),
     "users.manage": ("admin", "Manage users: role, activate / deactivate"),
     "roles.manage": ("admin", "Create / edit roles and their permissions"),
-    "settings.manage": ("admin", "Change SMTP, notification and agent settings"),
     "audit.view": ("admin", "View the audit log"),
     "alerts.receive": ("admin", "Receive alert / notification emails"),
     "backup.manage": ("admin", "Download, store and restore backups (full or partial, including settings and users)"),
@@ -41,6 +40,40 @@ MODULES: dict[str, dict] = {
     "shutro": {"title": "IlmAIS TeamFlow", "subtitle": "Agile Task, Ticket & Workflow Tracker", "icon": "kanban"},
     "admin": {"title": "Administration", "subtitle": "Common to all modules", "icon": "gear-wide-connected"},
 }
+
+# 3.64.0: every page of Administration -> Settings has its own permission. page slug: (permission, description,
+# modules the page needs). settings_routes.PAGES must have the same slugs (checked there at import).
+SETTINGS_PERMS: dict[str, tuple[str, str, tuple]] = {
+    "general": ("settings.general", "General: time zone", ()),
+    "branding": ("settings.branding", "Branding: unlock and change names, login page, links, logos (only a superadmin can grant this)", ()),
+    "modules": ("settings.modules", "Modules on / off, WinBox gateway (only a superadmin can grant this)", ()),
+    "security": ("settings.security", "Sign-in & security: two-step verification, remembered devices, default role", ()),
+    "certificate": ("settings.certificate", "HTTPS certificate: install and roll back (only a superadmin can grant this)", ()),
+    "email": ("settings.email", "Email (SMTP): mail server, test email, delivery list", ()),
+    "alerts": ("settings.alerts", "Who gets alerts: recipients and notification rules", ()),
+    "message": ("settings.message", "Send a message to users, groups or roles", ()),
+    "storage": ("settings.storage", "Storage & retention: how long data is kept, clean up now", ()),
+    "backups": ("settings.backups", "Backups: automatic backup schedule", ()),
+    "monitor": ("settings.monitor", "Server monitor: CPU, memory and storage alerts", ()),
+    "ha": ("settings.ha", "High availability: second server, takeover, switch roles (only a superadmin can grant this)", ()),
+    "songjom/alerts": ("settings.ruddho.alerts", "IlmAIS Fortify: alerts & emails", ("ruddho",)),
+    "songjom/agents": ("settings.ruddho.agents", "IlmAIS Fortify: agents", ("ruddho",)),
+    "songjom/policies": ("settings.ruddho.policies", "IlmAIS Fortify: policy push & approvals", ("ruddho",)),
+    "baakkalap": ("settings.sutra", "IlmAIS AccessHub: sessions & emails", ("sutra",)),
+    "hosts": ("settings.hosts", "Shared host list of IlmAIS Fortify and IlmAIS AccessHub", ("ruddho", "sutra")),
+    "boraddo": ("settings.boraddo", "IlmAIS TelcoCore: sender of its emails", ("boraddo",)),
+    "shutro": ("settings.shutro", "IlmAIS TeamFlow: sender of its emails", ("shutro",)),
+}
+PERMISSIONS.update({key: ("settings", text) for key, text, _ in SETTINGS_PERMS.values()})
+_PERM_MODULES = {key: mods for key, _, mods in SETTINGS_PERMS.values()}
+SETTINGS_CARD = {"title": "Settings", "subtitle": "Administration → Settings, one permission per page", "icon": "gear"}
+
+# superadmins only until a superadmin ticks them in a role
+SUPERADMIN_GRANTS = {"access.manage", "settings.branding", "settings.modules", "settings.certificate", "settings.ha"}
+
+# before 3.64.0 one permission opened every settings page; roles (and backups) that still hold it keep those pages
+LEGACY_SETTINGS = "settings.manage"
+LEGACY_SETTINGS_PERMS = frozenset(k for k in _PERM_MODULES if k not in SUPERADMIN_GRANTS)
 
 # Module 2: IlmAIS AccessHub
 PERMISSIONS.update({
@@ -78,16 +111,17 @@ PERMISSIONS.update({
 
 def module_enabled(key: str) -> bool:
     from .config import config
-    return key == "admin" or key in config.modules
+    return key in ("admin", "settings") or key in config.modules
 
 
 def enabled_permissions() -> dict[str, tuple[str, str]]:
-    return {k: v for k, v in PERMISSIONS.items() if module_enabled(v[0])}
+    return {k: v for k, v in PERMISSIONS.items() if module_enabled(v[0])
+            and all(module_enabled(m) for m in _PERM_MODULES.get(k, ()))}
 
 
 DEFAULT_ROLES: dict[str, tuple[str, list[str]]] = {
-    "Admin": ("Full administration except the login allowlist (superadmin only by default)",
-              [p for p in PERMISSIONS if p != "access.manage"]),
+    "Admin": ("Full administration except the login allowlist, branding, modules, certificate and high availability (superadmin only by default)",
+              [p for p in PERMISSIONS if p not in SUPERADMIN_GRANTS]),
     "Network Operator": ("Manage hosts, policies and apply them",
                          ["ruddho.hosts.view", "ruddho.hosts.manage", "ruddho.profiles.view",
                           "ruddho.profiles.create", "ruddho.profiles.edit", "ruddho.apply"]),
